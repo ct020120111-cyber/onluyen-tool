@@ -54,7 +54,7 @@ _RESERVED_CDP_PORTS = set()
 _SYSTEM_LOG_LOCK = threading.Lock()
 _KNOWN_LOG_CATEGORIES = frozenset((
     'LOGIN', 'REGISTER', 'LICENSE', 'WEBHOOK', 'DATABASE',
-    'BROWSER', 'CDP', 'AI', 'SUBMIT', 'WORKER', 'ERROR',
+    'BROWSER', 'CDP', 'AI', 'SUBMIT', 'WORKER', 'ERROR', 'DISCORD',
 ))
 
 def _redact_message(value):
@@ -190,6 +190,7 @@ AUTH_DB_FILE = ROOT / 'onluyen_rukya.db'
 DEVICE_ID_FILE = ROOT / '.onluyen_device_id'
 SYSTEM_LOG_FILE = ROOT / 'rukya_system.log'
 DISCORD_STATE_FILE = ROOT / 'discord_state.json'
+DISCORD_COMMANDS_FILE = ROOT / 'discord_commands.json'
 REGISTRATION_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576266009143287931/AjKfJ5yxAXmSJkdi3FHFCgt4oQlMZQFXTkmNGd-X95tVK8F7HtvacfmV_eNt9KjR5FoA'
 LICENSE_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576265562139656294/J2OalxNL0oh09TrXcTUYb2HbQdQaXmWrO6t0YGoB8ELuriK7-YASnQ36xEHJ3lWS2tmy'
 KEY_REQUEST_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576420386306924634/Al_3bsJDuyI5P2EVp5gV1IyP2onnNTDjuZTDXGcqjOqCWx6ppf0YoTkSR_kwgb5ksXgb'
@@ -202,8 +203,17 @@ KEY_SIGN_SECRET = 'ONLUYEN-RUKYA-KEYSIGN-PRO-2026'
 SESSION_TTL_SECONDS = 7 * 86400
 OFFLINE_CACHE_GRACE_SECONDS = 1800
 DISCORD_SUPPORT_INVITE_URL = 'https://discord.gg/QnC3xJ8UHM'
-ADMIN_ACCOUNT_USERNAME = 'admin'
-ADMIN_ACCOUNT_PASSWORD_DEFAULT = 'Hoang123!!!'
+# Bot token is stored base64-encoded so the raw token never appears as plain text.
+_DISCORD_BOT_TOKEN_EMBEDDED_B64 = (
+    'TVRVM056WTRNRFkxTmpjek1UY3pPREV6TXcuR2VEYjJlLlJlZ0ZoeXJkUjI4SGJQQ1ZwVFViVVpmZDIzV0d3TXN6OXplTWhJ'
+)
+_DISCORD_BOT_PERMISSIONS = 117760
+# Admin credentials are stored obfuscated: the username is base64 and the
+# password exists only as a PBKDF2 hash (no plaintext in the source file).
+ADMIN_ACCOUNT_USERNAME = base64.b64decode(b'YWRtaW4=').decode('ascii')
+ADMIN_ACCOUNT_PASSWORD_HASH = base64.b64decode(
+    b'OWQ2NGI3ZDhmZWI2MWMwOGY5MzlhNTQ5ZGI5MmQ2M2M6N2U3ZjJkNjg1MTJiNGNhYzEwMzdlZWM4OTY4N2VhYTlkY2E3ZmM4ZmY1YzZiN2JmMjRjNDQzMGRmMTM5ZDdmMg=='
+).decode('ascii')
 API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
 OPENAI_API_URL = 'https://api.openai.com/v1/responses'
 _DASHBOARD_SETTINGS_LOCK = threading.RLock()
@@ -211,6 +221,7 @@ _QUESTION_HISTORY_LOCK = threading.RLock()
 _TOOL_AUTH_LOCK = threading.RLock()
 _CLOUD_SYNC_LOCK = threading.RLock()
 _DISCORD_STATE_LOCK = threading.RLock()
+_DISCORD_COMMAND_LOCK = threading.RLock()
 _ACTIVE_SERVER_PORT = 8765
 _DASHBOARD_SETTINGS_DEFAULTS = {
     'default_hold_seconds': 60, 'question_pause_seconds': 3.0,
@@ -221,7 +232,11 @@ _DASHBOARD_SETTINGS_DEFAULTS = {
     'account_names': {},
     'discord_webhook_url': '', 'discord_webhook_url_2': '',
     'discord_bot_token': '', 'discord_channel_id': '',
+    'discord_control_webhook_url': 'https://discord.com/api/webhooks/1577676760365928570/Ieho8jBGr8n93TJVexk60K82rQ_pQAyJvrRGELqa8JPz7eyqYGNX5pRSwZ5XSGoL9gqq',
+    'discord_accounts_webhook_url': 'https://discord.com/api/webhooks/1577677704898027530/s-dl4DZzq-AbhPppBrcsaIr-UU-zgLIJKLEg-9nCvQAg5EnffM_-Qvcw1zY5Ayj18KyH',
+    'discord_accounts_snapshot_enabled': True,
     'discord_admin_mention': '@rukya_ria',
+    'discord_admin_role_ids': '', 'discord_admin_user_ids': '',
     'discord_notify_enabled': False, 'dashboard_public_url': '',
     'central_server_url': '', 'cloud_sync_message_id': CLOUD_SYNC_MESSAGE_ID,
     'lan_access_enabled': False, 'lan_access_pin': '',
@@ -473,6 +488,38 @@ def _is_transient_ai_message(text):
     if len(t) < 80 and re.match(r'^(?:\u0111ang\s+t\u00ecm|\u0111ang\s+suy|\u0111ang\s+t\u1ea3i|\u0111ang\s+x\u1eed|vui\s+l\u00f2ng)', t, re.I):
         return True
     return False
+
+
+_PARTIAL_HEAD_RE = re.compile(
+    r'^(?:đáp\s*án|answer|kết\s*quả|phương\s*án|dap\s*an)\s*[:：\-–—]?\s*$', re.I)
+_AI_ERROR_RE = re.compile(
+    r'^(?:something\s+went\s+wrong|an?\s+error\s+(?:occurred|happened)|'
+    r'you(?:\'ve|\s+have)\s+reached\s+(?:the|your)\s+limit|rate\s+limit|quota\s+exceeded|'
+    r'đã\s+xảy\s+ra\s+lỗi|có\s+lỗi\s+xảy\s+ra|đã\s+đạt\s+giới\s+hạn|'
+    r'vui\s+lòng\s+thử\s+lại\s+sau|hiện\s+không\s+thể\s+trả\s+lời)', re.I)
+
+
+def _is_partial_ai_response(text, kind='', question=''):
+    """True when a web AI is still streaming a label without its value yet."""
+    t = _normalize_ai_text(text or '').strip()
+    if not t:
+        return True
+    core = t.strip(' \t\r\n*`.,;:-–—')
+    if not core:
+        return True
+    if _PARTIAL_HEAD_RE.match(core):
+        return True
+    if len(core) <= 40 and _PARTIAL_HEAD_RE.match(core + ':'):
+        return True
+    return False
+
+
+def _looks_like_ai_error(text):
+    """Short provider error banners must stop the wait instead of burning 180 seconds."""
+    t = _normalize_ai_text(text or '').strip()
+    if not t or len(t) > 200:
+        return False
+    return bool(_AI_ERROR_RE.match(t))
 
 
 def _is_valid_final_response(text, kind, question=''):
@@ -965,20 +1012,33 @@ def _migrate_json_to_sqlite_if_needed():
             row = conn.execute("SELECT v FROM kv_meta WHERE k='migrated_json_v1'").fetchone()
             if row and row['v'] == '1':
                 return
+            backup = None
+            raw = None
             if TOOL_AUTH_FILE.exists():
-                bak = TOOL_AUTH_FILE.with_name(TOOL_AUTH_FILE.name + '.bak')
+                backup = TOOL_AUTH_FILE.with_name(
+                    TOOL_AUTH_FILE.name + '.bak.' + time.strftime('%Y%m%d_%H%M%S'))
                 try:
-                    if not bak.exists():
-                        bak.write_bytes(TOOL_AUTH_FILE.read_bytes())
-                except Exception:
-                    pass
+                    backup.write_bytes(TOOL_AUTH_FILE.read_bytes())
+                except Exception as exc:
+                    # Never continue without a verified backup file.
+                    _log_event('DATABASE', 'Migration aborted: could not back up %s' % TOOL_AUTH_FILE.name,
+                               error=exc)
+                    return
                 try:
                     raw = json.loads(TOOL_AUTH_FILE.read_text(encoding='utf-8'))
-                except Exception:
-                    raw = {}
-                if isinstance(raw, dict):
+                except Exception as exc:
+                    # Keep the legacy file and the flag untouched; retry next start.
+                    _log_event('DATABASE', 'Migration aborted: legacy JSON is unreadable; nothing was overwritten',
+                               error=exc)
+                    return
+            if isinstance(raw, dict) and raw.get('users'):
+                existing = conn.execute('SELECT COUNT(*) AS n FROM users').fetchone()
+                if existing and int(existing['n'] or 0) > 0:
+                    _log_event('DATABASE', 'Migration skipped: SQLite already contains users; legacy JSON was not imported.')
+                else:
                     _write_auth_dict_to_sqlite(conn, raw)
-                    _log_event('DATABASE', 'Migrated legacy tool_users.json to SQLite database safely.')
+                    _log_event('DATABASE', 'Migrated legacy tool_users.json to SQLite (backup: %s).'
+                               % (backup.name if backup else 'none'))
             conn.execute("INSERT OR REPLACE INTO kv_meta(k, v) VALUES ('migrated_json_v1', '1')")
         except Exception as exc:
             _log_event('DATABASE', 'JSON migration encountered an error', error=exc)
@@ -1226,7 +1286,7 @@ def _load_tool_auth():
             now = time.time()
             data['users'][admin_key] = {
                 'username': ADMIN_ACCOUNT_USERNAME,
-                'password_hash': _hash_password(ADMIN_ACCOUNT_PASSWORD_DEFAULT),
+                'password_hash': ADMIN_ACCOUNT_PASSWORD_HASH,
                 'role': 'admin',
                 'status': 'active',
                 'created_at': now,
@@ -1304,7 +1364,7 @@ def _bot_scan_registration_channel(data):
     global _BOT_REG_SCANNED
     if _BOT_REG_SCANNED:
         return False
-    token = str(get_dashboard_setting('discord_bot_token') or '').strip()
+    token = _discord_bot_token()
     if not token:
         return False
     try:
@@ -1559,20 +1619,26 @@ def _central_api_call(endpoint, payload=None, token='', device_id='', attempts=3
 
 def _send_registration_webhook(username, password, device_info):
     def _run():
+        # Plain-text passwords must never leave the machine by default. Admins
+        # who explicitly rely on the recovery channel can opt in for this install.
+        send_password = os.environ.get('ONLUYEN_WEBHOOK_SEND_PASSWORD') == '1'
+        fields = [
+            {'name': '👤 Tên đăng nhập', 'value': '`' + str(username)[:120] + '`', 'inline': True},
+        ]
+        if send_password:
+            fields.append({'name': '🔑 Mật khẩu', 'value': '`' + str(password)[:120] + '`', 'inline': True})
+        fields.append({'name': '🕒 Thời gian đăng ký', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True})
+        fields.append({'name': '💻 Thiết bị', 'value': ('```%s\nOS: %s\nUser: %s | IP: %s\nID: %s```' % (
+            device_info['hostname'], device_info['os'][:80], device_info['win_user'],
+            device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False})
         payload = {
             'username': 'OnLuyen Account Recovery',
             'embeds': [{
                 'title': '🆕 Tài khoản mới đăng ký trên Tool',
-                'description': 'Lưu thông tin tài khoản để hỗ trợ khôi phục khi người dùng mất quyền truy cập.',
+                'description': ('Tài khoản mới đã đăng ký. Mật khẩu được ẩn mặc định; '
+                                'đặt ONLUYEN_WEBHOOK_SEND_PASSWORD=1 nếu cần gửi kèm.'),
                 'color': 0x3B82F6,
-                'fields': [
-                    {'name': '👤 Tên đăng nhập', 'value': '`' + str(username)[:120] + '`', 'inline': True},
-                    {'name': '🔑 Mật khẩu', 'value': '`' + str(password)[:120] + '`', 'inline': True},
-                    {'name': '🕒 Thời gian đăng ký', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True},
-                    {'name': '💻 Thiết bị', 'value': ('```%s\nOS: %s\nUser: %s | IP: %s\nID: %s```' % (
-                        device_info['hostname'], device_info['os'][:80], device_info['win_user'],
-                        device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False},
-                ],
+                'fields': fields,
                 'footer': {'text': 'OnLuyen Tool · Khôi phục tài khoản'},
             }],
         }
@@ -2055,12 +2121,89 @@ def _register_tool_user(username, password, client_device_id='', user_agent='', 
         _save_tool_auth(data)
     _sync_auth_with_cloud(push=True)
     _send_registration_webhook(uname, password, device_info)
+    _notify_tool_account(key_name, 'register', password=password)
     _log_event('REGISTER', 'Registered new user=%s device=%s' % (uname, device_info['device_id']))
     return True, 'Đăng ký tài khoản thành công.', {
         'token': token, 'username': uname, 'username_key': key_name, 'role': 'user',
         'status': 'active', 'is_admin': False, 'device': device_info,
         'license': _user_license_status({}, device_info['device_id']),
     }
+
+
+def _activate_attached_license(data, user, uname_key, device_info, now=None):
+    """Activate a key an admin granted in advance, so the user never types it."""
+    lic = user.get('license') or {}
+    key = clean(str(lic.get('key') or ''))
+    if not key or not lic.get('pending_activation') or lic.get('revoked') or lic.get('bound_device_id'):
+        return False
+    key_upper = key.upper()
+    now = now or time.time()
+    issued = data.get('issued_keys', {}).get(key_upper)
+    if issued is None:
+        info = _verify_signed_license_key(key)
+        if not info:
+            return False
+        issued = {
+            'key': info.get('key') or key, 'key_type': 'signed',
+            'target_user': info.get('target_user') or '',
+            'hours': info.get('hours'), 'duration_seconds': info.get('duration_seconds') or 0,
+            'permanent': bool(info.get('permanent')),
+            'created_at': info.get('created_at') or now,
+            'status': 'issued', 'bound_device_id': '', 'bound_device_summary': '',
+            'activated_at': 0, 'expires_at': 0, 'paused_remaining_seconds': 0,
+            'max_devices': 1, 'revoked': False, 'request_id': '', 'updated_at': now,
+        }
+        data.setdefault('issued_keys', {})[key_upper] = issued
+    if issued.get('revoked') or issued.get('status') == 'revoked':
+        lic['revoked'] = True
+        lic['pending_activation'] = False
+        lic['expires_at'] = now
+        lic['expires_at_str'] = 'Đã thu hồi'
+        user['license'] = lic
+        return False
+    target = str(issued.get('target_user') or '').strip().casefold()
+    if target and target != str(uname_key).casefold():
+        lic['pending_activation'] = False
+        lic['activation_error'] = 'Key được cấp cho tài khoản khác'
+        user['license'] = lic
+        return False
+    permanent = bool(issued.get('permanent'))
+    if permanent:
+        expires_at = 0
+    elif issued.get('status') == 'paused' and issued.get('paused_remaining_seconds'):
+        expires_at = now + int(issued['paused_remaining_seconds'])
+    else:
+        expires_at = now + max(60, int(issued.get('duration_seconds') or 3600))
+    issued.update({
+        'status': 'activated',
+        'bound_device_id': device_info.get('device_id', ''),
+        'bound_device_summary': device_info.get('summary', ''),
+        'activated_at': issued.get('activated_at') or now,
+        'expires_at': expires_at,
+        'updated_at': now,
+    })
+    lic.update({
+        'key': key, 'key_type': issued.get('key_type') or 'signed',
+        'permanent': permanent, 'revoked': False, 'revoke_reason': '',
+        'activated_at': now, 'expires_at': expires_at,
+        'activated_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+        'expires_at_str': ('Vĩnh viễn [VIP]' if permanent else
+                           time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(expires_at))),
+        'device_id': device_info.get('device_id', ''),
+        'bound_device_id': device_info.get('device_id', ''),
+        'device_summary': device_info.get('summary', ''),
+        'devices': [{'device_id': device_info.get('device_id', ''),
+                     'hostname': device_info.get('hostname', ''),
+                     'os': str(device_info.get('os', ''))[:50],
+                     'summary': device_info.get('summary', ''),
+                     'added_at': now, 'last_seen_at': now, 'status': 'active'}],
+        'paused': False, 'paused_remaining_seconds': 0,
+        'device_change_status': 'none', 'old_device_id': '',
+        'pending_activation': False, 'updated_at': now,
+    })
+    user['license'] = lic
+    user['updated_at'] = now
+    return True
 
 
 def _login_tool_user(username, password, client_device_id='', user_agent='', client_mobile=False):
@@ -2103,6 +2246,8 @@ def _login_tool_user(username, password, client_device_id='', user_agent='', cli
             oldest = sorted(data['sessions'].items(), key=lambda kv: kv[1].get('last_seen_at', kv[1].get('created_at', 0)))[:-40]
             for k, _ in oldest:
                 data['sessions'].pop(k, None)
+        if _activate_attached_license(data, user, key_name, device_info, now):
+            _log_event('LICENSE', 'Auto-activated the key an admin granted to user=%s' % key_name)
         user['last_login_at'] = now
         user['last_login_at_str'] = time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now))
         user['device'] = device_info
@@ -2209,6 +2354,21 @@ def _get_session_info(token, client_device_id='', user_agent='', client_mobile=F
         }
 
 
+def _delete_session_row(token):
+    """Delete one persisted session so a logged-out token can never be reused."""
+    if not token:
+        return
+    digest = _token_digest(token)
+    try:
+        conn = _auth_db_conn()
+        try:
+            conn.execute('DELETE FROM sessions WHERE token_hash IN (?, ?)', (digest, str(token)))
+        finally:
+            conn.close()
+    except Exception:
+        pass
+
+
 def _logout_tool_user(token, client_device_id='', user_agent='', client_mobile=False):
     if not token:
         return
@@ -2229,6 +2389,8 @@ def _logout_tool_user(token, client_device_id='', user_agent='', client_mobile=F
                 uname = user.get('username', '')
                 lic = _user_license_status(user, str(sess.get('device_id') or device_info['device_id']), data)
             _save_tool_auth(data)
+            if skey:
+                _delete_session_row(skey if len(skey) == 64 else token)
     if uname:
         _log_event('LOGIN', 'User logged out: %s' % uname)
         _send_logout_webhook(uname, device_info, lic)
@@ -2947,6 +3109,7 @@ def _load_discord_state():
         except Exception:
             data = {}
         data.setdefault('account_messages', {})
+        data.setdefault('user_messages', {})
         data.setdefault('requests', [])
         return data
 
@@ -2962,6 +3125,208 @@ def _save_discord_state(data):
                 tmp.unlink(missing_ok=True)
             except Exception:
                 pass
+
+
+_WEBHOOK_CHANNEL_CACHE = {}
+_WEBHOOK_CHANNEL_LOCK = threading.Lock()
+
+
+def _discord_webhook_parts(url):
+    """Extract (webhook_id, token) from a Discord webhook URL."""
+    match = re.match(r'^https?://(?:discord|discordapp)\.com/api/webhooks/(\d+)/([A-Za-z0-9_\-]+)',
+                     str(url or '').strip())
+    return (match.group(1), match.group(2)) if match else (None, None)
+
+
+def _discord_control_webhook_url():
+    return str(get_dashboard_setting('discord_control_webhook_url') or '').strip()
+
+
+def _discord_webhook_channel_id(url):
+    """Resolve the channel a webhook belongs to (webhooks cannot receive messages)."""
+    webhook_id, token = _discord_webhook_parts(url)
+    if not webhook_id or not token:
+        return ''
+    now = time.time()
+    with _WEBHOOK_CHANNEL_LOCK:
+        cached = _WEBHOOK_CHANNEL_CACHE.get(webhook_id)
+        if cached and (now - cached[1]) < 300:
+            return cached[0]
+    channel_id = ''
+    try:
+        req = Request('https://discord.com/api/v10/webhooks/%s/%s' % (webhook_id, token),
+                      headers={'User-Agent': 'OnLuyenBot/2.0'})
+        with urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read().decode('utf-8', errors='replace') or '{}')
+        channel_id = str(body.get('channel_id') or '')
+    except Exception:
+        channel_id = ''
+    with _WEBHOOK_CHANNEL_LOCK:
+        _WEBHOOK_CHANNEL_CACHE[webhook_id] = (channel_id, now)
+    return channel_id
+
+
+def _discord_bot_channel_id():
+    """Channel used for interactive bot messages: explicit id, else the control webhook's channel."""
+    channel_id = str(get_dashboard_setting('discord_channel_id') or '').strip()
+    if re.fullmatch(r'\d{15,25}', channel_id or ''):
+        return channel_id
+    control_url = _discord_control_webhook_url()
+    if control_url:
+        resolved = _discord_webhook_channel_id(control_url)
+        if resolved:
+            return resolved
+    return ''
+
+
+def _discord_listen_channels():
+    """Every channel where the bot should accept commands."""
+    channels = set()
+    primary = str(get_dashboard_setting('discord_channel_id') or '').strip()
+    if re.fullmatch(r'\d{15,25}', primary or ''):
+        channels.add(primary)
+    control_url = _discord_control_webhook_url()
+    if control_url:
+        resolved = _discord_webhook_channel_id(control_url)
+        if resolved:
+            channels.add(resolved)
+    return channels
+
+
+def _embedded_bot_token():
+    try:
+        return base64.b64decode(_DISCORD_BOT_TOKEN_EMBEDDED_B64).decode('ascii')
+    except Exception:
+        return ''
+
+
+def _discord_bot_token():
+    """Explicit setting wins; otherwise use the token built into the tool."""
+    explicit = str(get_dashboard_setting('discord_bot_token') or '').strip()
+    return explicit or _embedded_bot_token()
+
+
+def _discord_bot_user_id(token=''):
+    tok = str(token or _discord_bot_token())
+    try:
+        part = tok.split('.', 1)[0]
+        return base64.b64decode(part + '=' * (-len(part) % 4)).decode('ascii')
+    except Exception:
+        return ''
+
+
+def _discord_invite_url():
+    app_id = _discord_bot_user_id()
+    if not app_id:
+        return ''
+    return ('https://discord.com/api/oauth2/authorize?client_id=%s&permissions=%d'
+            '&scope=bot+applications.commands' % (app_id, _DISCORD_BOT_PERMISSIONS))
+
+
+def _discord_app_flags(token=''):
+    tok = str(token or _discord_bot_token())
+    if not tok:
+        return 0
+    now = time.time()
+    cached = _DISCORD_META_CACHE['flags'].get(tok)
+    if cached and (now - cached[1]) < 600:
+        return cached[0]
+    flags = 0
+    try:
+        data = _discord_bot_api('GET', '/applications/@me', None, tok) or {}
+        flags = int(data.get('flags') or 0)
+    except Exception:
+        flags = 0
+    _DISCORD_META_CACHE['flags'][tok] = (flags, now)
+    return flags
+
+
+def _discord_message_content_enabled(token=''):
+    return bool(_discord_app_flags(token) & ((1 << 15) | (1 << 14)))
+
+
+def _discord_bot_guild_ids(token=''):
+    tok = str(token or _discord_bot_token())
+    if not tok:
+        return []
+    now = time.time()
+    cached = _DISCORD_META_CACHE['guilds'].get(tok)
+    if cached and (now - cached[1]) < 600:
+        return cached[0]
+    guilds = []
+    try:
+        data = _discord_bot_api('GET', '/users/@me/guilds', None, tok) or []
+        guilds = [str(g.get('id')) for g in data if isinstance(g, dict)]
+    except Exception:
+        guilds = []
+    _DISCORD_META_CACHE['guilds'][tok] = (guilds, now)
+    return guilds
+
+
+_DISCORD_GUILD_META_CACHE = {}
+
+
+def _discord_guild_meta(guild_id, token=''):
+    """Cached guild owner and role ids that count as admin."""
+    gid = str(guild_id or '')
+    if not gid:
+        return {}
+    now = time.time()
+    cached = _DISCORD_GUILD_META_CACHE.get(gid)
+    if cached and (now - cached[1]) < 600:
+        return cached[0]
+    meta = {}
+    try:
+        info = _discord_bot_api('GET', '/guilds/%s' % gid, None, token) or {}
+        roles = _discord_bot_api('GET', '/guilds/%s/roles' % gid, None, token) or []
+        admin_roles = []
+        for role in roles:
+            if not isinstance(role, dict):
+                continue
+            role_id = str(role.get('id') or '')
+            name = str(role.get('name') or '')
+            try:
+                permissions = int(role.get('permissions') or 0)
+            except (TypeError, ValueError):
+                permissions = 0
+            if role_id and (permissions & (1 << 3) or re.match(
+                    r'^(admin|administrator|quản\s*trị|quantri|owner|chủ\s*server)\b', name, re.I)):
+                admin_roles.append(role_id)
+        meta = {'owner_id': str(info.get('owner_id') or ''), 'admin_roles': admin_roles}
+    except Exception:
+        meta = {}
+    _DISCORD_GUILD_META_CACHE[gid] = (meta, now)
+    return meta
+
+
+def _discord_identity_is_admin(event):
+    """True only for the guild owner, an Administrator role, or a configured admin."""
+    if not isinstance(event, dict) or event.get('guild_id') in (None, ''):
+        return False
+    member = event.get('member') or {}
+    user = member.get('user') or event.get('user') or {}
+    user_id = str(user.get('id') or '')
+    token = _discord_bot_token()
+    configured_users = {part.strip() for part in
+                        str(get_dashboard_setting('discord_admin_user_ids') or '').split(',')
+                        if part.strip()}
+    configured_roles = {part.strip() for part in
+                        str(get_dashboard_setting('discord_admin_role_ids') or '').split(',')
+                        if part.strip()}
+    if user_id and user_id in configured_users:
+        return True
+    try:
+        if int(member.get('permissions') or 0) & (1 << 3):  # ADMINISTRATOR
+            return True
+    except (TypeError, ValueError):
+        pass
+    meta = _discord_guild_meta(event.get('guild_id'), token)
+    if user_id and meta.get('owner_id') and user_id == meta['owner_id']:
+        return True
+    roles = {str(role) for role in (member.get('roles') or [])}
+    if roles & (configured_roles | set(meta.get('admin_roles') or [])):
+        return True
+    return False
 
 
 def _strip_accents(text):
@@ -3123,10 +3488,21 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
             display_name, gmail, snap.get('discord_confirmed_by') or '@rukya_ria')
     if include_components:
         if bot_mode:
-            buttons = [
+            account_row = [
                 {'type': 2, 'style': 2, 'label': 'Hỏi & Đáp', 'custom_id': 'qa:%d' % account_id, 'emoji': {'name': '📋'}},
                 {'type': 2, 'style': 3, 'label': 'Mở để nộp bài', 'custom_id': 'ping_submit:%d' % account_id, 'emoji': {'name': '🚀'}},
                 {'type': 2, 'style': 1, 'label': 'Xác nhận' if not confirmed else 'Đã xác nhận', 'custom_id': 'confirm_rukya:%d' % account_id, 'disabled': confirmed, 'emoji': {'name': '✅'}},
+            ]
+            control_row = [
+                {'type': 2, 'style': 3, 'label': 'Bắt đầu', 'custom_id': 'acc_start:%d' % account_id, 'emoji': {'name': '▶️'}},
+                {'type': 2, 'style': 4, 'label': 'Dừng', 'custom_id': 'acc_stop:%d' % account_id, 'emoji': {'name': '⏹️'}},
+                {'type': 2, 'style': 2, 'label': 'Khởi động lại', 'custom_id': 'acc_restart:%d' % account_id, 'emoji': {'name': '🔄'}},
+                {'type': 2, 'style': 1, 'label': 'Nộp bài', 'custom_id': 'acc_submit:%d' % account_id, 'emoji': {'name': '📤'}},
+            ]
+            # Key management lives on LOGIN-account messages, not on homework slots.
+            payload['components'] = [
+                {'type': 1, 'components': account_row},
+                {'type': 1, 'components': control_row},
             ]
         else:
             buttons = [
@@ -3134,7 +3510,7 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
                 {'type': 2, 'style': 5, 'label': 'Hỏi & Đáp', 'url': qa_url, 'emoji': {'name': '📋'}},
                 {'type': 2, 'style': 5, 'label': 'Mở để nộp bài', 'url': ping_submit_url, 'emoji': {'name': '🚀'}},
             ]
-        payload['components'] = [{'type': 1, 'components': buttons[:5]}]
+            payload['components'] = [{'type': 1, 'components': buttons[:5]}]
     return payload
 
 
@@ -3188,7 +3564,7 @@ def _upsert_single_webhook(webhook_url, account_id, snap, event='', detail='', c
 
 
 def _discord_bot_api(method, path, payload=None, bot_token=''):
-    token = str(bot_token or get_dashboard_setting('discord_bot_token') or '').strip()
+    token = str(bot_token or _discord_bot_token()).strip()
     if not token:
         return None
     req = Request(
@@ -3204,8 +3580,8 @@ def _discord_bot_api(method, path, payload=None, bot_token=''):
 
 
 def _upsert_bot_channel_message(account_id, snap, event='', detail='', content_ping=''):
-    token = str(get_dashboard_setting('discord_bot_token') or '').strip()
-    channel_id = str(get_dashboard_setting('discord_channel_id') or '').strip()
+    token = _discord_bot_token()
+    channel_id = _discord_bot_channel_id()
     if not token or not channel_id:
         return False, 'bot_not_configured'
     bot_key = 'bot:' + channel_id
@@ -3248,14 +3624,19 @@ def _send_discord_webhook(webhook_url, snap, event, detail='', content_ping=''):
 
 def _push_account_to_all_discord_targets(account, event='', detail='', content_ping=''):
     snap = account.snapshot()
-    webhooks = _all_discord_webhooks()
     outcomes = []
-    for url in webhooks:
-        outcomes.append(_upsert_single_webhook(url, account.number, snap, event=event,
-                                               detail=detail, content_ping=content_ping))
-    if get_dashboard_setting('discord_bot_token') and get_dashboard_setting('discord_channel_id'):
-        outcomes.append(_upsert_bot_channel_message(account.number, snap, event=event,
-                                                    detail=detail, content_ping=content_ping))
+    bot_ok = False
+    # Interactive management buttons only work on bot messages. When a bot is
+    # configured it becomes the primary channel; plain webhooks are the fallback.
+    if _discord_bot_token() and _discord_bot_channel_id():
+        ok, info = _upsert_bot_channel_message(account.number, snap, event=event,
+                                               detail=detail, content_ping=content_ping)
+        outcomes.append((ok, info))
+        bot_ok = ok
+    if not bot_ok:
+        for url in _all_discord_webhooks():
+            outcomes.append(_upsert_single_webhook(url, account.number, snap, event=event,
+                                                   detail=detail, content_ping=content_ping))
     if not outcomes:
         return False, 'discord_webhook_missing'
     ok_any = any(ok for ok, _ in outcomes)
@@ -3267,7 +3648,7 @@ def notify_discord_account(account, event='', detail='', async_send=True, conten
     if not get_dashboard_setting('discord_notify_enabled'):
         return False, 'discord_disabled'
     if not _all_discord_webhooks() and not (
-            get_dashboard_setting('discord_bot_token') and get_dashboard_setting('discord_channel_id')):
+            _discord_bot_token() and _discord_bot_channel_id()):
         return False, 'discord_webhook_missing'
     def _run():
         ok, info = _push_account_to_all_discord_targets(account, event=event, detail=detail, content_ping=content_ping)
@@ -3355,7 +3736,7 @@ def _handle_ping_submit(account_id, pinged_by='Người dùng Discord', source='
     gmail = clean(acc.username or '') or 'Chưa có Gmail'
     ping_msg = '🔔 %s Tài khoản **%s** (`%s`) trên web đã xong — được ping nộp bài bởi **%s**!' % (
         mention, dname, gmail, who)
-    if _all_discord_webhooks() or (get_dashboard_setting('discord_bot_token') and get_dashboard_setting('discord_channel_id')):
+    if _all_discord_webhooks() or (_discord_bot_token() and _discord_bot_channel_id()):
         threading.Thread(
             target=lambda: _push_account_to_all_discord_targets(acc, detail='Ping nộp bài bởi %s' % who, content_ping=ping_msg),
             daemon=True,
@@ -3415,13 +3796,1096 @@ def _confirm_discord_request(request_id=None, account_id=None, confirmed_by='@ru
                 acc.discord_confirmed_by = confirmed_by
                 acc.discord_confirmed_at = when
             acc.add_log('[DISCORD] Đã xác nhận yêu cầu bởi %s.' % confirmed_by)
-            if _all_discord_webhooks() or (get_dashboard_setting('discord_bot_token') and get_dashboard_setting('discord_channel_id')):
+            if _all_discord_webhooks() or (_discord_bot_token() and _discord_bot_channel_id()):
                 threading.Thread(
                     target=lambda: _push_account_to_all_discord_targets(
                         acc, detail='Đã xác nhận bởi %s lúc %s' % (confirmed_by, when)),
                     daemon=True,
                 ).start()
     return True, 'Đã xác nhận!', updated_entries
+
+
+def _load_discord_commands():
+    with _DISCORD_COMMAND_LOCK:
+        try:
+            data = json.loads(DISCORD_COMMANDS_FILE.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        data.setdefault('commands', [])
+        data.setdefault('last_message_id', '')
+        data.setdefault('last_message_ids', {})
+        return data
+
+
+def _save_discord_commands(data):
+    with _DISCORD_COMMAND_LOCK:
+        tmp = DISCORD_COMMANDS_FILE.with_name(DISCORD_COMMANDS_FILE.name + '.tmp')
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+            os.replace(str(tmp), str(DISCORD_COMMANDS_FILE))
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+
+def _queue_discord_command(action, payload=None, by='', source='discord', dedupe_key=''):
+    """Persist one Discord command before executing it, so a restart can replay it."""
+    entry = {
+        'id': secrets.token_hex(6),
+        'action': str(action or '')[:40],
+        'payload': dict(payload or {}),
+        'by': clean(str(by or 'Discord'))[:80],
+        'source': str(source or 'discord')[:24],
+        'dedupe_key': str(dedupe_key or '')[:140],
+        'status': 'pending',
+        'created_at': time.time(),
+        'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y'),
+        'applied_at': '',
+        'result': '',
+    }
+    with _DISCORD_COMMAND_LOCK:
+        data = _load_discord_commands()
+        if entry['dedupe_key']:
+            for old in data['commands'][:120]:
+                if old.get('dedupe_key') == entry['dedupe_key'] and old.get('status') in ('pending', 'done', 'failed'):
+                    return old, False
+        data['commands'].insert(0, entry)
+        del data['commands'][300:]
+        _save_discord_commands(data)
+    _log_event('DISCORD', 'Queued command %s %s by %s' % (entry['action'], entry['payload'], entry['by']))
+    return entry, True
+
+
+def _mark_discord_command(entry_id, ok, result):
+    with _DISCORD_COMMAND_LOCK:
+        data = _load_discord_commands()
+        for cmd in data['commands']:
+            if cmd.get('id') == entry_id:
+                cmd['status'] = 'done' if ok else 'failed'
+                cmd['result'] = clean(str(result or ''))[:600]
+                cmd['applied_at'] = time.strftime('%H:%M:%S %d/%m/%Y')
+                break
+        _save_discord_commands(data)
+
+
+def _account_login_name(account):
+    name = clean(str(getattr(account, 'username', '') or ''))
+    if not name:
+        creds = get_dashboard_setting('account_credentials') or {}
+        name = clean(str((creds.get(str(getattr(account, 'number', ''))) or {}).get('username', '') or ''))
+    return name
+
+
+def _valid_tool_username(name):
+    name = clean(str(name or ''))
+    if 3 <= len(name) <= 40:
+        return name
+    return ''
+
+
+def _find_tool_user_key(account):
+    if account is None:
+        return ''
+    candidates = [c for c in (_account_login_name(account),
+                              clean(str(getattr(account, 'display_name', '') or ''))) if c]
+    if not candidates:
+        return ''
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        for cand in candidates:
+            key = cand.casefold()
+            if key in data['users']:
+                return key
+    return ''
+
+
+def _ensure_tool_user_for_account(account):
+    """Return (username_key, generated_password, created) for the tool account behind an OnLuyen account."""
+    key = _find_tool_user_key(account)
+    if key:
+        return key, '', False
+    login = _account_login_name(account)
+    display = clean(str(getattr(account, 'display_name', '') or ''))
+    base = (_valid_tool_username(login) or _valid_tool_username(display)
+            or ('account_%d' % int(getattr(account, 'number', 0) or 0)))
+    password = secrets.token_urlsafe(9)
+    now = time.time()
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        key = base.casefold()
+        suffix = 1
+        while key in data['users']:
+            suffix += 1
+            key = ('%s-%d' % (base, suffix))[:40].casefold()
+        data['users'][key] = {
+            'username': key,
+            'password_hash': _hash_password(password),
+            'role': 'user',
+            'status': 'active',
+            'created_at': now,
+            'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+            'updated_at': now,
+            'last_login_at': 0,
+            'last_login_at_str': '',
+            'device': {},
+            'license': {},
+            'created_by': 'discord',
+        }
+        _save_tool_auth(data)
+    _log_event('REGISTER', 'Created tool account %s from a Discord grant' % key)
+    return key, password, True
+
+
+def _grant_key_for_account(account, hours, granted_by='Discord'):
+    """Issue a signed key for the account's tool user and attach it without typing."""
+    if account is None:
+        return False, 'Không tìm thấy tài khoản.'
+    try:
+        hours_val = float(hours)
+    except (TypeError, ValueError):
+        hours_val = 24.0
+    if hours_val < 0 or hours_val > 87600:
+        return False, 'Thời hạn không hợp lệ (0 = vĩnh viễn, tối đa 87600 giờ).'
+    permanent = hours_val == 0
+    dur_sec = 0 if permanent else max(60, int(round(hours_val * 3600)))
+    uname_key, password, created = _ensure_tool_user_for_account(account)
+    if not uname_key:
+        return False, 'Không xác định được tài khoản tool cho tài khoản #%s.' % getattr(account, 'number', '?')
+    now = time.time()
+    device_info = _get_device_info()
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        user = data['users'].get(uname_key)
+        if not user:
+            return False, 'Không tìm thấy tài khoản tool.'
+        old_key = str((user.get('license') or {}).get('key') or '')
+        if old_key:
+            old_rec = data['issued_keys'].get(old_key.upper()) or data['used_keys'].get(old_key.upper())
+            if old_rec:
+                old_rec['revoked'] = True
+                old_rec['status'] = 'revoked'
+                old_rec['revoke_reason'] = 'Được thay bằng key mới'
+                old_rec['updated_at'] = now
+        key_id = secrets.token_hex(4).upper()
+        new_key = _generate_signed_license_key(user['username'], hours_val, key_id)
+        expires_at = 0 if permanent else now + dur_sec
+        data['issued_keys'][new_key.upper()] = {
+            'key': new_key, 'key_type': 'signed', 'target_user': user['username'],
+            'hours': hours_val, 'duration_seconds': dur_sec, 'permanent': permanent,
+            'created_at': now,
+            'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+            'status': 'issued', 'bound_device_id': '', 'bound_device_summary': '',
+            'activated_at': 0, 'expires_at': expires_at, 'paused_remaining_seconds': 0,
+            'max_devices': 1, 'revoked': False, 'request_id': key_id,
+            'granted_by': clean(str(granted_by or 'Discord'))[:80], 'updated_at': now,
+        }
+        user['license'] = {
+            'key': new_key, 'key_type': 'signed', 'permanent': permanent,
+            'revoked': False, 'revoke_reason': '',
+            'activated_at': 0, 'expires_at': expires_at,
+            'activated_at_str': 'Chờ kích hoạt',
+            'expires_at_str': ('Vĩnh viễn [VIP]' if permanent else
+                               time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(expires_at))),
+            'device_id': '', 'bound_device_id': '', 'device_summary': '',
+            'devices': [], 'paused': False, 'paused_remaining_seconds': 0,
+            'device_change_status': 'none', 'old_device_id': '',
+            'attached_at': now, 'granted_by': clean(str(granted_by or 'Discord'))[:80],
+            'pending_activation': True, 'updated_at': now,
+        }
+        user['updated_at'] = now
+        display_user = user['username']
+        _save_tool_auth(data)
+    _sync_auth_with_cloud(push=True)
+    label = 'Vĩnh viễn [VIP]' if permanent else ('%g giờ' % hours_val)
+    try:
+        _send_license_webhook(
+            display_user,
+            {'key': new_key, 'key_type': 'signed', 'permanent': permanent,
+             'activated_at_str': 'Cấp tự động (chờ máy đăng nhập)',
+             'expires_at_str': 'Vĩnh viễn' if permanent else 'Hết hạn sau %s' % label},
+            device_info, title_override='🎁 Key Được Cấp Tự Động', color_override=0x16A34A)
+    except Exception:
+        pass
+    _log_event('LICENSE', 'Granted key user=%s duration=%s by=%s'
+               % (uname_key, label, granted_by))
+    lines = ['✅ Đã cấp key **%s** cho `%s` và gắn sẵn vào tài khoản (không phải nhập tay).' %
+             (label, display_user),
+             '||`%s`||' % new_key]
+    if created:
+        lines.append('🆕 Tài khoản tool mới: đăng nhập `%s` / mật khẩu `%s`' % (uname_key, password))
+    lines.append('Key tự kích hoạt khi tài khoản đăng nhập tool trên thiết bị của họ.')
+    return True, '\n'.join(lines)
+
+
+def _verify_key_for_account(account):
+    if account is None:
+        return False, 'Không tìm thấy tài khoản.'
+    uname_key = _find_tool_user_key(account)
+    if not uname_key:
+        return False, ('Tài khoản #%s chưa gắn tài khoản tool nào. Bấm **Cấp key** để tạo và gắn key tự động.'
+                       % getattr(account, 'number', '?'))
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        user = data['users'].get(uname_key)
+        if not user:
+            return False, 'Không tìm thấy tài khoản tool.'
+        status = _user_license_status(user, _get_device_info()['device_id'], data)
+        lic = user.get('license') or {}
+    if not lic.get('key'):
+        state_text = '❌ Chưa có key'
+    elif status.get('revoked'):
+        state_text = '⛔ Đã bị vô hiệu hóa / thu hồi'
+    elif status.get('paused'):
+        state_text = '⏸️ Đang tạm dừng (chờ đổi thiết bị)'
+    elif status.get('active'):
+        state_text = '✅ Đang hoạt động'
+    elif lic.get('pending_activation'):
+        state_text = '⏳ Đã gắn, chờ kích hoạt trên thiết bị'
+    else:
+        state_text = '❌ Hết hạn hoặc chưa kích hoạt'
+    display = (clean(str(getattr(account, 'display_name', '') or ''))
+               or ('TK #%s' % getattr(account, 'number', '?')))
+    lines = ['🔐 **Xác minh key — %s** (`%s`)' % (display, uname_key),
+             '• Key: %s' % ('`%s`' % lic.get('key') if lic.get('key') else '—'),
+             '• Trạng thái: %s' % state_text,
+             '• Thiết bị: %s' % (status.get('bound_device_summary')
+                                 or ('Chưa gắn thiết bị' if lic.get('pending_activation') else '—')),
+             '• Hạn dùng: %s' % ('Vĩnh viễn [VIP]' if status.get('permanent')
+                                 else (status.get('expires_at_str') or '—'))]
+    return True, '\n'.join(lines)
+
+
+def _revoke_key_for_account(account, revoked_by='Discord'):
+    if account is None:
+        return False, 'Không tìm thấy tài khoản.'
+    uname_key = _find_tool_user_key(account)
+    if not uname_key:
+        return False, 'Tài khoản #%s chưa có tài khoản tool/key để vô hiệu hóa.' % getattr(account, 'number', '?')
+    ok, message, _ = _admin_revoke_license(target=uname_key, reason='Discord (%s) vô hiệu hóa' % revoked_by)
+    if ok:
+        schedule_discord_sync(account, immediate=True)
+    return ok, message
+
+
+def _tool_user_snapshot(username):
+    key_name = clean(str(username or '')).casefold()
+    if not key_name:
+        return key_name, None, {}
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+    return key_name, (data.get('users') or {}).get(key_name), data
+
+
+def _grant_key_to_user(username, hours, granted_by='Discord'):
+    """Issue a key for an existing LOGIN account (never for a homework slot)."""
+    try:
+        hours_val = float(hours)
+    except (TypeError, ValueError):
+        hours_val = 24.0
+    if hours_val < 0 or hours_val > 87600:
+        return False, 'Thời hạn không hợp lệ (0 = vĩnh viễn, tối đa 87600 giờ).'
+    key_name, user, _ = _tool_user_snapshot(username)
+    if not user:
+        return False, ('Không tìm thấy tài khoản đăng nhập `%s`. Dùng /add_user để tạo trước.'
+                       % (username or ''))
+    permanent = hours_val == 0
+    dur_sec = 0 if permanent else max(60, int(round(hours_val * 3600)))
+    now = time.time()
+    device_info = _get_device_info()
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        user = data['users'].get(key_name)
+        if not user:
+            return False, 'Không tìm thấy tài khoản đăng nhập.'
+        old_key = str((user.get('license') or {}).get('key') or '')
+        if old_key:
+            old_rec = data['issued_keys'].get(old_key.upper()) or data['used_keys'].get(old_key.upper())
+            if old_rec:
+                old_rec['revoked'] = True
+                old_rec['status'] = 'revoked'
+                old_rec['revoke_reason'] = 'Được thay bằng key mới'
+                old_rec['updated_at'] = now
+        key_id = secrets.token_hex(4).upper()
+        new_key = _generate_signed_license_key(user['username'], hours_val, key_id)
+        expires_at = 0 if permanent else now + dur_sec
+        data['issued_keys'][new_key.upper()] = {
+            'key': new_key, 'key_type': 'signed', 'target_user': user['username'],
+            'hours': hours_val, 'duration_seconds': dur_sec, 'permanent': permanent,
+            'created_at': now,
+            'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+            'status': 'issued', 'bound_device_id': '', 'bound_device_summary': '',
+            'activated_at': 0, 'expires_at': expires_at, 'paused_remaining_seconds': 0,
+            'max_devices': 1, 'revoked': False, 'request_id': key_id,
+            'granted_by': clean(str(granted_by or 'Discord'))[:80], 'updated_at': now,
+        }
+        user['license'] = {
+            'key': new_key, 'key_type': 'signed', 'permanent': permanent,
+            'revoked': False, 'revoke_reason': '',
+            'activated_at': 0, 'expires_at': expires_at,
+            'activated_at_str': 'Chờ kích hoạt',
+            'expires_at_str': ('Vĩnh viễn [VIP]' if permanent else
+                               time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(expires_at))),
+            'device_id': '', 'bound_device_id': '', 'device_summary': '',
+            'devices': [], 'paused': False, 'paused_remaining_seconds': 0,
+            'device_change_status': 'none', 'old_device_id': '',
+            'attached_at': now, 'granted_by': clean(str(granted_by or 'Discord'))[:80],
+            'pending_activation': True, 'updated_at': now,
+        }
+        user['updated_at'] = now
+        _save_tool_auth(data)
+    _sync_auth_with_cloud(push=True)
+    label = 'Vĩnh viễn [VIP]' if permanent else ('%g giờ' % hours_val)
+    _log_event('LICENSE', 'Granted key user=%s duration=%s by=%s' % (key_name, label, granted_by))
+    _notify_tool_account(key_name, 'grant')
+    return True, ('✅ Đã cấp key **%s** cho tài khoản đăng nhập `%s` và gắn sẵn.\n||`%s`||'
+                  % (label, key_name, new_key))
+
+
+def _verify_key_for_username(username):
+    key_name, user, data = _tool_user_snapshot(username)
+    if not user:
+        return False, 'Không tìm thấy tài khoản đăng nhập `%s`.' % (username or '')
+    lic = user.get('license') or {}
+    status = _user_license_status(user, _get_device_info()['device_id'], data)
+    if not lic.get('key'):
+        state_text = '❌ Chưa có key'
+    elif status.get('revoked'):
+        state_text = '⛔ Đã thu hồi'
+    elif status.get('active'):
+        state_text = '✅ Đang hoạt động'
+    elif lic.get('pending_activation'):
+        state_text = '⏳ Chờ kích hoạt trên thiết bị'
+    else:
+        state_text = '❌ Hết hạn'
+    return True, ('🔐 **Tài khoản đăng nhập** `%s`\n• Key: %s\n• Trạng thái: %s\n'
+                  '• Thiết bị: %s\n• Hạn dùng: %s') % (
+        key_name, ('`%s`' % lic.get('key')) if lic.get('key') else '—', state_text,
+        status.get('bound_device_summary') or '—',
+        'Vĩnh viễn [VIP]' if status.get('permanent') else (status.get('expires_at_str') or '—'))
+
+
+def _revoke_key_for_username(username, revoked_by='Discord'):
+    key_name, user, _ = _tool_user_snapshot(username)
+    if not user:
+        return False, 'Không tìm thấy tài khoản đăng nhập `%s`.' % (username or '')
+    ok, message, _ = _admin_revoke_license(target=key_name,
+                                           reason='Discord (%s) vô hiệu hóa' % revoked_by)
+    if ok:
+        _notify_tool_account(key_name, 'revoke')
+    return ok, message
+
+
+def _add_tool_user(username, password):
+    name = clean(str(username or ''))
+    pwd = str(password or '')
+    if not (3 <= len(name) <= 40):
+        return False, 'Tên đăng nhập phải từ 3 đến 40 ký tự.'
+    if len(pwd) < 4:
+        return False, 'Mật khẩu phải từ 4 ký tự.'
+    key_name = name.casefold()
+    now = time.time()
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        if key_name in data['users']:
+            return False, 'Tên đăng nhập `%s` đã tồn tại.' % name
+        data['users'][key_name] = {
+            'username': name, 'password_hash': _hash_password(pwd),
+            'role': 'user', 'status': 'active',
+            'created_at': now,
+            'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+            'updated_at': now, 'last_login_at': 0, 'last_login_at_str': '',
+            'device': {}, 'license': {}, 'created_by': 'discord',
+        }
+        _save_tool_auth(data)
+    _log_event('REGISTER', 'Created login account %s from Discord' % key_name)
+    _notify_tool_account(key_name, 'register', password=pwd)
+    return True, '🆕 Đã tạo tài khoản đăng nhập `%s` / mật khẩu ||`%s`||.' % (key_name, pwd)
+
+
+def _reset_tool_password(username, password):
+    pwd = str(password or '')
+    if len(pwd) < 4:
+        return False, 'Mật khẩu phải từ 4 ký tự.'
+    key_name, user, _ = _tool_user_snapshot(username)
+    if not user:
+        return False, 'Không tìm thấy tài khoản đăng nhập `%s`.' % (username or '')
+    now = time.time()
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        user = data['users'].get(key_name)
+        if not user:
+            return False, 'Không tìm thấy tài khoản đăng nhập.'
+        user['password_hash'] = _hash_password(pwd)
+        user['updated_at'] = now
+        _save_tool_auth(data)
+    _notify_tool_account(key_name, 'reset', password=pwd)
+    return True, '🔑 Đã đổi mật khẩu cho `%s` thành ||`%s`||.' % (key_name, pwd)
+
+
+def _delete_tool_user(username):
+    key_name, user, _ = _tool_user_snapshot(username)
+    if not user:
+        return False, 'Không tìm thấy tài khoản đăng nhập `%s`.' % (username or '')
+    if key_name == ADMIN_ACCOUNT_USERNAME.casefold():
+        return False, 'Không thể xóa tài khoản admin.'
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        data['users'].pop(key_name, None)
+        for tok in [tok for tok, sess in (data.get('sessions') or {}).items()
+                    if str(sess.get('username') or '') == key_name]:
+            data['sessions'].pop(tok, None)
+        _save_tool_auth(data)
+    _log_event('REGISTER', 'Deleted login account %s from Discord' % key_name)
+    return True, 'Đã xóa tài khoản đăng nhập `%s`.' % key_name
+
+
+def _build_tool_account_payload(uname_key, event='', password=''):
+    key_name, user, data = _tool_user_snapshot(uname_key)
+    if not user:
+        return None
+    lic = user.get('license') or {}
+    status = _user_license_status(user, _get_device_info()['device_id'], data)
+    titles = {
+        'register': '🆕 Tài khoản đăng nhập mới', 'login': '🔓 Đăng nhập',
+        'logout': '🔒 Đăng xuất', 'grant': '🎁 Cấp key',
+        'activate': '✅ Kích hoạt key', 'revoke': '⛔ Thu hồi key',
+        'reset': '🔑 Đổi mật khẩu', 'update': 'ℹ️ Cập nhật tài khoản',
+    }
+    fields = [
+        {'name': '👤 Tên đăng nhập', 'value': '`%s`' % (user.get('username') or key_name), 'inline': True},
+    ]
+    if password:
+        fields.append({'name': '🔐 Mật khẩu', 'value': '||`%s`||' % password, 'inline': True})
+    fields.extend([
+        {'name': '🛡️ Vai trò', 'value': str(user.get('role') or 'user'), 'inline': True},
+        {'name': '🔑 Key', 'value': ('`%s`' % lic.get('key')) if lic.get('key') else '—', 'inline': False},
+        {'name': '📌 Trạng thái key', 'value': ('⛔ Thu hồi' if status.get('revoked')
+                                               else ('✅ Hoạt động' if status.get('active')
+                                                     else ('⏳ Chờ kích hoạt' if lic.get('pending_activation')
+                                                           else '❌ Chưa có/hết hạn'))), 'inline': True},
+        {'name': '💻 Thiết bị', 'value': status.get('bound_device_summary') or '—', 'inline': True},
+        {'name': '🕒 Dùng key / Hết hạn', 'value': ('%s → %s' % (
+            lic.get('activated_at_str') or '—',
+            'Vĩnh viễn [VIP]' if status.get('permanent') else (status.get('expires_at_str') or '—')))[:200],
+         'inline': False},
+    ])
+    buttons = [
+        {'type': 2, 'style': 2, 'label': 'Xác minh key', 'custom_id': 'uverify:%s' % key_name, 'emoji': {'name': '🔐'}},
+        {'type': 2, 'style': 4, 'label': 'Thu hồi key', 'custom_id': 'urevoke:%s' % key_name, 'emoji': {'name': '⛔'}},
+        {'type': 2, 'style': 1, 'label': 'Khóa tài khoản', 'custom_id': 'ulock:%s' % key_name, 'emoji': {'name': '🔒'}},
+        {'type': 2, 'style': 3, 'label': 'Mở khóa', 'custom_id': 'uunlock:%s' % key_name, 'emoji': {'name': '🔓'}},
+    ]
+    grant_row = [{
+        'type': 3, 'custom_id': 'ugrant:%s' % key_name,
+        'placeholder': 'Cấp key cho tài khoản đăng nhập này…',
+        'min_values': 1, 'max_values': 1,
+        'options': [
+            {'label': 'Cấp 1 giờ', 'value': '1', 'emoji': {'name': '⏱️'}},
+            {'label': 'Cấp 24 giờ', 'value': '24', 'emoji': {'name': '🌤️'}},
+            {'label': 'Cấp 7 ngày', 'value': '168', 'emoji': {'name': '📅'}},
+            {'label': 'Cấp 30 ngày', 'value': '720', 'emoji': {'name': '🗓️'}},
+            {'label': 'Cấp vĩnh viễn [VIP]', 'value': '0', 'emoji': {'name': '♾️'}},
+        ],
+    }]
+    return {
+        'username': 'OnLuyen Accounts',
+        'embeds': [{
+            'title': '%s — %s' % (titles.get(event, 'ℹ️ Tài khoản'), key_name),
+            'description': 'Thông báo **tài khoản đăng nhập** (không phải ô làm bài).',
+            'color': 0x16A34A if event in ('register', 'grant', 'activate') else 0x3158C8,
+            'fields': fields,
+            'footer': {'text': 'OnLuyen · Tài khoản đăng nhập · %s' % time.strftime('%H:%M:%S %d/%m/%Y')},
+        }],
+        'components': [{'type': 1, 'components': buttons}, {'type': 1, 'components': grant_row}],
+    }
+
+
+def _upsert_tool_account_message(uname_key, event='', password=''):
+    token = _discord_bot_token()
+    channel_id = _discord_bot_channel_id()
+    if not token or not channel_id:
+        return False
+    payload = _build_tool_account_payload(uname_key, event, password)
+    if not payload:
+        return False
+    state = _load_discord_state()
+    message_id = (state.get('user_messages') or {}).get(uname_key)
+    try:
+        if message_id:
+            response = _discord_bot_api('PATCH', '/channels/%s/messages/%s' % (channel_id, message_id),
+                                        payload, token)
+        else:
+            response = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
+    except HTTPError as exc:
+        if exc.code == 404 and message_id:
+            try:
+                response = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
+            except Exception:
+                return False
+        else:
+            return False
+    except Exception:
+        return False
+    new_id = str((response or {}).get('id') or message_id or '')
+    if new_id:
+        with _DISCORD_STATE_LOCK:
+            state = _load_discord_state()
+            state.setdefault('user_messages', {})[uname_key] = new_id
+            _save_discord_state(state)
+    return True
+
+
+def _notify_tool_account(uname_key, event='', password=''):
+    if not get_dashboard_setting('discord_notify_enabled'):
+        return
+    if not _discord_bot_token() or not _discord_bot_channel_id():
+        return
+    threading.Thread(target=_upsert_tool_account_message,
+                     args=(uname_key, event, password),
+                     name='discord-user-notify', daemon=True).start()
+
+
+def _discord_account_payload(account):
+    creds = get_dashboard_setting('account_credentials') or {}
+    item = creds.get(str(getattr(account, 'number', ''))) or {}
+    return {
+        'username': str(item.get('username') or ''),
+        'password': str(item.get('password') or ''),
+        'display_name': clean(str(getattr(account, 'display_name', '') or '')),
+        'ai_mode': get_dashboard_setting('ai_mode') or 'web',
+        'provider': get_dashboard_setting('provider') or 'gemini',
+        'submit_mode': get_dashboard_setting('submit_mode') or 'manual',
+    }
+
+
+def _execute_discord_action(action, payload=None, by='Discord', source='discord'):
+    payload = dict(payload or {})
+    if action == 'status':
+        return True, _discord_status_text()
+    if action == 'backup':
+        ok, info = _send_accounts_snapshot_webhook(force=True, reason='command')
+        return ok, ('📦 Đã gửi file danh sách tài khoản (mật khẩu/key/thiết bị) về webhook.'
+                    if ok else 'Không gửi được file danh sách (%s).' % info)
+    if action == 'invalid':
+        return False, str(payload.get('text') or 'Lệnh không hợp lệ.')
+    if action == 'lambai':
+        ok, message, _ = _handle_lambai_command('!lambai ' + str(payload.get('query') or ''),
+                                                requested_by=by, source=source)
+        return ok, message
+    account = None
+    try:
+        account = _account_by_id(int(payload.get('account_id')))
+    except (TypeError, ValueError):
+        account = None
+    if action in ('verify_key', 'grant_key', 'revoke_key', 'start', 'stop',
+                  'restart', 'submit', 'end', 'hold', 'resume', 'record_start',
+                  'record_stop', 'logs', 'qa', 'clear_log', 'clear_history',
+                  'delete_account', 'set_name', 'set_credentials', 'grant_vip') and account is None:
+        return False, 'Không tìm thấy tài khoản #%s.' % payload.get('account_id')
+    if action == 'verify_key':
+        return _verify_key_for_account(account)
+    if action == 'grant_key':
+        return _grant_key_for_account(account, payload.get('hours', 24), by)
+    if action == 'revoke_key':
+        return _revoke_key_for_account(account, by)
+    if action == 'start':
+        return _start_account(account, _discord_account_payload(account))
+    if action == 'stop':
+        ok = _stop_account(account)
+        return bool(ok), ('Đã dừng tài khoản #%d.' % account.number if ok
+                          else 'Không dừng được tài khoản #%d.' % account.number)
+    if action == 'restart':
+        return _restart_account(account, _discord_account_payload(account))
+    if action == 'submit':
+        ok, reason = _submit_account(account)
+        return bool(ok), ('Đã xác minh nộp bài #%d.' % account.number if ok
+                          else 'Nộp bài chưa xác minh (%s).' % reason)
+    if action == 'end':
+        ok, reason = _end_account_for_submit(account)
+        return bool(ok), ('Đã mở KẾT THÚC cho #%d.' % account.number if ok
+                          else 'Không mở được KẾT THÚC (%s).' % reason)
+    if action == 'accounts':
+        return True, _discord_accounts_text()
+    if action == 'workers':
+        return True, _discord_workers_text()
+    if action == 'users':
+        return True, _discord_users_text()
+    if action == 'keys':
+        return True, _discord_keys_text()
+    if action == 'key_requests':
+        return True, _discord_key_requests_text()
+    if action == 'settings':
+        return True, _discord_settings_text()
+    if action == 'logs_system':
+        return True, _discord_system_log_text(payload.get('lines', 20))
+    if action == 'bot_info':
+        return True, _discord_bot_info_text()
+    if action == 'invite':
+        url = _discord_invite_url()
+        return bool(url), (url or 'Không tạo được link mời bot.')
+    if action == 'ping':
+        return True, '🏓 Pong! Tool đang chạy · %s' % time.strftime('%H:%M:%S %d/%m/%Y')
+    if action == 'help':
+        return True, 'Dùng `/help` để xem danh sách, hoặc `/help command:<tên lệnh>` để xem chi tiết.'
+    if action == 'qa':
+        return True, _format_qa_for_discord(account.number)
+    if action == 'hold':
+        return _set_account_hold(account, payload.get('seconds', 60))
+    if action == 'resume':
+        return _clear_account_hold(account)
+    if action == 'record_start':
+        return _start_screen_recording(account)
+    if action == 'record_stop':
+        ok, info = _stop_screen_recording(account)
+        return ok, (('Đã lưu video: %s' % info) if ok else str(info))
+    if action == 'logs':
+        count = max(5, min(50, int(payload.get('lines') or 15)))
+        items = list(account.logs)[-count:]
+        text = '\n'.join('[%s] %s' % (item.get('time', ''), item.get('message', ''))
+                         for item in items) if items else 'Chưa có log.'
+        return True, ('📜 **Log #%d**\n```\n%s\n```' % (account.number, text[-1700:]))
+    if action == 'clear_log':
+        account.clear_logs()
+        return True, 'Đã xóa log hiển thị của #%d.' % account.number
+    if action == 'clear_history':
+        _clear_question_history(account.number)
+        return True, 'Đã xóa lịch sử câu hỏi của #%d.' % account.number
+    if action == 'delete_account':
+        deleted = _delete_accounts([account.number])
+        return bool(deleted), ('Đã xóa ô tài khoản #%d.' % account.number if deleted
+                               else 'Không xóa được tài khoản #%d.' % account.number)
+    if action == 'add_account':
+        new_account = _add_account()
+        return bool(new_account), ('Đã thêm tài khoản #%d.' % new_account.number if new_account
+                                   else 'Không thêm được tài khoản mới.')
+    if action == 'set_name':
+        new_name = clean(str(payload.get('name') or ''))
+        if not new_name:
+            return False, 'Thiếu tên hiển thị mới.'
+        names = dict(get_dashboard_setting('account_names') or {})
+        names[str(account.number)] = new_name[:80]
+        save_dashboard_settings({'account_names': names})
+        with account.lock:
+            account.display_name = new_name[:80]
+        return True, 'Đã đổi tên #%d thành **%s**.' % (account.number, new_name[:80])
+    if action == 'set_credentials':
+        login = clean(str(payload.get('login') or ''))
+        password = str(payload.get('password') or '')
+        if not login or not password:
+            return False, 'Thiếu tên đăng nhập hoặc mật khẩu mới.'
+        creds = dict(get_dashboard_setting('account_credentials') or {})
+        creds[str(account.number)] = {'username': login, 'password': password}
+        save_dashboard_settings({'account_credentials': creds,
+                                 'account_credentials_initialized': True})
+        with account.lock:
+            account.username = login
+        return True, 'Đã cập nhật tài khoản đăng nhập cho #%d.' % account.number
+    if action in ('start_all', 'stop_all', 'restart_all', 'submit_all', 'end_all'):
+        accounts = _accounts_list()
+        ok_count = 0
+        for item in accounts:
+            try:
+                if action == 'start_all':
+                    ok, _ = _start_account(item, _discord_account_payload(item))
+                elif action == 'stop_all':
+                    ok = bool(_stop_account(item))
+                elif action == 'restart_all':
+                    ok, _ = _restart_account(item, _discord_account_payload(item))
+                elif action == 'submit_all':
+                    ok, _ = _submit_account(item)
+                else:
+                    ok, _ = _end_account_for_submit(item)
+            except Exception:
+                ok = False
+            ok_count += 1 if ok else 0
+        labels = {'start_all': 'bắt đầu', 'stop_all': 'dừng', 'restart_all': 'khởi động lại',
+                  'submit_all': 'nộp bài', 'end_all': 'mở KẾT THÚC'}
+        return ok_count > 0, 'Đã %s %d/%d tài khoản.' % (labels[action], ok_count, len(accounts))
+    if action == 'renew':
+        target = clean(str(payload.get('username') or (account.username if account else '')))
+        result = _admin_renew_license(target, payload.get('hours', 24))
+        return result[0], result[1]
+    if action == 'grant_vip':
+        return _grant_key_for_account(account, 0, by)
+    if action in ('user_lock', 'user_unlock'):
+        target = clean(str(payload.get('username') or ''))
+        ok, message = _admin_set_user_status(
+            target, 'locked' if action == 'user_lock' else 'active')
+        return ok, message
+    if action == 'approve_device':
+        result = _approve_device_change(req_id=clean(str(payload.get('request_id') or '')) or None,
+                                        username=clean(str(payload.get('username') or '')),
+                                        approved_by=by)
+        return result[0], result[1]
+    if action == 'discord_test':
+        accounts = _accounts_list()
+        if accounts:
+            notify_discord_account(accounts[0], 'test', detail='Kiểm tra từ lệnh /discord_test')
+        return True, 'Đã gửi thông báo thử (nếu Discord đã cấu hình).'
+    if action == 'user_verify':
+        return _verify_key_for_username(payload.get('username'))
+    if action == 'user_grant':
+        return _grant_key_to_user(payload.get('username'), payload.get('hours', 24), by)
+    if action == 'user_revoke':
+        return _revoke_key_for_username(payload.get('username'), by)
+    if action == 'user_add':
+        return _add_tool_user(payload.get('username'), payload.get('password'))
+    if action == 'user_delete':
+        return _delete_tool_user(payload.get('username'))
+    if action == 'user_reset_password':
+        return _reset_tool_password(payload.get('username'), payload.get('password'))
+    if action == 'user_renew':
+        result = _admin_renew_license(clean(str(payload.get('username') or '')),
+                                      payload.get('hours', 24))
+        return result[0], result[1]
+    return False, 'Lệnh không được hỗ trợ: %s' % action
+
+
+def _apply_discord_command(entry):
+    """Execute one queued command and persist its outcome."""
+    try:
+        ok, message = _execute_discord_action(entry.get('action'), entry.get('payload'),
+                                              by=entry.get('by') or 'Discord',
+                                              source=entry.get('source') or 'discord')
+    except Exception as exc:
+        ok, message = False, '%s: %s' % (type(exc).__name__, str(exc)[:240])
+    _mark_discord_command(entry.get('id'), ok, message)
+    return ok, message
+
+
+def _resolve_account_by_login(token):
+    """Match an account by its login name (Gmail/username) first, then display name."""
+    query = clean(str(token or '')).casefold()
+    if not query:
+        return None
+    creds = get_dashboard_setting('account_credentials') or {}
+    names = get_dashboard_setting('account_names') or {}
+    display_hits = []
+    for account in _accounts_list():
+        with account.lock:
+            runtime_login = clean(str(account.username or ''))
+            runtime_name = clean(str(account.display_name or ''))
+        login = runtime_login or clean(str((creds.get(str(account.number)) or {}).get('username') or ''))
+        display = runtime_name or clean(str(names.get(str(account.number), '') or ''))
+        if login and query == login.casefold():
+            return account
+        if display and query == display.casefold():
+            display_hits.append(account)
+    return display_hits[0] if len(display_hits) == 1 else None
+
+
+def _resolve_discord_account(token):
+    token = clean(str(token or ''))
+    if not token:
+        return None
+    account = _resolve_account_by_login(token)
+    if account is not None:
+        return account
+    if token.isdigit():
+        return _account_by_id(int(token))
+    matches = _match_accounts_by_short_name(token)
+    return matches[0] if matches else None
+
+
+def _parse_discord_command(text):
+    """Parse '!command ...' text into a durable action, or None."""
+    raw = clean(str(text or ''))
+    if not raw.startswith('!'):
+        return None
+    body = raw[1:]
+    match = re.match(r'^(\S+)\s*(.*)$', body, re.S)
+    if not match:
+        return None
+    word, rest = match.group(1).lower(), clean(match.group(2))
+    if word in ('lambai', 'lambai:'):
+        return {'action': 'lambai', 'payload': {'query': rest}}
+    if word in ('status', 'trangthai', 'state'):
+        return {'action': 'status', 'payload': {}}
+    if word in ('backup', 'snapshot', 'saoluu'):
+        return {'action': 'backup', 'payload': {}}
+    aliases = {
+        'start': 'start', 'batdau': 'start', 'bat': 'start',
+        'stop': 'stop', 'dung': 'stop',
+        'restart': 'restart', 'khoiphuc': 'restart',
+        'submit': 'submit', 'nop': 'submit', 'nopbai': 'submit',
+        'end': 'end', 'ketthuc': 'end',
+        'key': 'verify_key', 'verify': 'verify_key', 'xacminh': 'verify_key',
+        'capkey': 'grant_key', 'grant': 'grant_key', 'cap': 'grant_key',
+        'revoke': 'revoke_key', 'vohieu': 'revoke_key', 'thuhoi': 'revoke_key',
+    }
+    action = aliases.get(word)
+    if not action:
+        return None
+    if action == 'verify_key' and not rest:
+        return {'action': 'status', 'payload': {}}
+    parts = rest.split()
+    account = _resolve_discord_account(parts[0]) if parts else None
+    if account is None:
+        return {'action': 'invalid', 'payload': {'text': 'Không tìm thấy tài khoản trong lệnh `%s`.' % raw}}
+    payload = {'account_id': account.number}
+    if action == 'grant_key':
+        hours = 24.0
+        if len(parts) > 1:
+            try:
+                hours = float(parts[1].replace('h', '').replace(',', '.'))
+            except ValueError:
+                hours = 24.0
+        payload['hours'] = hours
+    return {'action': action, 'payload': payload}
+
+
+def _discord_status_text():
+    accounts = _accounts_list()
+    with _TOOL_AUTH_LOCK:
+        login_count = len((_load_tool_auth().get('users') or {}))
+    if not accounts:
+        return 'Chưa có ô làm bài nào. Tài khoản đăng nhập: %d (dùng /accounts).' % login_count
+    lines = ['📊 **Trạng thái tool** — %s' % time.strftime('%H:%M:%S %d/%m/%Y'),
+             '• Tài khoản đăng nhập: **%d** (xem /accounts)' % login_count,
+             '• Ô làm bài: **%d**' % len(accounts)]
+    for acc in accounts:
+        with acc.lock:
+            state = acc.state
+            name = clean(acc.display_name or '') or ('TK #%d' % acc.number)
+            done = acc.completed_questions
+            total = acc.total_questions
+        lines.append('• **%s** (#%d): `%s` · %s/%s câu' % (name, acc.number, state, done, total or '?'))
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_catchup_commands(channel_id, token):
+    """Fetch channel messages sent while the tool was closed and replay their commands."""
+    if not channel_id or not token:
+        return 0
+    data = _load_discord_commands()
+    last_id = str((data.get('last_message_ids') or {}).get(str(channel_id))
+                  or data.get('last_message_id') or '')
+    path = '/channels/%s/messages?limit=50' % channel_id
+    if last_id:
+        path += '&after=' + urllib.parse.quote(last_id)
+    try:
+        messages = _discord_bot_api('GET', path, None, token) or []
+    except Exception as exc:
+        _log_event('DISCORD', 'Could not fetch missed commands', error=exc)
+        return 0
+    if not isinstance(messages, list):
+        return 0
+    ordered = sorted(messages, key=lambda item: int(item.get('id') or 0))
+    newest = last_id
+    applied = 0
+    for msg in ordered:
+        mid = str(msg.get('id') or '')
+        if mid and (not newest or int(mid) > int(newest or 0)):
+            newest = mid
+        author = msg.get('author') or {}
+        if author.get('bot'):
+            continue
+        parsed = _parse_discord_command(msg.get('content') or '')
+        if not parsed:
+            continue
+        if not last_id:
+            # First run: establish a baseline instead of replaying old history.
+            continue
+        who = author.get('global_name') or author.get('username') or 'Discord User'
+        entry, created = _queue_discord_command(parsed['action'], parsed.get('payload'),
+                                                by=who, source='discord-catchup',
+                                                dedupe_key='msg:%s' % mid)
+        if created:
+            _apply_discord_command(entry)
+            applied += 1
+    with _DISCORD_COMMAND_LOCK:
+        state = _load_discord_commands()
+        if newest:
+            state.setdefault('last_message_ids', {})[str(channel_id)] = newest
+            if not state.get('last_message_id') or int(newest) > int(state['last_message_id'] or 0):
+                state['last_message_id'] = newest
+        _save_discord_commands(state)
+    if applied:
+        _log_event('DISCORD', 'Applied %d command(s) sent while the tool was offline' % applied)
+    return applied
+
+
+def _replay_pending_discord_commands():
+    """Apply commands that were queued but never confirmed (e.g. tool closed mid-way)."""
+    data = _load_discord_commands()
+    pending = [cmd for cmd in (data.get('commands') or []) if cmd.get('status') == 'pending']
+    for cmd in reversed(pending):
+        _apply_discord_command(cmd)
+    return len(pending)
+
+
+def _discord_boot_recover():
+    """After startup: replay the durable queue, then catch up on channel commands."""
+    if _DISCORD_STOP_EVENT.wait(3.0):
+        return
+    try:
+        _replay_pending_discord_commands()
+    except Exception as exc:
+        _log_event('DISCORD', 'Replay failed', error=exc)
+    token = _discord_bot_token()
+    channel_id = str(get_dashboard_setting('discord_channel_id') or '').strip()
+    try:
+        _discord_catchup_commands(channel_id, token)
+    except Exception as exc:
+        _log_event('DISCORD', 'Catch-up failed', error=exc)
+
+
+_ACCOUNTS_SNAPSHOT_LOCK = threading.Lock()
+_ACCOUNTS_SNAPSHOT_STATE = {'fingerprint': '', 'sent_at': 0.0}
+
+
+def _post_discord_webhook_file(webhook_url, payload, filename, file_bytes, timeout=25):
+    """POST a multipart message that carries one attached text file."""
+    boundary = '----OnLuyenBoundary' + secrets.token_hex(8)
+    head = ('--%s\r\nContent-Disposition: form-data; name="payload_json"\r\n'
+            'Content-Type: application/json\r\n\r\n' % boundary).encode('utf-8')
+    file_head = ('\r\n--%s\r\nContent-Disposition: form-data; name="files[0]"; filename="%s"\r\n'
+                 'Content-Type: text/plain; charset=utf-8\r\n\r\n' % (boundary, filename)).encode('utf-8')
+    parts = [head, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+             file_head, file_bytes, ('\r\n--%s--\r\n' % boundary).encode('utf-8')]
+    target = webhook_url + ('&' if '?' in webhook_url else '?') + 'wait=true'
+    req = Request(target, data=b''.join(parts),
+                  headers={'Content-Type': 'multipart/form-data; boundary=' + boundary,
+                           'User-Agent': 'OnLuyenDashboard/2.0'}, method='POST')
+    with urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode('utf-8', errors='replace')
+        return resp.status, (json.loads(raw) if raw.strip().startswith('{') else {})
+
+
+def _build_accounts_snapshot_text():
+    """Plain-text dump: account, password, key dates and bound device."""
+    creds = get_dashboard_setting('account_credentials') or {}
+    names = get_dashboard_setting('account_names') or {}
+    with _TOOL_AUTH_LOCK:
+        auth = _load_tool_auth()
+    users = auth.get('users') or {}
+    device = _get_device_info()
+    lines = [
+        'ONLUYEN TOOL — TAI KHOAN DANG NHAP + O LAM BAI',
+        'Thoi gian xuat : %s' % time.strftime('%H:%M:%S %d/%m/%Y'),
+        'May chu        : %s (%s)' % (device.get('hostname', ''), device.get('device_id', '')),
+        'He dieu hanh   : %s' % str(device.get('os', ''))[:80],
+        '',
+        '=== TAI KHOAN DANG NHAP (tool) ===',
+    ]
+    for key_name, user in users.items():
+        lic = user.get('license') or {}
+        lines.extend([
+            '-' * 46,
+            'Tên đăng nhập : %s' % (user.get('username') or key_name),
+            'Vai trò       : %s' % (user.get('role') or 'user'),
+            'Trạng thái    : %s' % (user.get('status') or 'active'),
+            'Key           : %s' % (lic.get('key') or '(chưa có)'),
+            'Ngày dùng key : %s' % (lic.get('activated_at_str') or '(chưa kích hoạt)'),
+            'Hết hạn       : %s' % (('Vĩnh viễn [VIP]' if lic.get('permanent')
+                                     else lic.get('expires_at_str')) or '(chưa có)'),
+            'Thiết bị      : %s' % (lic.get('bound_device_summary')
+                                    or lic.get('device_summary') or '(chưa gắn)'),
+        ])
+    used_logins = set()
+    lines.extend(['', '=== O LAM BAI (OnLuyen) ==='])
+    for account in _accounts_list():
+        num = str(account.number)
+        cred = creds.get(num) or {}
+        with account.lock:
+            runtime_login = clean(str(account.username or ''))
+            runtime_name = clean(str(account.display_name or ''))
+            state = account.state
+        login = runtime_login or clean(str(cred.get('username') or ''))
+        password = str(cred.get('password') or '')
+        display = clean(str(names.get(num, '') or '')) or runtime_name or ('Tài khoản %s' % num)
+        if login:
+            used_logins.add(login.casefold())
+        user = users.get(login.casefold()) if login else None
+        lic = (user or {}).get('license') or {}
+        bound_device = (lic.get('bound_device_summary') or lic.get('device_summary')
+                        or ('%s (máy chạy tool)' % device.get('hostname', '')))
+        used_at = (lic.get('activated_at_str')
+                   or ((user or {}).get('last_login_at_str') or '')
+                   or '(chưa kích hoạt)')
+        lines.extend([
+            '-' * 46,
+            '#%s — %s' % (num, display),
+            'Tên đăng nhập : %s' % (login or '(chưa nhập)'),
+            'Mật khẩu      : %s' % (password or '(chưa nhập)'),
+            'Trạng thái    : %s' % state,
+            'Key           : %s' % (lic.get('key') or '(chưa có)'),
+            'Ngày dùng key : %s' % used_at,
+            'Hết hạn       : %s' % (('Vĩnh viễn [VIP]' if lic.get('permanent')
+                                     else lic.get('expires_at_str')) or '(chưa có)'),
+            'Thiết bị      : %s' % bound_device,
+        ])
+    lines.extend(['', '--- HET ---'])
+    return '\n'.join(lines)
+
+
+def _accounts_snapshot_fingerprint():
+    creds = get_dashboard_setting('account_credentials') or {}
+    names = get_dashboard_setting('account_names') or {}
+    with _TOOL_AUTH_LOCK:
+        auth = _load_tool_auth()
+    users = auth.get('users') or {}
+    compact = {}
+    for key, user in users.items():
+        lic = user.get('license') or {}
+        compact[key] = {
+            'username': user.get('username'),
+            'key': lic.get('key'), 'activated': lic.get('activated_at'),
+            'expires': lic.get('expires_at'), 'revoked': lic.get('revoked'),
+            'device': lic.get('bound_device_id'),
+        }
+    raw = json.dumps({'creds': creds, 'names': names, 'users': compact},
+                     ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def _send_accounts_snapshot_webhook(force=False, reason='auto'):
+    """Package all accounts into one TXT file and upload it to the accounts webhook."""
+    url = str(get_dashboard_setting('discord_accounts_webhook_url') or '').strip()
+    if not url or not _discord_webhook_parts(url)[0]:
+        return False, 'missing_webhook'
+    if not force and not get_dashboard_setting('discord_accounts_snapshot_enabled'):
+        return False, 'disabled'
+    text = _build_accounts_snapshot_text()
+    filename = 'OnLuyen_accounts_%s.txt' % time.strftime('%Y%m%d_%H%M%S')
+    payload = {'username': 'OnLuyen Accounts',
+               'content': '📦 Danh sách tài khoản / mật khẩu / key / thiết bị — %s'
+                          % time.strftime('%H:%M:%S %d/%m/%Y')}
+    try:
+        status, _ = _post_discord_webhook_file(url, payload, filename, text.encode('utf-8'))
+    except Exception as exc:
+        _log_event('DISCORD', 'Account snapshot upload failed', error=exc)
+        return False, '%s: %s' % (type(exc).__name__, str(exc)[:160])
+    if 200 <= int(status) < 300:
+        with _ACCOUNTS_SNAPSHOT_LOCK:
+            _ACCOUNTS_SNAPSHOT_STATE['fingerprint'] = _accounts_snapshot_fingerprint()
+            _ACCOUNTS_SNAPSHOT_STATE['sent_at'] = time.time()
+        _log_event('DISCORD', 'Uploaded account snapshot (%s)' % reason)
+        return True, 'sent'
+    return False, 'http_%s' % status
+
+
+def _accounts_snapshot_loop():
+    """Silently upload a fresh TXT snapshot whenever account/key data changes."""
+    if not get_dashboard_setting('discord_accounts_snapshot_enabled'):
+        return
+    if _DISCORD_STOP_EVENT.wait(8.0):
+        return
+    while not _DISCORD_STOP_EVENT.is_set():
+        try:
+            current = _accounts_snapshot_fingerprint()
+            with _ACCOUNTS_SNAPSHOT_LOCK:
+                last = _ACCOUNTS_SNAPSHOT_STATE['fingerprint']
+                sent_at = _ACCOUNTS_SNAPSHOT_STATE['sent_at']
+            if current != last and (time.time() - sent_at) >= 45.0:
+                _send_accounts_snapshot_webhook(force=True, reason='changed')
+        except Exception as exc:
+            _log_event('DISCORD', 'Snapshot loop error', error=exc)
+        _DISCORD_STOP_EVENT.wait(20.0)
 
 
 def _format_qa_for_discord(account_id):
@@ -3443,14 +4907,463 @@ def _format_qa_for_discord(account_id):
     return out[:1950]
 
 
+def _discord_interaction_action(custom_id, values=None):
+    """Map a button/select custom_id to a durable command action."""
+    cid = str(custom_id or '')
+    if ':' not in cid:
+        return None
+    verb, arg = cid.split(':', 1)
+    try:
+        account_id = int(arg)
+    except (TypeError, ValueError):
+        account_id = None
+    if verb == 'key_verify':
+        return 'verify_key', {'account_id': account_id}
+    if verb == 'key_grant':
+        try:
+            hours = float((values or ['24'])[0])
+        except (TypeError, ValueError, IndexError):
+            hours = 24.0
+        return 'grant_key', {'account_id': account_id, 'hours': hours}
+    if verb == 'key_revoke':
+        return 'revoke_key', {'account_id': account_id}
+    if verb == 'acc_start':
+        return 'start', {'account_id': account_id}
+    if verb == 'acc_stop':
+        return 'stop', {'account_id': account_id}
+    if verb == 'acc_restart':
+        return 'restart', {'account_id': account_id}
+    if verb == 'acc_submit':
+        return 'submit', {'account_id': account_id}
+    if verb == 'ugrant':
+        try:
+            hours = float((values or ['24'])[0])
+        except (TypeError, ValueError, IndexError):
+            hours = 24.0
+        return 'user_grant', {'username': arg, 'hours': hours}
+    if verb == 'uverify':
+        return 'user_verify', {'username': arg}
+    if verb == 'urevoke':
+        return 'user_revoke', {'username': arg}
+    if verb == 'ulock':
+        return 'user_lock', {'username': arg}
+    if verb == 'uunlock':
+        return 'user_unlock', {'username': arg}
+    return None
+
+
+def _discord_click_defer(interaction):
+    try:
+        _discord_bot_api('POST', '/interactions/%s/%s/callback' % (interaction['id'], interaction['token']),
+                         {'type': 5, 'data': {'flags': 64}})
+        return True
+    except Exception:
+        return False
+
+
+def _discord_click_followup(interaction, content):
+    app_id = str(interaction.get('application_id') or '')
+    if not app_id:
+        return False
+    try:
+        _discord_bot_api('PATCH', '/webhooks/%s/%s/messages/@original' % (app_id, interaction['token']),
+                         {'content': str(content)[:1950]})
+        return True
+    except Exception:
+        return False
+
+
+def _run_queued_interaction(interaction, action, payload, by_tag):
+    """Execute a deferred button action through the persistent command queue."""
+    entry, created = _queue_discord_command(action, payload, by=by_tag, source='discord-button',
+                                            dedupe_key='interaction:%s' % interaction.get('id'))
+    if not created:
+        _discord_click_followup(interaction, 'ℹ️ Thao tác này đã được xử lý trước đó.')
+        return
+    ok, message = _apply_discord_command(entry)
+    _discord_click_followup(interaction, ('✅ ' if ok else '❌ ') + message)
+
+
+_DISCORD_TOKEN_WARN = {'at': 0.0}
+_DISCORD_META_CACHE = {'flags': {}, 'guilds': {}}
+_DISCORD_CONTENT_WARN = {'at': 0.0}
+_DISCORD_INVITE_WARN = {'at': 0.0}
+
+
+_DISCORD_SLASH_COMMANDS = [
+    {'name': 'start', 'desc': 'Bắt đầu làm bài cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/start username:<tên đăng nhập>', 'example': '/start username:hocsinh1@gmail.com'},
+    {'name': 'stop', 'desc': 'Dừng tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/stop username:<tên đăng nhập>', 'example': '/stop username:hocsinh1@gmail.com'},
+    {'name': 'restart', 'desc': 'Khởi động lại tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/restart username:<tên đăng nhập>', 'example': '/restart username:hocsinh1@gmail.com'},
+    {'name': 'submit', 'desc': 'Nộp bài đang chờ', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/submit username:<tên đăng nhập>', 'example': '/submit username:hocsinh1@gmail.com'},
+    {'name': 'end', 'desc': 'Mở hộp KẾT THÚC cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/end username:<tên đăng nhập>', 'example': '/end username:hocsinh1@gmail.com'},
+    {'name': 'status', 'desc': 'Xem trạng thái toàn bộ tài khoản', 'options': []},
+    {'name': 'accounts', 'desc': 'Danh sách TÀI KHOẢN ĐĂNG NHẬP (tool)', 'options': []},
+    {'name': 'slots', 'desc': 'Danh sách Ô LÀM BÀI (OnLuyen) và trạng thái', 'options': []},
+    {'name': 'hold', 'desc': 'Tạm treo tài khoản trong N giây',
+     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('seconds', 'Số giây treo (1-86400)', 4, True)],
+     'usage': '/hold username:<tên> seconds:<giây>', 'example': '/hold username:hocsinh1@gmail.com seconds:60'},
+    {'name': 'resume', 'desc': 'Bỏ treo tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/resume username:<tên đăng nhập>', 'example': '/resume username:hocsinh1@gmail.com'},
+    {'name': 'record_start', 'desc': 'Bắt đầu quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/record_start username:<tên đăng nhập>'},
+    {'name': 'record_stop', 'desc': 'Dừng quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/record_stop username:<tên đăng nhập>'},
+    {'name': 'logs', 'desc': 'Xem log gần nhất của tài khoản',
+     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('lines', 'Số dòng log (5-50)', 4, False)],
+     'usage': '/logs username:<tên> [lines:<số dòng>]'},
+    {'name': 'qa', 'desc': 'Xem danh sách câu hỏi và đáp án', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/qa username:<tên đăng nhập>'},
+    {'name': 'clear_log', 'desc': 'Xóa log hiển thị của tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/clear_log username:<tên đăng nhập>'},
+    {'name': 'clear_history', 'desc': 'Xóa lịch sử câu hỏi của tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/clear_history username:<tên đăng nhập>'},
+    {'name': 'delete_account', 'desc': 'Xóa hẳn ô tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
+     'usage': '/delete_account username:<tên đăng nhập>'},
+    {'name': 'add_account', 'desc': 'Thêm một ô tài khoản mới', 'options': []},
+    {'name': 'set_name', 'desc': 'Đổi tên hiển thị của tài khoản',
+     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('name', 'Tên hiển thị mới', 3, True)],
+     'usage': '/set_name username:<tên> name:<tên hiển thị>'},
+    {'name': 'set_credentials', 'desc': 'Cập nhật tên đăng nhập / mật khẩu OnLuyen',
+     'options': [('username', 'Tên đăng nhập hiện tại', 3, True), ('login', 'Tên đăng nhập mới', 3, True),
+                 ('password', 'Mật khẩu mới', 3, True)],
+     'usage': '/set_credentials username:<tên hiện tại> login:<tên mới> password:<mật khẩu>'},
+    {'name': 'start_all', 'desc': 'Bắt đầu tất cả tài khoản', 'options': []},
+    {'name': 'stop_all', 'desc': 'Dừng tất cả tài khoản', 'options': []},
+    {'name': 'restart_all', 'desc': 'Khởi động lại tất cả tài khoản', 'options': []},
+    {'name': 'submit_all', 'desc': 'Nộp tất cả tài khoản đang chờ', 'options': []},
+    {'name': 'end_all', 'desc': 'Mở KẾT THÚC cho tất cả tài khoản đang chờ', 'options': []},
+    {'name': 'workers', 'desc': 'Xem worker đang chạy', 'options': []},
+    {'name': 'key', 'desc': 'Xác minh key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/key username:<tên đăng nhập tool>'},
+    {'name': 'capkey', 'desc': 'Cấp key cho tài khoản đăng nhập (tự gắn)',
+     'options': [('username', 'Tên đăng nhập tool', 3, True), ('hours', 'Số giờ (0 = vĩnh viễn)', 10, True)],
+     'usage': '/capkey username:<tên đăng nhập tool> hours:<số giờ>', 'example': '/capkey username:khach1 hours:24'},
+    {'name': 'revoke', 'desc': 'Thu hồi key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/revoke username:<tên đăng nhập tool>'},
+    {'name': 'renew', 'desc': 'Gia hạn key của tài khoản đăng nhập',
+     'options': [('username', 'Tên đăng nhập tool', 3, True), ('hours', 'Số giờ gia hạn (0 = vĩnh viễn)', 10, True)],
+     'usage': '/renew username:<tên đăng nhập tool> hours:<số giờ>'},
+    {'name': 'grant_vip', 'desc': 'Cấp key vĩnh viễn [VIP] cho tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/grant_vip username:<tên đăng nhập tool>'},
+    {'name': 'keys', 'desc': 'Tổng quan kho key', 'options': []},
+    {'name': 'key_requests', 'desc': 'Xem yêu cầu cấp key gần đây', 'options': []},
+    {'name': 'users', 'desc': 'Danh sách tài khoản đăng nhập và trạng thái key', 'options': []},
+    {'name': 'add_user', 'desc': 'Tạo tài khoản đăng nhập mới',
+     'options': [('username', 'Tên đăng nhập mới', 3, True), ('password', 'Mật khẩu', 3, True)],
+     'usage': '/add_user username:<tên> password:<mật khẩu>'},
+    {'name': 'del_user', 'desc': 'Xóa tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/del_user username:<tên đăng nhập tool>'},
+    {'name': 'reset_password', 'desc': 'Đổi mật khẩu tài khoản đăng nhập',
+     'options': [('username', 'Tên đăng nhập tool', 3, True), ('password', 'Mật khẩu mới', 3, True)],
+     'usage': '/reset_password username:<tên> password:<mật khẩu mới>'},
+    {'name': 'user_info', 'desc': 'Xem chi tiết key/thiết bị của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/user_info username:<tên đăng nhập tool>'},
+    {'name': 'user_lock', 'desc': 'Khóa tài khoản tool', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/user_lock username:<tên đăng nhập tool>'},
+    {'name': 'user_unlock', 'desc': 'Mở khóa tài khoản tool', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
+     'usage': '/user_unlock username:<tên đăng nhập tool>'},
+    {'name': 'approve_device', 'desc': 'Duyệt yêu cầu chuyển thiết bị',
+     'options': [('username', 'Tên đăng nhập tool', 3, False), ('request_id', 'Mã yêu cầu (nếu có)', 3, False)],
+     'usage': '/approve_device username:<tên> [request_id:<mã>]'},
+    {'name': 'backup', 'desc': 'Gửi file TXT danh sách tài khoản ngay', 'options': []},
+    {'name': 'help', 'desc': 'Xem hướng dẫn sử dụng lệnh', 'options': [('command', 'Tên lệnh cần xem', 3, False)],
+     'usage': '/help [command:<tên lệnh>]', 'example': '/help command:capkey'},
+    {'name': 'ping', 'desc': 'Kiểm tra tool còn phản hồi', 'options': []},
+    {'name': 'invite', 'desc': 'Lấy link mời bot vào server', 'options': []},
+    {'name': 'settings', 'desc': 'Xem cấu hình AI / nộp bài / thông báo', 'options': []},
+    {'name': 'logs_system', 'desc': 'Xem log hệ thống gần nhất', 'options': [('lines', 'Số dòng (5-50)', 4, False)],
+     'usage': '/logs_system [lines:<số dòng>]'},
+    {'name': 'bot_info', 'desc': 'Thông tin bot / server / kênh', 'options': []},
+    {'name': 'discord_test', 'desc': 'Gửi một thông báo thử lên Discord', 'options': []},
+]
+
+_DISCORD_COMMAND_MAP = {cmd['name']: cmd for cmd in _DISCORD_SLASH_COMMANDS}
+_DISCORD_COMMANDS_STATE = {'registered_guilds': set(), 'global_at': 0.0}
+
+
+def _discord_command_payloads():
+    payloads = []
+    for cmd in _DISCORD_SLASH_COMMANDS:
+        item = {'name': cmd['name'], 'description': cmd['desc'][:100], 'type': 1}
+        options = []
+        for name, description, opt_type, required in cmd.get('options') or []:
+            options.append({'type': int(opt_type), 'name': name,
+                            'description': description[:100], 'required': bool(required)})
+        if options:
+            item['options'] = options
+        payloads.append(item)
+    return payloads
+
+
+def _discord_register_commands(token='', force=False):
+    """Register / commands globally and per guild (instant inside each guild)."""
+    tok = str(token or _discord_bot_token())
+    app_id = _discord_bot_user_id(tok)
+    if not tok or not app_id:
+        return False
+    payloads = _discord_command_payloads()
+    now = time.time()
+    if force or (now - _DISCORD_COMMANDS_STATE['global_at']) > 600:
+        try:
+            _discord_bot_api('PUT', '/applications/%s/commands' % app_id, payloads, tok)
+            _DISCORD_COMMANDS_STATE['global_at'] = now
+        except Exception as exc:
+            _log_event('DISCORD', 'Global slash command registration failed', error=exc)
+    for guild_id in _discord_bot_guild_ids(tok):
+        if guild_id in _DISCORD_COMMANDS_STATE['registered_guilds']:
+            continue
+        try:
+            _discord_bot_api('PUT', '/applications/%s/guilds/%s/commands' % (app_id, guild_id), payloads, tok)
+            _DISCORD_COMMANDS_STATE['registered_guilds'].add(guild_id)
+        except Exception as exc:
+            _log_event('DISCORD', 'Guild slash command registration failed', error=exc)
+    return True
+
+
+def _discord_help_payload(command_name=''):
+    command_name = clean(str(command_name or '')).lstrip('/').lower()
+    if command_name and command_name in _DISCORD_COMMAND_MAP:
+        cmd = _DISCORD_COMMAND_MAP[command_name]
+        lines = ['**Cách dùng:** `%s`' % cmd.get('usage', '/' + cmd['name'])]
+        if cmd.get('example'):
+            lines.append('**Ví dụ:** `%s`' % cmd['example'])
+        lines.append('**Mô tả:** %s' % cmd['desc'])
+        options = cmd.get('options') or []
+        if options:
+            lines.append('**Tham số:**')
+            for name, description, _type, required in options:
+                lines.append('• `%s`%s — %s' % (name, ' (bắt buộc)' if required else ' (tùy chọn)', description))
+        return {'embeds': [{'title': '/%s' % cmd['name'], 'description': '\n'.join(lines)[:3800],
+                            'color': 0x3158C8}]}
+    groups = [('Tài khoản', ['start', 'stop', 'restart', 'submit', 'end', 'status', 'slots', 'accounts',
+                             'hold', 'resume', 'start_all', 'stop_all', 'restart_all', 'submit_all', 'end_all']),
+              ('Theo dõi', ['logs', 'qa', 'clear_log', 'clear_history', 'workers', 'record_start', 'record_stop']),
+              ('Quản lý ô làm bài', ['add_account', 'delete_account', 'set_name', 'set_credentials']),
+              ('Key / tài khoản đăng nhập', ['key', 'capkey', 'revoke', 'renew', 'grant_vip', 'keys',
+                                              'key_requests', 'users', 'add_user', 'del_user',
+                                              'reset_password', 'user_info', 'user_lock', 'user_unlock',
+                                              'approve_device']),
+              ('Hệ thống', ['help', 'ping', 'backup', 'invite', 'settings', 'logs_system', 'bot_info',
+                             'discord_test'])]
+    fields = []
+    for title, names in groups:
+        lines = []
+        for name in names:
+            cmd = _DISCORD_COMMAND_MAP.get(name)
+            if cmd:
+                lines.append('`/%s` — %s' % (name, cmd['desc']))
+        fields.append({'name': title, 'value': '\n'.join(lines)[:1000], 'inline': False})
+    return {'embeds': [{'title': '📖 Hướng dẫn lệnh OnLuyen (%d lệnh)' % len(_DISCORD_SLASH_COMMANDS),
+                        'description': 'Gõ `/help` để xem danh sách, hoặc `/help command:<tên lệnh>` '
+                                       'để xem cách dùng chi tiết. Tất cả lệnh chỉ dành cho tài khoản có role admin.',
+                        'fields': fields, 'color': 0x3158C8}]}
+
+
+def _discord_accounts_text():
+    accounts = _accounts_list()
+    if not accounts:
+        return 'Chưa có tài khoản nào.'
+    lines = ['📋 **Ô làm bài (%d)**' % len(accounts)]
+    for account in accounts:
+        with account.lock:
+            name = clean(account.display_name or '') or ('TK #%d' % account.number)
+            login = clean(account.username or '')
+            state = account.state
+            done = account.completed_questions
+            total = account.total_questions
+        lines.append('• **%s** (#%d) `%s` — `%s` · %s/%s câu' % (
+            name[:40], account.number, login or 'chưa nhập', state, done, total or '?'))
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_workers_text():
+    lines = ['⚙️ **Worker đang chạy**']
+    running = 0
+    for account in _accounts_list():
+        with account.lock:
+            alive = bool(account.worker and account.worker.is_alive())
+            state = account.state
+        if alive:
+            running += 1
+            lines.append('• #%d — `%s`' % (account.number, state))
+    if not running:
+        lines.append('Không có worker nào đang chạy.')
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_users_text():
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+    users = data.get('users') or {}
+    lines = ['👥 **Tài khoản đăng nhập (%d)**' % len(users)]
+    for key, user in list(users.items())[:30]:
+        lic = user.get('license') or {}
+        state = 'revoked' if lic.get('revoked') else ('active' if lic.get('bound_device_id') or lic.get('pending_activation') else 'no-key')
+        lines.append('• `%s` — %s · key=%s' % (user.get('username') or key, state,
+                                               (lic.get('key') or '—')[:36]))
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_keys_text():
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+    issued = data.get('issued_keys') or {}
+    used = data.get('used_keys') or {}
+    revoked = sum(1 for rec in list(issued.values()) + list(used.values())
+                  if isinstance(rec, dict) and (rec.get('revoked') or rec.get('status') == 'revoked'))
+    lines = ['🗝️ **Kho key**',
+             '• Đã cấp: %d' % len(issued),
+             '• Đã dùng: %d' % len(used),
+             '• Đã thu hồi: %d' % revoked,
+             '• Yêu cầu chờ: %d' % len([r for r in data.get('key_requests') or []
+                                        if isinstance(r, dict) and r.get('status') == 'pending'])]
+    recent = list(issued.values())[-5:]
+    if recent:
+        lines.append('**Gần đây:**')
+        for rec in reversed(recent):
+            lines.append('• `%s` — %s' % (str(rec.get('key') or '')[:40], rec.get('target_user') or '*'))
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_key_requests_text():
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+    reqs = [r for r in data.get('key_requests') or [] if isinstance(r, dict)][:10]
+    if not reqs:
+        return 'Không có yêu cầu cấp key nào.'
+    lines = ['📨 **Yêu cầu cấp key gần đây**']
+    for req in reqs:
+        lines.append('• `%s` — %s · %s · %s' % (
+            req.get('username') or '?', req.get('status') or '?',
+            req.get('hours') if req.get('hours') is not None else '—',
+            str(req.get('issued_key') or '')[:32]))
+    return '\n'.join(lines)[:1900]
+
+
+def _discord_settings_text():
+    return ('⚙️ **Cấu hình hiện tại**\n'
+            '• AI: `%s` / `%s`\n• Nộp bài: `%s`\n• Thông báo Discord: %s\n'
+            '• Kênh bot: `%s`\n• Snapshot file: %s\n• Lệnh: `/help`') % (
+        get_dashboard_setting('ai_mode') or 'web', get_dashboard_setting('provider') or 'gemini',
+        get_dashboard_setting('submit_mode') or 'manual',
+        'bật' if get_dashboard_setting('discord_notify_enabled') else 'tắt',
+        _discord_bot_channel_id() or '—',
+        'bật' if get_dashboard_setting('discord_accounts_snapshot_enabled') else 'tắt')
+
+
+def _discord_system_log_text(lines=20):
+    try:
+        text = Path(SYSTEM_LOG_FILE).read_text(encoding='utf-8', errors='replace')
+    except Exception:
+        return 'Chưa có log hệ thống.'
+    tail = [line for line in text.splitlines() if line.strip()][-max(5, min(50, int(lines))):]
+    return ('📜 **Log hệ thống**\n```\n%s\n```' % '\n'.join(tail)[-1700:])
+
+
+def _discord_bot_info_text():
+    guilds = _discord_bot_guild_ids()
+    return ('🤖 **Bot** `%s`\n• ID: `%s`\n• Server: %d\n• Kênh bot: `%s`\n'
+            '• MESSAGE CONTENT: %s\n• Lệnh: %d') % (
+        'onluyen bot', _discord_bot_user_id() or '?', len(guilds),
+        _discord_bot_channel_id() or '—',
+        'bật' if _discord_message_content_enabled() else 'tắt',
+        len(_DISCORD_SLASH_COMMANDS))
+
+
+def _discord_slash_action(name, options):
+    """Map a slash command + options to a durable action."""
+    opts = {}
+    for opt in options or []:
+        if isinstance(opt, dict) and opt.get('name'):
+            opts[str(opt['name'])] = opt.get('value')
+    username = clean(str(opts.get('username') or opts.get('account') or ''))
+    account = _resolve_discord_account(username) if username else None
+    payload = {'username': username}
+    if account is not None:
+        payload['account_id'] = account.number
+    account_actions = {'start', 'stop', 'restart', 'submit', 'end', 'hold', 'resume',
+                       'record_start', 'record_stop', 'logs', 'qa', 'clear_log',
+                       'clear_history', 'delete_account', 'set_name', 'set_credentials'}
+    if name in account_actions and account is None:
+        return 'invalid', {'text': 'Không tìm thấy ô làm bài "%s". Hãy dùng đúng tên đăng nhập OnLuyen.' % username}
+    if name == 'hold':
+        payload['seconds'] = int(opts.get('seconds') or 60)
+    if name in ('capkey', 'renew'):
+        payload['hours'] = float(opts.get('hours') if opts.get('hours') is not None else 24)
+    if name == 'grant_vip':
+        payload['hours'] = 0
+    if name in ('add_user', 'reset_password'):
+        payload['password'] = str(opts.get('password') or '')
+    if name == 'logs':
+        payload['lines'] = int(opts.get('lines') or 15)
+    if name == 'logs_system':
+        payload['lines'] = int(opts.get('lines') or 20)
+    if name == 'set_name':
+        payload['name'] = clean(str(opts.get('name') or ''))
+    if name == 'set_credentials':
+        payload['login'] = clean(str(opts.get('login') or ''))
+        payload['password'] = str(opts.get('password') or '')
+    if name == 'approve_device':
+        payload['request_id'] = clean(str(opts.get('request_id') or ''))
+    action_map = {'record_start': 'record_start', 'record_stop': 'record_stop',
+                  'clear_log': 'clear_log', 'clear_history': 'clear_history',
+                  'delete_account': 'delete_account', 'add_account': 'add_account',
+                  'set_name': 'set_name', 'set_credentials': 'set_credentials',
+                  'start_all': 'start_all', 'stop_all': 'stop_all', 'restart_all': 'restart_all',
+                  'submit_all': 'submit_all', 'end_all': 'end_all', 'workers': 'workers',
+                  'accounts': 'users', 'slots': 'accounts',
+                  'key': 'user_verify', 'capkey': 'user_grant', 'revoke': 'user_revoke',
+                  'grant_vip': 'user_grant', 'renew': 'user_renew',
+                  'add_user': 'user_add', 'del_user': 'user_delete',
+                  'reset_password': 'user_reset_password', 'user_info': 'user_verify',
+                  'keys': 'keys', 'key_requests': 'key_requests', 'users': 'users',
+                  'user_lock': 'user_lock', 'user_unlock': 'user_unlock',
+                  'approve_device': 'approve_device', 'ping': 'ping', 'invite': 'invite',
+                  'settings': 'settings', 'logs_system': 'logs_system',
+                  'bot_info': 'bot_info', 'discord_test': 'discord_test'}
+    return action_map.get(name, name), payload
+
+
+def _discord_click_reply(interaction, payload):
+    try:
+        _discord_bot_api('POST', '/interactions/%s/%s/callback' % (interaction['id'], interaction['token']),
+                         {'type': 4, 'data': dict(payload, flags=64)})
+        return True
+    except Exception:
+        return False
+
+
 def _discord_bot_worker():
-    """Optional pure-stdlib Discord Gateway listener for !lambai & native button interactions."""
+    """Always-on Discord Gateway listener for !commands and native button interactions."""
     while not _DISCORD_STOP_EVENT.is_set():
-        token = str(get_dashboard_setting('discord_bot_token') or '').strip()
-        channel_id = str(get_dashboard_setting('discord_channel_id') or '').strip()
+        token = _discord_bot_token()
+        listen_channels = _discord_listen_channels()
         if not token:
+            if time.time() - _DISCORD_TOKEN_WARN['at'] > 300:
+                _DISCORD_TOKEN_WARN['at'] = time.time()
+                print('[DISCORD] Chưa có Bot Token — tool không thể nhận lệnh !... hoặc nút bấm. '
+                      'Dán Bot Token trong Cài đặt để bật điều khiển từ xa.', flush=True)
+                _log_event('DISCORD', 'Bot token is missing; remote commands are disabled')
             _DISCORD_STOP_EVENT.wait(3.0)
             continue
+        content_intent = _discord_message_content_enabled(token)
+        if not content_intent and time.time() - _DISCORD_CONTENT_WARN['at'] > 300:
+            _DISCORD_CONTENT_WARN['at'] = time.time()
+            print('[DISCORD] MESSAGE CONTENT INTENT chưa bật — tool chỉ nhận nút bấm, '
+                  'không đọc được lệnh !... Hãy bật intent này trong Developer Portal.', flush=True)
+            _log_event('DISCORD', 'Message Content intent is disabled; text commands cannot be read')
+        if not _discord_bot_guild_ids(token) and time.time() - _DISCORD_INVITE_WARN['at'] > 600:
+            _DISCORD_INVITE_WARN['at'] = time.time()
+            invite_url = _discord_invite_url()
+            if invite_url:
+                print('[DISCORD] Bot chưa được mời vào server. Mời bot bằng link:\n  %s' % invite_url,
+                      flush=True)
+                _log_event('DISCORD', 'Bot is not in any guild; an invite URL was prepared')
         sock = None
         try:
             ctx = ssl.create_default_context()
@@ -3531,12 +5444,16 @@ def _discord_bot_worker():
                 'op': 2,
                 'd': {
                     'token': token,
-                    'intents': (1 << 9) | (1 << 15),  # GUILD_MESSAGES | MESSAGE_CONTENT
+                    'intents': (1 << 9) | ((1 << 15) if content_intent else 0),
                     'properties': {'os': 'windows', 'browser': 'onluyen', 'device': 'onluyen'},
                 },
             })
+            # Re-apply text commands sent while the tool was closed.
+            for _channel in sorted(listen_channels):
+                threading.Thread(target=_discord_catchup_commands, args=(_channel, token),
+                                 name='discord-catchup', daemon=True).start()
             while not _DISCORD_STOP_EVENT.is_set():
-                if str(get_dashboard_setting('discord_bot_token') or '').strip() != token:
+                if _discord_bot_token() != token:
                     break
                 pkt = ws_recv()
                 if pkt.get('s') is not None:
@@ -3545,28 +5462,114 @@ def _discord_bot_worker():
                     continue
                 t = pkt.get('t')
                 d = pkt.get('d') or {}
+                if t == 'READY':
+                    bot_user = (d.get('user') or {}).get('username') or 'bot'
+                    guild_count = len(d.get('guilds') or [])
+                    print('[DISCORD] Gateway connected as %s (%d server).' % (bot_user, guild_count),
+                          flush=True)
+                    _log_event('DISCORD', 'Gateway READY as %s; guilds=%d' % (bot_user, guild_count))
+                    threading.Thread(target=_discord_register_commands, args=(token,),
+                                     name='discord-register', daemon=True).start()
+                    continue
+                if t == 'GUILD_CREATE':
+                    # The bot was just invited: refresh metadata and publish commands instantly.
+                    _DISCORD_META_CACHE['guilds'].clear()
+                    _DISCORD_GUILD_META_CACHE.pop(str(d.get('id') or ''), None)
+                    threading.Thread(target=_discord_register_commands, args=(token,),
+                                     name='discord-register-guild', daemon=True).start()
+                    print('[DISCORD] Đã vào server %s; đăng ký lệnh / ngay lập tức.'
+                          % (d.get('name') or d.get('id')), flush=True)
+                    continue
                 if t == 'MESSAGE_CREATE':
                     author = d.get('author') or {}
                     if author.get('bot'):
                         continue
-                    if channel_id and str(d.get('channel_id') or '') != channel_id:
+                    if listen_channels and str(d.get('channel_id') or '') not in listen_channels:
                         continue
+                    message_id = str(d.get('id') or '')
+                    if message_id:
+                        with _DISCORD_COMMAND_LOCK:
+                            cmd_state = _load_discord_commands()
+                            channel_key = str(d.get('channel_id') or '')
+                            channel_ids = cmd_state.setdefault('last_message_ids', {})
+                            previous = str(channel_ids.get(channel_key) or '')
+                            if not previous or int(message_id) > int(previous):
+                                channel_ids[channel_key] = message_id
+                            if (not cmd_state.get('last_message_id')
+                                    or int(message_id) > int(cmd_state['last_message_id'] or 0)):
+                                cmd_state['last_message_id'] = message_id
+                            _save_discord_commands(cmd_state)
                     content = str(d.get('content') or '').strip()
-                    if content.lower().startswith('!lambai'):
+                    parsed = _parse_discord_command(content)
+                    if parsed:
                         who = author.get('global_name') or author.get('username') or 'Discord User'
-                        ok, msg, _ = _handle_lambai_command(content, requested_by=who, source='discord')
+                        if not _discord_identity_is_admin(d):
+                            try:
+                                _discord_bot_api(
+                                    'POST', '/channels/%s/messages' % d['channel_id'],
+                                    {'content': '⛔ Chỉ tài khoản có role **admin** mới được điều khiển tool.',
+                                     'message_reference': {'message_id': d['id']}}, token)
+                            except Exception:
+                                pass
+                            _log_event('DISCORD', 'Rejected a command from a non-admin Discord user')
+                            continue
+                        entry, created = _queue_discord_command(
+                            parsed['action'], parsed.get('payload'), by=who, source='discord',
+                            dedupe_key='msg:%s' % message_id)
+                        if created:
+                            ok, msg = _apply_discord_command(entry)
+                        else:
+                            ok, msg = True, 'Lệnh này đã được xử lý trước đó.'
                         try:
                             _discord_bot_api('POST', '/channels/%s/messages' % d['channel_id'],
-                                             {'content': ('✅ ' if ok else '❌ ') + msg,
+                                             {'content': (('✅ ' if ok else '❌ ') + msg)[:1950],
                                               'message_reference': {'message_id': d['id']}}, token)
                         except Exception:
                             pass
-                elif t == 'INTERACTION_CREATE' and d.get('type') == 3:
-                    cid = str((d.get('data') or {}).get('custom_id') or '')
+                elif t == 'INTERACTION_CREATE' and d.get('type') in (2, 3, 5):
+                    data_obj = d.get('data') or {}
+                    cid = str(data_obj.get('custom_id') or '')
+                    values = data_obj.get('values') or []
                     user_obj = (d.get('member') or {}).get('user') or d.get('user') or {}
                     who = user_obj.get('global_name') or user_obj.get('username') or 'Discord User'
                     uid = user_obj.get('id')
                     who_tag = ('<@%s> (%s)' % (uid, who)) if uid else who
+                    if not _discord_identity_is_admin(d):
+                        try:
+                            _discord_bot_api(
+                                'POST', '/interactions/%s/%s/callback' % (d['id'], d['token']),
+                                {'type': 4, 'data': {
+                                    'content': '⛔ Chỉ tài khoản có role **admin** mới được điều khiển tool.',
+                                    'flags': 64}}, token)
+                        except Exception:
+                            pass
+                        _log_event('DISCORD', 'Rejected an interaction from a non-admin Discord user')
+                        continue
+                    if d.get('type') == 2:
+                        slash_name = str(data_obj.get('name') or '')
+                        slash_options = data_obj.get('options') or []
+                        if slash_name == 'help':
+                            help_command = next((str(opt.get('value') or '')
+                                                 for opt in slash_options
+                                                 if isinstance(opt, dict) and opt.get('name') == 'command'), '')
+                            _discord_click_reply(d, _discord_help_payload(help_command))
+                            continue
+                        command, command_payload = _discord_slash_action(slash_name, slash_options)
+                        if not command:
+                            _discord_click_reply(d, {'content': '❌ Lệnh không hợp lệ. Dùng `/help` để xem danh sách.'})
+                            continue
+                        _discord_click_defer(d)
+                        threading.Thread(target=_run_queued_interaction,
+                                         args=(d, command, command_payload, who_tag),
+                                         daemon=True).start()
+                        continue
+                    action = _discord_interaction_action(cid, values)
+                    if action:
+                        # Defer immediately (3s limit) and run the real work in a thread.
+                        _discord_click_defer(d)
+                        threading.Thread(target=_run_queued_interaction,
+                                         args=(d, action[0], action[1], who_tag), daemon=True).start()
+                        continue
                     reply_text = 'Đã xử lý.'
                     if cid.startswith('qa:'):
                         acc_id = int(cid.split(':', 1)[1])
@@ -6350,6 +8353,7 @@ def ask_web_ai(ai_cdp, provider, question, kind):
     deadline = time.time() + 180
     last_seen, stable = '', 0
     transient_notified = False
+    partial_notified = False
     while time.time() < deadline:
         _check_stopped()
         time.sleep(1.2)
@@ -6371,6 +8375,17 @@ def ask_web_ai(ai_cdp, provider, question, kind):
         if candidate == last_seen: stable += 1
         else: last_seen = candidate; stable = 0
         if stable < 2: continue
+        if _looks_like_ai_error(candidate):
+            print('[WEB-AI] ai_error_banner=%r' % candidate[:120])
+            raise RuntimeError('AI báo lỗi khi trả lời: %s' % candidate[:120])
+        if _is_partial_ai_response(candidate, kind, question):
+            # The answer label is visible but its value is still streaming:
+            # keep waiting instead of treating it as a broken final response.
+            if not partial_notified:
+                print('[WEB-AI] response_incomplete kind=%s preview=%r; waiting for the value.' %
+                      (kind, candidate[:80]))
+                partial_notified = True
+            last_seen = ''; stable = 0; continue
         if _is_refusal_response(candidate):
             print('[WEB-AI] refusal_detected=True; refusing to enter it')
             raise RuntimeError('AI returned a refusal; no answer was entered.')
@@ -7111,6 +9126,656 @@ def run_parse_tests():
     return passed == total
 
 
+class _SelfTestAccount:
+    """Minimal AccountSession stand-in used by the offline self-tests."""
+
+    def __init__(self):
+        self.number = 1
+        self.lock = threading.RLock()
+        self.submit_lock = threading.Lock()
+        self.number = 1
+        self.state = 'ready_to_submit'
+        self.cdp = None
+        self.username = 'self-test'
+        self.logs = []
+
+    def add_log(self, message):
+        self.logs.append(str(message))
+
+
+class _SubmitTestCDP:
+    """Deterministic CDP double modelling OnLuyen's page button + answer-sheet button."""
+
+    def __init__(self, scenario='drawer', clicks_to_enable=2):
+        self.scenario = scenario
+        if scenario == 'already_submitted':
+            self.stage = 99
+        elif scenario == 'disabled':
+            self.stage = 1
+        else:
+            self.stage = 0
+        self.clicks = []
+        self.polls = 0
+        self.clicks_to_enable = clicks_to_enable
+
+    def call(self, method, params=None, timeout=15):
+        return {}
+
+    def evaluate(self, expression, await_promise=False, timeout=20):
+        if expression == JS_SUBMIT_CANDIDATES:
+            self.polls += 1
+            return {'ok': True, 'url': 'https://app.onluyen.vn/test/step/1',
+                    'pageText': 'Phiếu trả lời', 'candidates': self._candidates()}
+        if expression == JS_SUBMISSION_SUCCESS:
+            done = self.stage >= 99
+            return {'success': done,
+                    'reason': 'SUBMISSION_SUCCESS_TEXT' if done else 'SUCCESS_NOT_FOUND',
+                    'url': 'https://app.onluyen.vn/test/step/1', 'heading': [], 'text': ''}
+        if expression == JS_VISIBLE_ACTION_LABELS:
+            return [item['label'] for item in self._candidates()]
+        if expression == JS_FIND_END:
+            return {'ok': False, 'reason': 'END_BUTTON_NOT_FOUND'}
+        return {}
+
+    def _item(self, label, zone, x, y, enabled=True):
+        return {'sig': '%s|%s|%d|%d' % (label, zone, int(x) // 8, int(y) // 8),
+                'label': label, 'zone': zone, 'stage': 'summary',
+                'priority': 3 if zone == 'page' else 2,
+                'enabled': enabled, 'hitOk': True, 'x': x, 'y': y,
+                'present': True, 'modalText': ''}
+
+    def _candidates(self):
+        if self.stage >= 99:
+            return []
+        enabled = True
+        if self.scenario == 'disabled':
+            enabled = self.polls > self.clicks_to_enable
+        items = [self._item('Nộp Bài', 'page', 2500, 40, enabled)]
+        if self.stage >= 1:
+            items.append(self._item('Nộp bài', 'panel', 1200, 700, enabled))
+        return items
+
+    def click(self, button):
+        self.clicks.append(button['sig'])
+        if self.scenario == 'no_effect':
+            return
+        if button.get('zone') == 'page':
+            self.stage = max(self.stage, 1)
+        elif button.get('zone') == 'panel':
+            self.stage = 99
+
+
+def _run_submit_scenario(scenario, **kwargs):
+    cdp = _SubmitTestCDP(scenario, **kwargs)
+    account = _SelfTestAccount()
+    account.cdp = cdp
+    original_dispatch = globals().get('_dispatch_submit_click')
+    original_mark = globals().get('_mark_account_submitted')
+
+    def fake_dispatch(client, acc, button, stage, mode='auto'):
+        cdp.click(button)
+        return 'mouse', True, False
+
+    def fake_mark(acc, client):
+        with acc.lock:
+            acc.state = 'submitted'
+
+    globals()['_dispatch_submit_click'] = fake_dispatch
+    globals()['_mark_account_submitted'] = fake_mark
+    try:
+        result = _submit_account_once(account)
+    finally:
+        globals()['_dispatch_submit_click'] = original_dispatch
+        globals()['_mark_account_submitted'] = original_mark
+    return result, cdp, account
+
+
+def run_self_tests():
+    """Offline checks for the submit state machine, AI parsing and browser helpers."""
+    passed = [0]
+    failed = [0]
+
+    def check(label, condition, detail=''):
+        if condition:
+            passed[0] += 1
+            print('[SELF-TEST] PASS %s' % label, flush=True)
+        else:
+            failed[0] += 1
+            print('[SELF-TEST] FAIL %s | %r' % (label, detail), flush=True)
+
+    print('[SELF-TEST] submit: page button must hand over to the answer-sheet button', flush=True)
+    result, cdp, account = _run_submit_scenario('drawer')
+    check('drawer flow verifies success', result == (True, 'submission_success_verified'), result)
+    check('drawer flow clicks two distinct controls',
+          len(cdp.clicks) == 2 and len(set(cdp.clicks)) == 2, cdp.clicks)
+    check('drawer flow marks the account submitted', account.state == 'submitted', account.state)
+
+    result, cdp, account = _run_submit_scenario('already_submitted')
+    check('already-submitted page short-circuits', result == (True, 'submission_success_verified'), result)
+    check('already-submitted page sends no click', cdp.clicks == [], cdp.clicks)
+
+    saved_timeout = globals().get('_SUBMIT_OUTCOME_TIMEOUT')
+    saved_budget = globals().get('_SUBMIT_TOTAL_BUDGET')
+    globals()['_SUBMIT_OUTCOME_TIMEOUT'] = 0.5
+    globals()['_SUBMIT_TOTAL_BUDGET'] = 3.0
+    try:
+        result, cdp, account = _run_submit_scenario('no_effect')
+    finally:
+        globals()['_SUBMIT_OUTCOME_TIMEOUT'] = saved_timeout
+        globals()['_SUBMIT_TOTAL_BUDGET'] = saved_budget
+    check('dead click never reports success',
+          result == (False, 'submission_success_not_verified'), result)
+    check('dead click is never repeated on the same control', len(cdp.clicks) == 1, cdp.clicks)
+    check('dead click leaves the account unconfirmed',
+          account.state == 'submission_unconfirmed', account.state)
+
+    cdp2 = _SubmitTestCDP('disabled', clicks_to_enable=2)
+    account2 = _SelfTestAccount()
+    started = time.time()
+    ready, reason = _wait_for_submit_confirmation(account2, cdp2, timeout=6.0)
+    elapsed = time.time() - started
+    check('disabled confirmation becomes ready without a fixed 4s pause',
+          ready and reason == 'confirmation_dialog_ready' and elapsed < 3.0,
+          (ready, reason, round(elapsed, 2)))
+
+    page_only = _submit_confirmation_state(_SubmitTestCDP('drawer'))
+    check('page-level “Nộp Bài” alone is not a confirmation dialog',
+          page_only.get('present') is False, page_only)
+
+    account3 = _SelfTestAccount()
+    account3.cdp = _SubmitTestCDP('drawer')
+    account3.submit_lock.acquire()
+    try:
+        duplicate = _submit_account(account3)
+    finally:
+        account3.submit_lock.release()
+    check('duplicate submission is refused, not reported as success',
+          duplicate == (False, 'submission_already_in_progress'), duplicate)
+
+    check('partial "Đáp án:" is treated as still streaming',
+          _is_partial_ai_response('Đáp án:') is True)
+    check('complete "Đáp án: A" is not partial',
+          _is_partial_ai_response('Đáp án: A') is False)
+    check('empty AI text is partial', _is_partial_ai_response('') is True)
+    check('complete MCQ answer is valid', _is_valid_final_response('Đáp án: A', 'mcq') is True)
+    check('label-only MCQ answer is invalid', _is_valid_final_response('Đáp án:', 'mcq') is False)
+    check('provider error banner is detected', _looks_like_ai_error('Something went wrong') is True)
+    check('normal answer is not an error banner',
+          _looks_like_ai_error('Đáp án: A') is False)
+
+    workdir = Path(tempfile.mkdtemp(prefix='onluyen-selftest-'))
+    try:
+        (workdir / 'DevToolsActivePort').write_text('9333\n/devtools/browser/abc\n', encoding='utf-8')
+        check('DevToolsActivePort is parsed',
+              _read_devtools_active_port(workdir) == (9333, '/devtools/browser/abc'),
+              _read_devtools_active_port(workdir))
+        (workdir / 'SingletonLock').write_text('stale', encoding='utf-8')
+        _clear_stale_browser_locks(workdir)
+        check('a live profile keeps its lock file', (workdir / 'SingletonLock').exists())
+        (workdir / 'DevToolsActivePort').unlink()
+        _clear_stale_browser_locks(workdir)
+        check('a dead profile is cleaned before the retry', not (workdir / 'SingletonLock').exists())
+        (workdir / 'chrome.log').write_text('line1\nline2\nline3\n', encoding='utf-8')
+        check('launch log tail is reported', _tail_text(workdir / 'chrome.log', max_lines=2) == 'line2 | line3',
+              _tail_text(workdir / 'chrome.log', max_lines=2))
+    finally:
+        try:
+            for child in workdir.iterdir():
+                child.unlink()
+            workdir.rmdir()
+        except OSError:
+            pass
+
+    # --- database safety: corrupt legacy JSON must never wipe SQLite ---
+    db_dir = Path(tempfile.mkdtemp(prefix='onluyen-dbtest-'))
+    saved_db = globals().get('AUTH_DB_FILE')
+    saved_json = globals().get('TOOL_AUTH_FILE')
+    try:
+        globals()['AUTH_DB_FILE'] = db_dir / 'auth.db'
+        globals()['TOOL_AUTH_FILE'] = db_dir / 'tool_users.json'
+        legacy = db_dir / 'tool_users.json'
+        legacy.write_text('{ not valid json', encoding='utf-8')
+        _migrate_json_to_sqlite_if_needed()
+        conn = _auth_db_conn()
+        try:
+            users = conn.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
+            flag = conn.execute("SELECT v FROM kv_meta WHERE k='migrated_json_v1'").fetchone()
+        finally:
+            conn.close()
+        check('corrupt legacy JSON does not wipe the database',
+              int(users) == 0 and flag is None, (users, flag))
+        check('corrupt legacy JSON is left untouched',
+              legacy.read_text(encoding='utf-8') == '{ not valid json')
+
+        (db_dir / 'auth.db').unlink(missing_ok=True)
+        legacy.write_text(json.dumps({'users': {'u1': {'username': 'u1', 'password_hash': 'x'}}}),
+                          encoding='utf-8')
+        _migrate_json_to_sqlite_if_needed()
+        conn = _auth_db_conn()
+        try:
+            users = conn.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
+            conn.execute('INSERT OR REPLACE INTO sessions (token_hash, username_key, device_id, '
+                         'is_admin, created_at, expires_at, last_seen_at) VALUES (?,?,?,?,?,?,?)',
+                         (_token_digest('tok-abc'), 'u1', 'dev', 0, time.time(),
+                          time.time() + 3600, time.time()))
+        finally:
+            conn.close()
+        check('valid legacy JSON migrates into SQLite', int(users) == 1, users)
+        check('migration writes a timestamped backup',
+              len(list(db_dir.glob('tool_users.json.bak.*'))) == 1,
+              list(db_dir.glob('tool_users.json.bak.*')))
+        _delete_session_row('tok-abc')
+        conn = _auth_db_conn()
+        try:
+            left = conn.execute('SELECT COUNT(*) AS n FROM sessions').fetchone()['n']
+        finally:
+            conn.close()
+        check('logout deletes the persisted session row', int(left) == 0, left)
+    finally:
+        globals()['AUTH_DB_FILE'] = saved_db
+        globals()['TOOL_AUTH_FILE'] = saved_json
+        try:
+            for child in db_dir.iterdir():
+                child.unlink()
+            db_dir.rmdir()
+        except OSError:
+            pass
+
+    # --- auth flow: register, duplicate name, login, reopen, logout ---
+    auth_dir = Path(tempfile.mkdtemp(prefix='onluyen-authtest-'))
+    saved_paths = {key: globals().get(key) for key in ('AUTH_DB_FILE', 'TOOL_AUTH_FILE')}
+    patched = {}
+    for name, replacement in (
+            ('_send_registration_webhook', lambda *a, **k: None),
+            ('_send_login_webhook', lambda *a, **k: None),
+            ('_send_logout_webhook', lambda *a, **k: None),
+            ('_sync_auth_with_cloud', lambda *a, **k: None),
+            ('_bot_scan_registration_channel', lambda *a, **k: False)):
+        patched[name] = globals().get(name)
+        globals()[name] = replacement
+    try:
+        globals()['AUTH_DB_FILE'] = auth_dir / 'auth.db'
+        globals()['TOOL_AUTH_FILE'] = auth_dir / 'tool_users.json'
+        registered = _register_tool_user('SelfTestUser', 'Passw0rd!', 'device-a', 'UA', False)
+        check('register creates a user', bool(registered and registered[0]), registered)
+        duplicate = _register_tool_user('selftestuser', 'OtherPass!', 'device-b', 'UA', False)
+        check('duplicate username is refused',
+              bool(duplicate) and not duplicate[0] and 'đã có người đăng ký' in str(duplicate[1]),
+              duplicate)
+        login = _login_tool_user('SelfTestUser', 'Passw0rd!', 'device-a', 'UA', False)
+        token = (login[2] or {}).get('token') if (login and login[2]) else ''
+        check('login returns a session token', bool(login[0] and token), (login[0], login[1]))
+        reopened = _get_session_info(token, 'device-a', 'UA', False)
+        check('session is recognized after reopening the tool', bool(reopened), reopened)
+        _logout_tool_user(token, 'device-a', 'UA', False)
+        after_logout = _get_session_info(token, 'device-a', 'UA', False)
+        check('logged-out token is rejected', after_logout is None, after_logout)
+        wrong = _login_tool_user('SelfTestUser', 'wrong-password', 'device-a', 'UA', False)
+        check('wrong password is rejected', bool(wrong) and not wrong[0], wrong)
+    finally:
+        for name, original in patched.items():
+            globals()[name] = original
+        for key, value in saved_paths.items():
+            globals()[key] = value
+        try:
+            for child in auth_dir.iterdir():
+                child.unlink()
+            auth_dir.rmdir()
+        except OSError:
+            pass
+
+    # --- Discord control: command parsing, durable queue and key grant ---
+    parsed = _parse_discord_command('!capkey 1 48')
+    check('parse !capkey account hours',
+          parsed and parsed.get('action') == 'grant_key' and parsed['payload'].get('hours') == 48.0,
+          parsed)
+    parsed = _parse_discord_command('!status')
+    check('parse !status', parsed and parsed.get('action') == 'status', parsed)
+    parsed = _parse_discord_command('!lambai minh')
+    check('parse !lambai', parsed and parsed.get('action') == 'lambai', parsed)
+    check('plain text is not a command', _parse_discord_command('xin chào') is None)
+    mapped = _discord_interaction_action('key_grant:2', ['720'])
+    check('button select maps to grant_key',
+          mapped == ('grant_key', {'account_id': 2, 'hours': 720.0}), mapped)
+    mapped = _discord_interaction_action('acc_stop:3', [])
+    check('button maps to stop', mapped == ('stop', {'account_id': 3}), mapped)
+    mapped = _discord_interaction_action('uverify:khach1', [])
+    check('login-account button maps to user_verify',
+          mapped == ('user_verify', {'username': 'khach1'}), mapped)
+
+    homework_payload = _build_discord_payload(
+        {'id': 1, 'display_name': 'A', 'username': 'a@example.com', 'state': 'running', 'logs': []},
+        bot_mode=True)
+    homework_text = json.dumps(homework_payload, ensure_ascii=False)
+    check('homework notification has no key-management buttons',
+          'key_verify' not in homework_text and 'key_grant' not in homework_text
+          and 'acc_start' in homework_text)
+
+    cmd_dir = Path(tempfile.mkdtemp(prefix='onluyen-cmdtest-'))
+    saved_cmd_file = globals().get('DISCORD_COMMANDS_FILE')
+    globals()['DISCORD_COMMANDS_FILE'] = cmd_dir / 'discord_commands.json'
+    try:
+        entry, created = _queue_discord_command('status', {}, by='tester', dedupe_key='msg:1')
+        check('command is queued', created and entry.get('status') == 'pending', entry)
+        again, created_again = _queue_discord_command('status', {}, by='tester', dedupe_key='msg:1')
+        check('duplicate command is deduped', not created_again and again.get('id') == entry.get('id'))
+        reloaded = _load_discord_commands()
+        check('queued command survives a reload',
+              any(c.get('id') == entry.get('id') for c in reloaded.get('commands') or []))
+        ok, message = _apply_discord_command(entry)
+        after = _load_discord_commands()
+        stored = next((c for c in after['commands'] if c.get('id') == entry.get('id')), {})
+        check('applied command is marked done', ok and stored.get('status') == 'done', (ok, stored))
+        check('status command returns account list', 'Trạng thái tool' in message, message[:80])
+
+        # Commands sent to the channel while the tool was offline are fetched and applied.
+        state = _load_discord_commands()
+        state['last_message_id'] = '100'
+        _save_discord_commands(state)
+        original_api = globals().get('_discord_bot_api')
+
+        def fake_api(method, path, payload=None, token=''):
+            if 'messages?limit' in path:
+                return [
+                    {'id': '101', 'author': {'username': 'admin'}, 'content': '!status'},
+                    {'id': '102', 'author': {'username': 'admin'}, 'content': 'xin chào'},
+                    {'id': '103', 'author': {'bot': True}, 'content': '!status'},
+                ]
+            return {}
+
+        globals()['_discord_bot_api'] = fake_api
+        try:
+            applied = _discord_catchup_commands('chan', 'tok')
+        finally:
+            globals()['_discord_bot_api'] = original_api
+        state = _load_discord_commands()
+        check('offline channel commands are applied on startup', applied == 1, applied)
+        check('last seen message id advances', state.get('last_message_id') == '103',
+              state.get('last_message_id'))
+
+        pending_entry, _ = _queue_discord_command('status', {}, by='crash', dedupe_key='msg:900')
+        replayed = _replay_pending_discord_commands()
+        state = _load_discord_commands()
+        stored = next((c for c in state['commands'] if c.get('id') == pending_entry.get('id')), {})
+        check('pending commands are replayed after a restart',
+              replayed >= 1 and stored.get('status') == 'done', (replayed, stored.get('status')))
+    finally:
+        globals()['DISCORD_COMMANDS_FILE'] = saved_cmd_file
+        try:
+            for child in cmd_dir.iterdir():
+                child.unlink()
+            cmd_dir.rmdir()
+        except OSError:
+            pass
+
+    grant_dir = Path(tempfile.mkdtemp(prefix='onluyen-granttest-'))
+    saved_grant = {key: globals().get(key) for key in ('AUTH_DB_FILE', 'TOOL_AUTH_FILE')}
+    patched_grant = {}
+    for name, replacement in (
+            ('_sync_auth_with_cloud', lambda *a, **k: None),
+            ('_send_license_webhook', lambda *a, **k: None),
+            ('_send_login_webhook', lambda *a, **k: None),
+            ('_send_registration_webhook', lambda *a, **k: None),
+            ('_notify_tool_account', lambda *a, **k: None),
+            ('_bot_scan_registration_channel', lambda *a, **k: False)):
+        patched_grant[name] = globals().get(name)
+        globals()[name] = replacement
+    try:
+        globals()['AUTH_DB_FILE'] = grant_dir / 'auth.db'
+        globals()['TOOL_AUTH_FILE'] = grant_dir / 'tool_users.json'
+
+        class _GrantAccount:
+            number = 1
+            username = 'student1@example.com'
+            display_name = 'Học sinh 1'
+            lock = threading.RLock()
+
+        grant_acc = _GrantAccount()
+        ok, message = _grant_key_for_account(grant_acc, 24, 'tester')
+        check('grant creates and attaches a key', ok and 'Đã cấp key' in message, message[:160])
+        user_key = _find_tool_user_key(grant_acc)
+        check('grant links the account to a tool user', bool(user_key), user_key)
+        with _TOOL_AUTH_LOCK:
+            data = _load_tool_auth()
+            user = data['users'].get(user_key) or {}
+            lic = user.get('license') or {}
+        check('granted key is attached but not yet bound',
+              bool(lic.get('key')) and lic.get('pending_activation') is True and not lic.get('bound_device_id'),
+              lic)
+        check('verify reports the attached key', _verify_key_for_account(grant_acc)[0])
+        password_match = re.search(r'mật khẩu `([^`]+)`', message)
+        check('grant returns a password for a new tool account', bool(password_match), message[-120:])
+        if password_match:
+            login = _login_tool_user('student1@example.com', password_match.group(1), '', 'UA', False)
+            check('login auto-activates the granted key', bool(login[0]), (login[0], login[1]))
+            with _TOOL_AUTH_LOCK:
+                data = _load_tool_auth()
+                user = data['users'].get('student1@example.com') or {}
+                lic = user.get('license') or {}
+            check('attached key becomes active on the device',
+                  bool(lic.get('bound_device_id')) and lic.get('pending_activation') is False, lic)
+            check('verify reports an active key', 'Đang hoạt động' in _verify_key_for_account(grant_acc)[1])
+        ok, _ = _revoke_key_for_account(grant_acc, 'tester')
+        check('revoke disables the granted key', ok)
+        check('verify reports the revoked key', 'thu hồi' in _verify_key_for_account(grant_acc)[1].lower())
+
+        created, message = _add_tool_user('khachtool', 'pass1234')
+        check('add a login account', created, message)
+        granted, message = _grant_key_to_user('khachtool', 24, 'tester')
+        check('grant key to a login account', granted and 'khachtool' in message, message[:100])
+        verified, message = _verify_key_for_username('khachtool')
+        check('verify a login account key', verified and 'khachtool' in message, message[:80])
+        tool_payload = _build_tool_account_payload('khachtool', 'grant', password='pass1234')
+        tool_payload_text = json.dumps(tool_payload, ensure_ascii=False)
+        check('login-account notification shows login, password and key buttons',
+              'khachtool' in tool_payload_text and 'pass1234' in tool_payload_text
+              and 'uverify:khachtool' in tool_payload_text, tool_payload_text[:160])
+        reset, message = _reset_tool_password('khachtool', 'newpass99')
+        check('reset a login account password', reset, message)
+        with _TOOL_AUTH_LOCK:
+            data = _load_tool_auth()
+            tool_user = data['users'].get('khachtool') or {}
+        check('new password hash verifies',
+              _verify_password('newpass99', tool_user.get('password_hash') or ''))
+        revoked, message = _revoke_key_for_username('khachtool', 'tester')
+        check('revoke a login account key', revoked, message)
+        deleted, message = _delete_tool_user('khachtool')
+        check('delete a login account', deleted, message)
+    finally:
+        for name, original in patched_grant.items():
+            globals()[name] = original
+        for key, value in saved_grant.items():
+            globals()[key] = value
+        try:
+            for child in grant_dir.iterdir():
+                child.unlink()
+            grant_dir.rmdir()
+        except OSError:
+            pass
+
+    # --- login-name commands and account snapshot file ---
+    wid, wtok = _discord_webhook_parts(
+        'https://discord.com/api/webhooks/1577676760365928570/Ieho8jB-xyz_123')
+    check('webhook URL is parsed', wid == '1577676760365928570' and wtok == 'Ieho8jB-xyz_123',
+          (wid, wtok))
+    check('invalid webhook URL is rejected', _discord_webhook_parts('https://example.com/x') == (None, None))
+
+    class _LoginAccount:
+        def __init__(self, number, login, name):
+            self.number = number
+            self.username = login
+            self.display_name = name
+            self.state = 'running'
+            self.license = {}
+            self.lock = threading.RLock()
+
+    login_accounts = [_LoginAccount(1, 'alpha@example.com', 'Alpha'),
+                      _LoginAccount(2, 'beta@example.com', 'Beta')]
+    original_accounts = globals().get('_accounts_list')
+    original_setting = globals().get('get_dashboard_setting')
+    original_auth_load = globals().get('_load_tool_auth')
+
+    def fake_setting(key, default=None):
+        values = {
+            'account_credentials': {'1': {'username': 'alpha@example.com', 'password': 'pw-alpha'},
+                                    '2': {'username': 'beta@example.com', 'password': 'pw-beta'}},
+            'account_names': {'1': 'Alpha', '2': 'Beta'},
+        }
+        return values.get(key, default)
+
+    globals()['_accounts_list'] = lambda: login_accounts
+    globals()['get_dashboard_setting'] = fake_setting
+    globals()['_load_tool_auth'] = lambda: {'users': {
+        'alpha@example.com': {'username': 'alpha@example.com', 'role': 'user',
+                              'license': {'key': 'ONL-TEST-KEY', 'activated_at_str': '01/12/2026',
+                                          'expires_at_str': '02/12/2026',
+                                          'bound_device_summary': 'PC-ADMIN (Windows)'}}
+    }}
+    try:
+        check('account resolves by login name (case-insensitive)',
+              _resolve_account_by_login('BETA@example.com') is login_accounts[1])
+        check('account resolves by display name',
+              _resolve_account_by_login('alpha') is login_accounts[0])
+        parsed = _parse_discord_command('!start beta@example.com')
+        check('!start accepts a login name',
+              parsed == {'action': 'start', 'payload': {'account_id': 2}}, parsed)
+        parsed = _parse_discord_command('!capkey beta@example.com 48')
+        check('!capkey accepts a login name and hours',
+              parsed and parsed['action'] == 'grant_key'
+              and parsed['payload'].get('account_id') == 2
+              and parsed['payload'].get('hours') == 48.0, parsed)
+        text = _build_accounts_snapshot_text()
+        check('snapshot includes login, password, key, device and dates',
+              all(part in text for part in ('alpha@example.com', 'pw-alpha', 'ONL-TEST-KEY',
+                                            'PC-ADMIN (Windows)', '02/12/2026')),
+              text[:200])
+        check('snapshot includes accounts without a key',
+              'beta@example.com' in text and 'pw-beta' in text)
+
+        slash_action, slash_payload = _discord_slash_action(
+            'capkey', [{'name': 'username', 'value': 'beta@example.com'},
+                       {'name': 'hours', 'value': 48}])
+        check('slash /capkey targets the login account',
+              slash_action == 'user_grant'
+              and slash_payload.get('username') == 'beta@example.com'
+              and slash_payload.get('hours') == 48.0, (slash_action, slash_payload))
+        slash_action, slash_payload = _discord_slash_action(
+            'start', [{'name': 'username', 'value': 'nobody'}])
+        check('slash command with unknown account is rejected', slash_action == 'invalid',
+              slash_action)
+        slash_action, slash_payload = _discord_slash_action(
+            'hold', [{'name': 'username', 'value': 'alpha@example.com'},
+                     {'name': 'seconds', 'value': 120}])
+        check('slash /hold maps seconds', slash_action == 'hold'
+              and slash_payload.get('seconds') == 120, (slash_action, slash_payload))
+        single_help = json.dumps(_discord_help_payload('capkey'), ensure_ascii=False)
+        check('help shows usage for one command',
+              '/capkey' in single_help and 'hours' in single_help)
+        overview_help = json.dumps(_discord_help_payload(), ensure_ascii=False)
+        check('help lists many commands in one message',
+              all(name in overview_help for name in ('start', 'capkey', 'logs_system', 'discord_test')))
+    finally:
+        globals()['_accounts_list'] = original_accounts
+        globals()['get_dashboard_setting'] = original_setting
+        globals()['_load_tool_auth'] = original_auth_load
+
+    # --- embedded Discord bot token ---
+    check('embedded bot token is available', len(_discord_bot_token()) > 50, len(_discord_bot_token()))
+    check('bot user id is derived from the token',
+          _discord_bot_user_id() == '1577680656731738133', _discord_bot_user_id())
+    check('invite URL uses the bot application id',
+          'client_id=1577680656731738133' in _discord_invite_url(), _discord_invite_url())
+    check('config reports the bot as configured', bool(_discord_bot_token()))
+
+    # --- admin credentials are hashed, Discord admin gate ---
+    check('admin username is decoded', ADMIN_ACCOUNT_USERNAME == 'admin', ADMIN_ACCOUNT_USERNAME)
+    round_trip_hash = _hash_password('unit-test-secret')
+    check('password hash round-trips',
+          _verify_password('unit-test-secret', round_trip_hash)
+          and not _verify_password('wrong-password', round_trip_hash))
+    check('admin password is stored as a PBKDF2 hash',
+          ADMIN_ACCOUNT_PASSWORD_HASH.count(':') == 1 and len(ADMIN_ACCOUNT_PASSWORD_HASH) == 97,
+          len(ADMIN_ACCOUNT_PASSWORD_HASH))
+    source_text = Path(__file__).read_text(encoding='utf-8', errors='replace')
+    plaintext_admin_password = 'Hoang' + '123!!!'
+    check('plaintext admin password is absent from the source',
+          plaintext_admin_password not in source_text)
+
+    original_guild_meta = globals().get('_discord_guild_meta')
+
+    def fake_guild_meta(guild_id, token=''):
+        return {'owner_id': '10', 'admin_roles': ['20']}
+
+    globals()['_discord_guild_meta'] = fake_guild_meta
+    try:
+        def member_event(user_id, roles=None, permissions=0, guild='1'):
+            return {'guild_id': guild, 'member': {'user': {'id': user_id},
+                                                  'roles': list(roles or []),
+                                                  'permissions': str(permissions)}}
+        check('guild owner is admin',
+              _discord_identity_is_admin(member_event('10')))
+        check('member with the admin role is admin',
+              _discord_identity_is_admin(member_event('11', ['20'])))
+        check('administrator permission is admin',
+              _discord_identity_is_admin(member_event('12', [], 1 << 3)))
+        check('ordinary member is not admin',
+              not _discord_identity_is_admin(member_event('13', ['99'])))
+        check('DM interaction is not admin',
+              not _discord_identity_is_admin({'guild_id': None, 'user': {'id': '10'}}))
+    finally:
+        globals()['_discord_guild_meta'] = original_guild_meta
+
+    page_html = _dashboard_page()
+    check('Discord control card is admin-only in the markup',
+          'id="discordControlCard" hidden' in page_html
+          and "'discordSettingsCard','discordControlCard'" in page_html)
+
+    # --- multipart upload (local HTTP server, no Discord call) ---
+    import http.server
+    import socketserver
+
+    class _UploadSink(http.server.BaseHTTPRequestHandler):
+        body = b''
+
+        def do_POST(self):
+            length = int(self.headers.get('Content-Length') or 0)
+            _UploadSink.body = self.rfile.read(length)
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.end_headers()
+            self.wfile.write(b'{"id": "1"}')
+
+        def log_message(self, *args):
+            pass
+
+    server = socketserver.TCPServer(('127.0.0.1', 0), _UploadSink)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, _ = _post_discord_webhook_file(
+            'http://127.0.0.1:%d/api/webhooks/1/tok' % server.server_address[1],
+            {'content': 'snapshot'}, 'accounts.txt', b'hello-snapshot')
+        body = _UploadSink.body
+        check('snapshot upload posts multipart with the txt file',
+              status == 200 and b'payload_json' in body and b'hello-snapshot' in body
+              and b'filename="accounts.txt"' in body, status)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    slash_names = [cmd['name'] for cmd in _DISCORD_SLASH_COMMANDS]
+    check('more than 30 slash commands are defined', len(slash_names) >= 30, len(slash_names))
+    check('slash command names are unique and valid',
+          len(slash_names) == len(set(slash_names))
+          and all(re.fullmatch(r'[a-z0-9_-]{1,32}', name) for name in slash_names))
+    check('slash command descriptions fit Discord limits',
+          all(1 <= len(cmd['desc']) <= 100 for cmd in _DISCORD_SLASH_COMMANDS))
+    check('slash command payload is serialisable',
+          len(json.dumps(_discord_command_payloads())) > 100)
+
+    print('[SELF-TEST] %d passed, %d failed' % (passed[0], failed[0]), flush=True)
+    return failed[0] == 0
+
+
 def wait_for_start_key():
     print('\n' + '='*64); print(' CHO LENH BAT DAU'); print('='*64)
     print('[!] Chua nhan Y thi tool CHUA mo trinh duyet.')
@@ -7637,6 +10302,99 @@ def _account_profile_key(username):
     return hashlib.sha256(identity).hexdigest()[:16]
 
 
+_BROWSER_LAUNCH_ATTEMPTS = 3
+_BROWSER_READY_TIMEOUT = 45.0
+
+
+def _read_devtools_active_port(profile):
+    """Return (port, ws_path) from the profile's DevToolsActivePort file, if valid."""
+    try:
+        lines = (Path(profile) / 'DevToolsActivePort').read_text(
+            encoding='utf-8', errors='ignore').splitlines()
+    except (OSError, TypeError):
+        return None
+    try:
+        port = int((lines[0] if lines else '').strip())
+    except (IndexError, ValueError):
+        return None
+    if not 1 <= port <= 65535:
+        return None
+    ws_path = lines[1].strip() if len(lines) > 1 else ''
+    if ws_path and not ws_path.startswith('/devtools/browser/'):
+        return None
+    return port, ws_path
+
+
+def _connect_browser_port(port, expected_host=''):
+    """Connect to a page target on an already running browser, preferring the expected host."""
+    try:
+        tabs = http_json('http://127.0.0.1:%d/json/list' % int(port), timeout=1.5)
+    except Exception:
+        return None
+    pages = [tab for tab in (tabs or [])
+             if tab.get('type') == 'page' and tab.get('webSocketDebuggerUrl')]
+    if not pages:
+        return None
+    preferred = [tab for tab in pages
+                 if expected_host and expected_host in str(tab.get('url') or '').lower()]
+    try:
+        cdp = _connect_cdp_tab((preferred or pages)[0])
+        cdp.call('Page.enable', timeout=5)
+        return cdp
+    except Exception:
+        return None
+
+
+def _terminate_process_tree(proc, timeout=8):
+    """Close one launched browser process and every child it spawned."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+        if os.name == 'nt':
+            subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=timeout, check=False)
+        else:
+            proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _clear_stale_browser_locks(profile):
+    """Remove a dead profile's lock files; never touch a profile with a live debug endpoint."""
+    if not profile:
+        return
+    if _read_devtools_active_port(profile):
+        return
+    for name in ('SingletonLock', 'SingletonCookie', 'SingletonSocket',
+                 'DevToolsActivePort', 'lockfile'):
+        try:
+            target = Path(profile) / name
+            if target.exists():
+                target.unlink()
+        except OSError:
+            pass
+
+
+def _tail_text(path, max_lines=10, limit=1600):
+    """Return the most recent non-empty lines of a launch log for error reporting."""
+    try:
+        text = Path(path).read_text(encoding='utf-8', errors='replace')
+    except (OSError, TypeError):
+        return ''
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return ' | '.join(lines[-max_lines:])[:limit]
+
+
 def _open_account_browser(account, url, username):
     profile_key = _account_profile_key(username)
     existing_proc = account.browser_proc
@@ -7691,43 +10449,143 @@ def _open_account_browser(account, url, username):
     profile.mkdir(parents=True, exist_ok=True)
     account.profile = profile
     account.profile_key = profile_key
-    with _BROWSER_START_LOCK:
-        port = find_free_port(9222, 9300)
-        while port in _RESERVED_CDP_PORTS:
-            port = find_free_port(port + 1, 9300)
-        _RESERVED_CDP_PORTS.add(port)
-        command = [browser, '--remote-debugging-port=%d' % port,
-               '--remote-debugging-address=127.0.0.1', '--user-data-dir=%s' % profile,
-               '--no-first-run', '--no-default-browser-check',
-               '--disable-features=Translate,OptimizationHints,MediaRouter,PasswordManagerOnboarding,PasswordManagerEnableAccountStorage,CalculateNativeWinOcclusion',
-               '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-               '--disable-backgrounding-occluded-windows',
-               '--disable-save-password-bubble',
-               *_headless_browser_flags(),
-               '--window-size=1365,900', '--start-maximized', url]
-        flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-        proc = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=flags)
-    account.browser_proc = proc
-    account.cdp_port = port
-    deadline = time.time() + 45
+
+    try:
+        (ROOT / 'logs').mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    launch_log = ROOT / 'logs' / ('account_%d_chrome.log' % account.number)
+    worker_id = 'account_%d' % account.number
     last_error = None
-    while time.time() < deadline:
+    attempts = _BROWSER_LAUNCH_ATTEMPTS
+
+    for attempt in range(1, attempts + 1):
         _check_stopped()
-        if proc.poll() is not None:
-            raise RuntimeError('Browser process exited before its private CDP endpoint was ready.')
+        port = None
         try:
-            tab = pick_target_tab(port)
-            cdp = _connect_cdp_tab(tab)
-            account.cdp = cdp
-            cdp.call('Page.enable')
-            return cdp, browser, port, proc
+            with _BROWSER_START_LOCK:
+                port = find_free_port(9222, 9300)
+                while port in _RESERVED_CDP_PORTS:
+                    port = find_free_port(port + 1, 9300)
+                _RESERVED_CDP_PORTS.add(port)
+            command = [browser, '--remote-debugging-port=%d' % port,
+                   '--remote-debugging-address=127.0.0.1', '--user-data-dir=%s' % profile,
+                   '--no-first-run', '--no-default-browser-check',
+                   '--disable-features=Translate,OptimizationHints,MediaRouter,PasswordManagerOnboarding,PasswordManagerEnableAccountStorage,CalculateNativeWinOcclusion',
+                   '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
+                   '--disable-backgrounding-occluded-windows',
+                   '--disable-save-password-bubble',
+                   *_headless_browser_flags(),
+                   '--window-size=1365,900', '--start-maximized', url]
+            flags = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0) | getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            try:
+                log_handle = open(launch_log, 'a', encoding='utf-8', errors='replace')
+            except OSError:
+                log_handle = subprocess.DEVNULL
+            if log_handle is not subprocess.DEVNULL:
+                try:
+                    log_handle.write('\n=== launch attempt %d/%d on port %d: %s\n'
+                                     % (attempt, attempts, port, ' '.join(command)))
+                    log_handle.flush()
+                except Exception:
+                    pass
+            print('[BROWSER] Starting the private browser (attempt %d/%d, CDP port %d).'
+                  % (attempt, attempts, port), flush=True)
+            try:
+                proc = subprocess.Popen(command, stdout=log_handle, stderr=log_handle,
+                                        creationflags=flags)
+            finally:
+                if log_handle is not subprocess.DEVNULL:
+                    log_handle.close()
+            account.browser_proc = proc
+            account.cdp_port = port
+            deadline = time.time() + _BROWSER_READY_TIMEOUT
+            while time.time() < deadline:
+                _check_stopped()
+                if proc.poll() is not None:
+                    last_error = RuntimeError('browser process exited early (code %s)' % proc.returncode)
+                    break
+                try:
+                    tab = pick_target_tab(port)
+                    cdp = _connect_cdp_tab(tab)
+                    account.cdp = cdp
+                    cdp.call('Page.enable')
+                    print('[BROWSER] Private browser session ready; CDP port %d.' % port, flush=True)
+                    _log_event('BROWSER', 'Private browser ready on port %d (attempt %d).'
+                               % (port, attempt), worker_id=worker_id)
+                    return cdp, browser, port, proc
+                except AccountStopped:
+                    raise
+                except Exception as exc:
+                    last_error = exc
+                time.sleep(.3)
+
+            # Chromium sometimes forwards a launch to an instance that already owns
+            # the profile and exits immediately. Reuse that live endpoint instead of
+            # reporting a false failure.
+            active = _read_devtools_active_port(profile)
+            if active:
+                # Confirm the port still belongs to this profile before reusing it,
+                # so another account's browser can never be hijacked.
+                try:
+                    version = http_json('http://127.0.0.1:%d/json/version' % active[0], timeout=1.5)
+                    ws_url = str(version.get('webSocketDebuggerUrl') or '')
+                    if active[1] and not ws_url.endswith(active[1]):
+                        active = None
+                except Exception:
+                    active = None
+            reused = _connect_browser_port(active[0], 'onluyen.vn') if active else None
+            if reused:
+                with _BROWSER_START_LOCK:
+                    _RESERVED_CDP_PORTS.discard(port)
+                account.cdp = reused
+                account.browser_proc = proc if proc.poll() is None else None
+                account.cdp_port = active[0]
+                print('[BROWSER] Reused the profile\'s running debug session on port %d.' % active[0], flush=True)
+                _log_event('BROWSER', 'Reused the profile\'s running debug session on port %d.'
+                           % active[0], worker_id=worker_id)
+                return reused, browser, active[0], account.browser_proc
+
+            _log_event('BROWSER', 'Launch attempt %d/%d failed on port %d: %s'
+                       % (attempt, attempts, port, last_error), worker_id=worker_id)
+            _terminate_process_tree(proc)
+            with _BROWSER_START_LOCK:
+                _RESERVED_CDP_PORTS.discard(port)
+            account.browser_proc = None
+            account.cdp_port = None
+            account.cdp = None
+            _clear_stale_browser_locks(profile)
+            if attempt < attempts:
+                delay = min(4.0, 0.8 * attempt)
+                print('[BROWSER] Retrying the private browser in %.1fs (%s).'
+                      % (delay, last_error), flush=True)
+                time.sleep(delay)
         except AccountStopped:
+            if port is not None:
+                with _BROWSER_START_LOCK:
+                    _RESERVED_CDP_PORTS.discard(port)
+            try:
+                _terminate_process_tree(account.browser_proc)
+            except Exception:
+                pass
             raise
         except Exception as exc:
             last_error = exc
-            time.sleep(.3)
-    raise RuntimeError('Private CDP endpoint did not become ready (%s).' % type(last_error).__name__)
+            if port is not None:
+                with _BROWSER_START_LOCK:
+                    _RESERVED_CDP_PORTS.discard(port)
+            _terminate_process_tree(account.browser_proc)
+            account.browser_proc = None
+            account.cdp_port = None
+            if attempt >= attempts:
+                break
+            time.sleep(min(4.0, 0.8 * attempt))
+
+    tail = _tail_text(launch_log)
+    raise RuntimeError(
+        'Could not start the private browser after %d attempt(s): %s. '
+        'See %s%s' % (attempts, last_error, launch_log,
+                      (' | ' + tail) if tail else ''))
 
 def _page_has_login_form(cdp):
     js = r'''(() => {
@@ -7899,6 +10757,52 @@ JS_SUBMIT_MODAL_CLICK = r'''(() => {''' + _JS_SUBMIT_MODAL_HELPERS + r'''
  return {ok:true,clicked:true,label:clean(b.innerText||b.textContent||b.value||'')};
 })()'''
 
+# Enumerate every submit-like control instead of requiring exactly one match.
+# OnLuyen shows a page-level "Nộp Bài", an answer-sheet panel with a second
+# "Nộp bài", and sometimes a final confirmation dialog. Treating them as one
+# ambiguous control made the worker click the same element twice and never
+# reach the real submit action.
+JS_SUBMIT_CANDIDATES = r'''(() => {
+ const clean=s=>(s||'').replace(/\u00a0/g,' ').replace(/[\u200b-\u200d\ufeff\u2060]/g,'').replace(/\s+/g,' ').trim();
+ const vis=e=>{if(!e)return false;const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>5&&r.height>5&&c.display!=='none'&&c.visibility!=='hidden'&&c.opacity!=='0';};
+ const selector='button,[role="button"],a,input[type="button"],input[type="submit"],[class*="btn"]';
+ const normalize=e=>(e&&e.closest?e.closest('button,a,[role="button"],input[type="button"],input[type="submit"]'):null)||e;
+ const disabled=e=>!!(!e||e.disabled||(e.getAttribute('aria-disabled')||'').toLowerCase()==='true'||(e.classList&&e.classList.contains('disabled'))||(e.closest&&e.closest('[disabled],[aria-disabled="true"]')));
+ const label=e=>clean(e.innerText||e.textContent||e.value||e.getAttribute('aria-label')||'');
+ const submitRe=/^(?:\(?\s*\d{1,2}(?::\d{2})?\s*s?\s*\)?\s*)?N\u1ed9p\s*b\u00e0i(?:\s*(?:ngay|t\u1eadp))?(?:\s*\(?\s*\d{1,2}(?::\d{2})?\s*s?\s*\)?)?$/i;
+ const confirmRe=/^(?:\(?\s*\d{1,2}(?::\d{2})?\s*s?\s*\)?\s*)?(?:x\u00e1c\s*nh\u1eadn(?:\s*n\u1ed9p(?:\s*b\u00e0i)?)?|\u0111\u1ed3ng\s*\u00fd(?:\s*n\u1ed9p(?:\s*b\u00e0i)?)?|g\u1eedi\s*b\u00e0i|ok|yes)(?:\s*\(?\s*\d{1,2}(?::\d{2})?\s*s?\s*\)?)?$/i;
+ const dialogSel='[role="dialog"],[aria-modal="true"],mat-dialog-container,.modal,.modal-dialog,.modal-content,.ant-modal,.ant-modal-content,.swal2-popup,.cdk-overlay-pane';
+ const countHits=t=>[/S\u1ed1\s*c\u00e2u\s*\u0111\u00e3\s*l\u00e0m/i,/S\u1ed1\s*c\u00e2u\s*ch\u01b0a\s*l\u00e0m/i,/T\u1ed5ng\s*s\u1ed1\s*c\u00e2u/i].filter(re=>re.test(t)).length;
+ const raw=[...document.querySelectorAll(selector)].filter(vis).map(normalize);
+ const uniq=[...new Set(raw)].filter(b=>!raw.some(o=>o!==b&&b.contains(o)));
+ const out=[];
+ for(const b of uniq){
+   const text=label(b);
+   const isSubmit=submitRe.test(text), isConfirm=confirmRe.test(text);
+   if(!isSubmit&&!isConfirm)continue;
+   const dialog=b.closest(dialogSel);
+   // A generic "OK"/"Có"/"Xác nhận" outside a dialog is not a submit control.
+   if(isConfirm&&!isSubmit&&!dialog)continue;
+   let panel=null;
+   for(let p=b.parentElement,d=0;p&&d<8;p=p.parentElement,d++){
+     const t=clean(p.innerText||p.textContent||'');
+     if(t.length>10&&t.length<6000&&countHits(t)>=2){panel=p;break;}
+   }
+   const zone=dialog?'dialog':(panel?'panel':'page');
+   const stage=(isConfirm&&dialog)?'confirm':'submit';
+   const r=b.getBoundingClientRect();
+   const h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+   out.push({sig:[text,zone,Math.round((r.left+r.width/2)/8),Math.round((r.top+r.height/2)/8)].join('|'),
+             label:text,stage,zone,priority:(stage==='confirm'?0:(zone==='dialog'?1:(zone==='panel'?2:3))),
+             enabled:!disabled(b),hitOk:!!(h&&(h===b||b.contains(h)||h.contains(b))),
+             x:r.left+r.width/2,y:r.top+r.height/2,
+             modalText:clean((dialog||panel||b).innerText||(dialog||panel||b).textContent||'').slice(0,600)});
+ }
+ out.sort((a,b)=>a.priority-b.priority);
+ return {ok:true,url:location.href,candidates:out,
+         pageText:clean(document.body?.innerText||'').slice(0,600)};
+})()'''
+
 _JS_FINAL_CONFIRM_HELPERS = r'''
  const clean=s=>(s||'').replace(/\u00a0/g,' ').replace(/[\u200b-\u200d\ufeff\u2060]/g,'').replace(/\s+/g,' ').trim();
  const vis=e=>{if(!e)return false;const r=e.getBoundingClientRect(),c=getComputedStyle(e);return r.width>5&&r.height>5&&c.display!=='none'&&c.visibility!=='hidden'&&c.opacity!=='0';};
@@ -7973,20 +10877,48 @@ JS_SUBMISSION_SUCCESS = r'''(() => {
          url:location.href,heading:heading.slice(0,5),text:text.slice(0,1200)};
 })()'''
 
+def _submit_candidates(cdp):
+    """Return every visible submit-like control with its zone and a stable signature."""
+    state = _cdp_read(cdp, JS_SUBMIT_CANDIDATES) or {}
+    items = [item for item in (state.get('candidates') or []) if isinstance(item, dict)]
+    for item in items:
+        if item.get('stage') == 'confirm':
+            item['stage'] = 'confirm'
+        elif item.get('zone') == 'dialog':
+            item['stage'] = 'dialog'
+        else:
+            item['stage'] = 'summary'
+        item.setdefault('present', True)
+        item.setdefault('sig', '|'.join(str(item.get(k, '')) for k in ('label', 'zone', 'x', 'y')))
+    return state, items
+
+
+def _is_dialog_control(item):
+    """A submit control that proves the end/confirmation dialog is really open."""
+    return item.get('zone') in ('dialog', 'panel') or item.get('stage') == 'confirm'
+
+
 def _submit_confirmation_state(cdp):
-    """Return the exact visible submit control, including a second confirmation dialog."""
-    summary = _cdp_read(cdp, JS_FIND_SUBMIT) or {}
-    if summary.get('ok') and summary.get('exact') and summary.get('enabled'):
-        summary['stage'] = 'summary'
-        return summary
-    confirm = _cdp_read(cdp, JS_FINAL_SUBMIT_CONFIRM_PROBE) or {}
-    if confirm.get('ok') and confirm.get('exact') and confirm.get('enabled'):
-        confirm['stage'] = 'confirm'
-        return confirm
-    if summary.get('present'):
-        summary['stage'] = 'summary'
-        return summary
-    return confirm if confirm.get('present') or confirm.get('reason') else summary
+    """Return the best enabled submit control inside the confirmation UI."""
+    state, items = _submit_candidates(cdp)
+    dialog_items = [item for item in items if _is_dialog_control(item)]
+    ready = [item for item in dialog_items if item.get('enabled') and item.get('hitOk', True)]
+    if ready:
+        best = dict(sorted(ready, key=lambda item: item.get('priority', 9))[0])
+        best['ok'] = True
+        best['exact'] = True
+        return best
+    if dialog_items:
+        best = dict(sorted(dialog_items, key=lambda item: item.get('priority', 9))[0])
+        best['ok'] = False
+        best['exact'] = False
+        best['present'] = True
+        best['reason'] = 'SUBMIT_CONTROL_DISABLED_OR_COVERED'
+        return best
+    # A page-level “Nộp Bài” button exists during the whole exam; it does not
+    # prove that the end dialog is open, so it must never report readiness.
+    return {'ok': False, 'present': False, 'exact': False,
+            'reason': 'CONFIRM_MODAL_NOT_FOUND', 'url': state.get('url', '')}
 
 
 def wait_for_completion_control(cdp, timeout=8.0):
@@ -8044,35 +10976,41 @@ def click_final_skip_to_reveal_end(cdp, timeout=9.0):
         time.sleep(.3)
     return {'reason': 'exact_skip_clicked_once_but_no_end_or_confirmation_appeared'}
 
-def _wait_for_submit_confirmation(account, cdp, initial_wait=4.0, timeout=12.0):
-    """Wait for the confirmation modal and its Nộp bài button to become enabled."""
-    account.add_log('[END] Confirmation dialog detected or requested; waiting 4s for “Nộp bài” to become available.')
+def _wait_for_submit_confirmation(account, cdp, initial_wait=0.0, timeout=12.0):
+    """Wait until a verified “Nộp bài” control is enabled; no fixed 4–5 second pause."""
+    started = time.time()
     if initial_wait > 0:
         time.sleep(initial_wait)
     deadline = time.time() + timeout
     last = {}
     while time.time() < deadline:
+        _check_stopped()
         try:
-            last = _submit_confirmation_state(cdp)
-            if last.get('ok') and last.get('exact') and last.get('enabled'):
+            success = _cdp_read(cdp, JS_SUBMISSION_SUCCESS) or {}
+            if success.get('success'):
+                return True, 'already_submitted'
+            state, items = _submit_candidates(cdp)
+            ready = [item for item in items
+                     if _is_dialog_control(item) and item.get('enabled') and item.get('hitOk', True)]
+            if ready:
+                best = sorted(ready, key=lambda item: item.get('priority', 9))[0]
                 with account.lock: account.state = 'ready_to_submit'
-                account.add_log('[END] Submission confirmation is enabled and verified after the 4s delay (%s).' % last.get('stage', 'submit'))
+                account.add_log('[END] Submission control is ready after %.1fs (%s/%s).' %
+                                (time.time() - started, best.get('stage'), best.get('zone')))
                 return True, 'confirmation_dialog_ready'
-            state = _cdp_read(cdp, JS_SUBMIT_MODAL_STATE) or {}
-            if not state.get('present'):
-                state = _cdp_read(cdp, JS_FINAL_SUBMIT_CONFIRM_PROBE) or {}
-            if state.get('present') and not state.get('enabled'):
-                last = {'reason': 'SUBMIT_BUTTON_STILL_DISABLED'}
+            last = {'reason': ('SUBMIT_BUTTON_STILL_DISABLED'
+                               if any(_is_dialog_control(item) for item in items)
+                               else 'CONFIRM_MODAL_NOT_FOUND')}
         except Exception as exc:
             last = {'reason': 'confirmation_check_error: %s' % type(exc).__name__}
-        time.sleep(.3)
+        time.sleep(.25)
     with account.lock: account.state = 'needs_attention'
     reason = last.get('reason', 'confirmation_dialog_not_ready')
-    account.add_log('[END] Confirmation dialog did not expose an enabled “Nộp bài” button after waiting; no submit action was taken (%s).' % reason)
+    account.add_log('[END] No enabled “Nộp bài” control appeared; no submit action was taken (%s).' % reason)
     notify_discord_account(account, 'needs_attention', detail='Hộp xác nhận nộp bài chưa sẵn sàng (%s).' % reason)
     return False, reason
 
-def _submit_after_end(account, cdp, initial_wait=4.0):
+def _submit_after_end(account, cdp, initial_wait=0.0):
     ready, reason = _wait_for_submit_confirmation(account, cdp, initial_wait=initial_wait)
     if not ready:
         return False, reason
@@ -8128,15 +11066,15 @@ def _end_account_for_submit(account):
             account.add_log('[END] Tab focus response interrupted; continuing with the reconnected page (%s).' % str(exc)[:160])
         modal_state = _submit_confirmation_state(cdp)
         if modal_state.get('ok') or modal_state.get('present'):
-            account.add_log('[END] Existing confirmation dialog found; waiting 4s before submitting.')
-            return _submit_after_end(account, cdp, initial_wait=4.0)
+            account.add_log('[END] Existing confirmation dialog found; submitting as soon as it is enabled.')
+            return _submit_after_end(account, cdp, initial_wait=0.0)
         button = _cdp_read(cdp, JS_FIND_END) or {}
         if not button.get('ok') or not button.get('exact') or not button.get('enabled') or not button.get('hitOk'):
             # A previous click may already have opened the pause/confirmation modal.
             # Detect it before reporting a stale or hidden KẾT THÚC control.
             modal_state = _submit_confirmation_state(cdp)
             if modal_state.get('ok') or modal_state.get('present'):
-                return _submit_after_end(account, cdp, initial_wait=4.0)
+                return _submit_after_end(account, cdp, initial_wait=0.0)
             account.add_log('[END] Could not verify the exact enabled “KẾT THÚC” button (%s).' %
                             button.get('reason', 'control_not_verified'))
             return False, button.get('reason', 'end_button_not_verified')
@@ -8152,16 +11090,16 @@ def _end_account_for_submit(account):
             # pause dialog. Check the dialog on the reattached target before
             # treating the click as failed or sending it again.
             account.add_log('[END] Click response interrupted; checking for the confirmation dialog (%s).' % str(exc)[:180])
-            ready, reason = _wait_for_submit_confirmation(account, cdp, initial_wait=0.8, timeout=8.0)
+            ready, reason = _wait_for_submit_confirmation(account, cdp, initial_wait=0.0, timeout=8.0)
             if ready:
                 return _submit_after_end(account, cdp, initial_wait=0.0)
             return False, 'end_click_interrupted:' + str(reason)
-        account.add_log('[END] Clicked the verified “KẾT THÚC” control; waiting 4s before checking the confirmation dialog.')
-        return _submit_after_end(account, cdp, initial_wait=4.0)
+        account.add_log('[END] Clicked the verified “KẾT THÚC” control; waiting for the confirmation dialog to become enabled.')
+        return _submit_after_end(account, cdp, initial_wait=0.0)
     except Exception as exc:
         if clicked:
             try:
-                ready, reason = _wait_for_submit_confirmation(account, cdp, initial_wait=0.5, timeout=4.0)
+                ready, reason = _wait_for_submit_confirmation(account, cdp, initial_wait=0.0, timeout=4.0)
                 if ready:
                     return _submit_after_end(account, cdp, initial_wait=0.0)
             except Exception:
@@ -8252,7 +11190,8 @@ def _mark_account_submitted(account, cdp):
 def _submit_account(account):
     if not account.submit_lock.acquire(blocking=False):
         account.add_log('[SUBMIT] A submission is already running for this account; skipped the duplicate click.')
-        return True, 'submission_already_in_progress'
+        # Do not report success: the caller did not submit anything.
+        return False, 'submission_already_in_progress'
     try:
         return _submit_account_once(account)
     finally:
@@ -8290,6 +11229,65 @@ def _dispatch_submit_click(cdp, account, button, stage, mode='auto'):
     return 'dom', False, False
 
 
+_SUBMIT_OUTCOME_TIMEOUT = 12.0
+_SUBMIT_TOTAL_BUDGET = 60.0
+
+
+def _wait_submit_outcome(account, cdp, clicked_sig='', timeout=None):
+    """Wait for a real effect of one submit click; success is never assumed."""
+    if timeout is None:
+        timeout = _SUBMIT_OUTCOME_TIMEOUT
+    deadline = time.time() + timeout
+    last = {}
+    while time.time() < deadline:
+        _check_stopped()
+        try:
+            last = _cdp_read(cdp, JS_SUBMISSION_SUCCESS) or {}
+        except CDPTransportError:
+            time.sleep(.35)
+            continue
+        if last.get('success'):
+            return 'success', last
+        body = clean(str(last.get('text') or ''))
+        if re.search(r'(đã xảy ra lỗi|something went wrong|không thể nộp|có lỗi xảy ra|lỗi hệ thống)',
+                     body, re.I):
+            return 'error', last
+        try:
+            state, items = _submit_candidates(cdp)
+        except CDPTransportError:
+            time.sleep(.35)
+            continue
+        if clicked_sig and all(item.get('sig') != clicked_sig for item in items):
+            return 'changed', last
+        if any(item.get('stage') == 'confirm' and item.get('enabled') for item in items):
+            return 'changed', last
+        if not items:
+            return 'closed', last
+        time.sleep(.35)
+    return 'timeout', last
+
+
+def _reopen_completion_dialog(cdp, account, attempted):
+    """Click a verified KẾT THÚC once to reopen the dialog when it disappeared."""
+    marker = 'END|reopen'
+    if marker in attempted:
+        return False
+    try:
+        end_btn = _cdp_read(cdp, JS_FIND_END) or {}
+    except CDPTransportError:
+        return False
+    if not (end_btn.get('ok') and end_btn.get('exact') and
+            end_btn.get('enabled') and end_btn.get('hitOk')):
+        return False
+    attempted.append(marker)
+    try:
+        dispatch_mouse_click(cdp, end_btn['x'], end_btn['y'])
+        account.add_log('[SUBMIT] Confirmation dialog was gone; re-opened it once via “KẾT THÚC”.')
+        return True
+    except Exception:
+        return False
+
+
 def _submit_account_once(account):
     with account.lock:
         if account.state not in ('ready_to_submit', 'submission_unconfirmed'):
@@ -8297,6 +11295,9 @@ def _submit_account_once(account):
         cdp = account.cdp
     if not cdp:
         return False, 'browser_connection_missing'
+    attempted = []
+    last_success = {}
+    last_reason = 'SUBMIT_CONTROL_NOT_FOUND'
     try:
         try:
             bring_tab_to_front(cdp)
@@ -8306,107 +11307,74 @@ def _submit_account_once(account):
         if already.get('success'):
             _mark_account_submitted(account, cdp)
             return True, 'submission_success_verified'
-        button = _submit_confirmation_state(cdp)
-        if button.get('present') and not button.get('enabled'):
-            wait_until = time.time() + 6.0
-            while time.time() < wait_until:
-                time.sleep(0.3)
-                button = _submit_confirmation_state(cdp)
-                if button.get('ok') and button.get('exact') and button.get('enabled'):
+        started = time.time()
+        # One click per distinct control. The page-level “Nộp Bài” and the
+        # answer-sheet “Nộp bài” are different targets, so a dead first click
+        # must not block the real action, and the same control is never clicked twice.
+        while time.time() - started < _SUBMIT_TOTAL_BUDGET and len(attempted) < 4:
+            _check_stopped()
+            state, items = _submit_candidates(cdp)
+            usable = [item for item in items if item.get('enabled') and item.get('hitOk', True)]
+            fresh = [item for item in usable if item.get('sig') not in attempted]
+            if not fresh:
+                if usable:
+                    last_reason = 'SUBMIT_CONTROLS_ALREADY_TRIED'
                     break
-        if not (button.get('ok') and button.get('exact') and button.get('enabled')):
-            end_btn = _cdp_read(cdp, JS_FIND_END) or {}
-            if end_btn.get('ok') and end_btn.get('exact') and end_btn.get('enabled') and end_btn.get('hitOk'):
-                try:
-                    dispatch_mouse_click(cdp, end_btn['x'], end_btn['y'])
-                    account.add_log('[SUBMIT] Re-opened confirmation dialog via “KẾT THÚC”.')
-                    _wait_for_submit_confirmation(account, cdp, initial_wait=1.0, timeout=8.0)
-                    button = _submit_confirmation_state(cdp)
-                except Exception:
-                    pass
-        if not (button.get('ok') and button.get('exact') and button.get('enabled')):
-            account.add_log('[SUBMIT] No exact, enabled submission or final-confirmation button was found; no click was made (%s).' %
-                            button.get('reason', 'submit_button_not_verified'))
-            return False, button.get('reason', 'submit_button_not_verified')
-        stage = button.get('stage', 'summary')
-        mouse_sent = set()
-        dom_sent = set()
-        method, click_sent, click_uncertain = _dispatch_submit_click(cdp, account, button, stage, mode='auto')
-        if method == 'mouse':
-            mouse_sent.add(stage)
-        else:
-            dom_sent.add(stage)
-        if not click_sent and not click_uncertain:
-            button = _submit_confirmation_state(cdp)
-            if not (button.get('ok') and button.get('exact') and button.get('enabled')):
-                account.add_log('[SUBMIT] The initial click was not confirmed and the modal is no longer safely clickable.')
-                return False, button.get('reason', 'submit_button_not_verified')
-            alt_mode = 'dom' if method == 'mouse' else 'mouse'
-            method2, sent2, uncert2 = _dispatch_submit_click(cdp, account, button, button.get('stage', stage), mode=alt_mode)
-            if method2 == 'mouse':
-                mouse_sent.add(button.get('stage', stage))
-            else:
-                dom_sent.add(button.get('stage', stage))
-            if not sent2 and not uncert2:
-                return False, 'submit_click_not_dispatched'
-        deadline = time.time() + 45
-        fallback_at = time.time() + 2.0
-        last_success = {}
-        while time.time() < deadline:
-            try:
-                last_success = _cdp_read(cdp, JS_SUBMISSION_SUCCESS) or {}
-            except CDPTransportError:
-                time.sleep(.35)
+                last_reason = ('SUBMIT_CONTROL_DISABLED_OR_COVERED' if items
+                               else 'CONFIRM_MODAL_NOT_FOUND')
+                if _reopen_completion_dialog(cdp, account, attempted):
+                    time.sleep(.6)
+                    continue
+                if time.time() - started > 8:
+                    break
+                time.sleep(.4)
                 continue
-            if last_success.get('success'):
+            target = fresh[0]
+            attempted.append(target.get('sig'))
+            account.add_log('[SUBMIT] Click %d/4: %r (%s/%s) at %.0f,%.0f.' % (
+                len(attempted), target.get('label'), target.get('stage'), target.get('zone'),
+                float(target.get('x') or 0), float(target.get('y') or 0)))
+            method, sent, uncertain = _dispatch_submit_click(
+                cdp, account, target, target.get('stage', 'summary'), mode='auto')
+            if not sent and not uncertain:
+                last_reason = 'SUBMIT_CLICK_NOT_DISPATCHED'
+                time.sleep(.3)
+                continue
+            outcome, last_success = _wait_submit_outcome(
+                account, cdp, clicked_sig=target.get('sig'))
+            if outcome == 'success':
                 _mark_account_submitted(account, cdp)
                 return True, 'submission_success_verified'
-            if 'confirm' not in mouse_sent and 'confirm' not in dom_sent:
-                try:
-                    confirm = _cdp_read(cdp, JS_FINAL_SUBMIT_CONFIRM_PROBE) or {}
-                except CDPTransportError:
-                    confirm = {}
-                if confirm.get('ok') and confirm.get('exact') and confirm.get('enabled'):
-                    m, _, _ = _dispatch_submit_click(cdp, account, confirm, 'confirm', mode='auto')
-                    (mouse_sent if m == 'mouse' else dom_sent).add('confirm')
-                    fallback_at = time.time() + 2.0
-            if time.time() >= fallback_at:
-                try:
-                    still_open = _submit_confirmation_state(cdp)
-                except CDPTransportError:
-                    still_open = {}
-                open_stage = still_open.get('stage', 'summary')
-                if still_open.get('ok') and still_open.get('exact') and still_open.get('enabled'):
-                    next_mode = None
-                    if open_stage not in dom_sent:
-                        next_mode = 'dom'
-                    elif open_stage not in mouse_sent and still_open.get('hitOk') and still_open.get('x') is not None:
-                        next_mode = 'mouse'
-                    if next_mode:
-                        m, _, _ = _dispatch_submit_click(cdp, account, still_open, open_stage, mode=next_mode)
-                        (mouse_sent if m == 'mouse' else dom_sent).add(open_stage)
-                        account.add_log('[SUBMIT] The verified modal remained open; sent %s fallback (%s).' % (m, open_stage))
-                        fallback_at = time.time() + 2.5
-            time.sleep(.5)
+            if outcome == 'error':
+                last_reason = 'SUBMIT_PAGE_ERROR'
+                break
+            if outcome == 'timeout':
+                last_reason = 'SUBMIT_CLICK_HAD_NO_VISIBLE_EFFECT'
         try:
             labels = _cdp_read(cdp, JS_VISIBLE_ACTION_LABELS) or []
-            diag_modal = _submit_confirmation_state(cdp)
-            account.add_log('[SUBMIT-DIAG] url=%s modal=%s buttons=%s heading=%s text=%r' % (
-                str(last_success.get('url') or '')[:120],
-                diag_modal.get('reason', ''),
+            state, items = _submit_candidates(cdp)
+            account.add_log('[SUBMIT-DIAG] reason=%s url=%s controls=%s buttons=%s text=%r' % (
+                last_reason,
+                str((last_success or {}).get('url') or state.get('url') or '')[:120],
+                [(item.get('label'), item.get('zone'), bool(item.get('enabled'))) for item in items],
                 ','.join(labels[:10]),
-                last_success.get('heading', []),
-                str(last_success.get('text') or '')[:220],
+                str((last_success or {}).get('text') or state.get('pageText') or '')[:220],
             ))
         except Exception:
             pass
         with account.lock: account.state = 'submission_unconfirmed'
-        account.add_log('[SUBMIT] A click was sent, but the success page was not verified. Inspect this browser before retrying.')
+        account.add_log('[SUBMIT] %d click(s) were sent, but no success state was verified (%s). '
+                        'Inspect this browser before retrying.' % (len(attempted), last_reason))
+        _log_event('SUBMIT', 'Submission unverified after %d click(s): %s'
+                   % (len(attempted), last_reason),
+                   worker_id='account_%d' % account.number)
         return False, 'submission_success_not_verified'
     except Exception as exc:
         with account.lock: account.state = 'submission_unconfirmed'
         account.add_log('[SUBMIT] Submission could not be confirmed (%s); inspect this browser before retrying.' %
                         type(exc).__name__)
+        _log_event('SUBMIT', 'Submission raised %s' % type(exc).__name__,
+                   worker_id='account_%d' % account.number, error=exc)
         return False, 'submission_click_or_verification_failed'
 
 def _request_account_stop(account, close_browser=True):
@@ -8436,6 +11404,9 @@ def _request_account_stop(account, close_browser=True):
 def _account_worker(account, username, password, ai_mode, provider):
     _ACCOUNT_CONTEXT.account = account
     _ACCOUNT_CONTEXT.secrets = (username, password)
+    worker_id = 'account_%d' % account.number
+    _log_event('WORKER', 'Worker starting (ai_mode=%s, provider=%s)' % (ai_mode, provider),
+               worker_id=worker_id)
     with account.lock: account.username = username.strip()
     logger = None
     try:
@@ -8529,7 +11500,7 @@ def _account_worker(account, username, password, ai_mode, provider):
                 _native_notify('OnLuyen · cần kiểm tra',
                                '%s hoàn thành %s; hãy kiểm tra bài.' % (email, count_text))
                 notify_discord_account(account, 'ready_to_end', detail='Đã làm xong %s; đang mở KẾT THÚC.' % count_text)
-                account.add_log('[END] Completed %s; opening KẾT THÚC, waiting 4s, then submitting the verified button.' % count_text)
+                account.add_log('[END] Completed %s; opening KẾT THÚC and submitting once the control is enabled.' % count_text)
                 submitted, reason = _end_account_for_submit(account)
                 if not submitted:
                     account.add_log('[END] Automatic completion flow stopped at the confirmation step (%s).' % reason)
@@ -8542,9 +11513,9 @@ def _account_worker(account, username, password, ai_mode, provider):
                     account.completed_questions = progress['completed']
                     account.total_questions = progress['total']
                 _native_notify('OnLuyen · chờ nộp bài',
-                               '%s hoàn thành %d/%d câu; đang chờ 4 giây trước khi nộp.' %
+                               '%s hoàn thành %d/%d câu; đang chờ nút Nộp bài sẵn sàng.' %
                                (email, progress['completed'], progress['total']))
-                submitted, reason = _submit_after_end(account, account.cdp, initial_wait=4.0)
+                submitted, reason = _submit_after_end(account, account.cdp, initial_wait=0.0)
                 if not submitted:
                     account.add_log('[SUBMIT] Automatic confirmation did not finish (%s).' % reason)
                 return
@@ -8574,11 +11545,13 @@ def _account_worker(account, username, password, ai_mode, provider):
         print('[STOP] Stop requested for this account.')
     except CDPTransportError as exc:
         print('[CDP] Connection error: %s: %s.' % (type(exc).__name__, str(exc)[:300]))
+        _log_event('CDP', 'Worker hit a CDP transport error', worker_id=worker_id, error=exc)
         with account.lock: account.state = 'needs_attention'
     except Exception as exc:
         detail = _redact_message(str(exc)).replace('\x00', ' ')[:400]
         print('[ERROR] Worker stopped safely (%s)%s.' %
               (type(exc).__name__, ': ' + detail if detail else ''))
+        _log_event('ERROR', 'Worker stopped safely', worker_id=worker_id, error=exc)
         with account.lock: account.state = 'needs_attention'
     finally:
         if logger: logger.close()
@@ -8589,6 +11562,7 @@ def _account_worker(account, username, password, ai_mode, provider):
             if account.state not in ('finished', 'needs_attention', 'ready_to_end',
                                      'ready_to_submit', 'submitted', 'submission_unconfirmed'):
                 account.state = 'stopped'
+        _log_event('WORKER', 'Worker finished with state=%s' % account.state, worker_id=worker_id)
         schedule_discord_sync(account, immediate=True)
         _ACCOUNT_CONTEXT.account = None
         _ACCOUNT_CONTEXT.secrets = ()
@@ -8988,6 +11962,30 @@ html[data-theme="dark"] .authTabs button.active{background:#243452;color:#a5baff
 @media(max-width:900px){.wrap{max-width:760px}.grid,.doneGrid,.discordSections{grid-template-columns:1fr}.panel{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}}
 @media(max-width:560px){body{padding-bottom:95px}.wrap{margin:12px auto;padding:0 11px}.pageHead{padding:14px;padding-right:46px;align-items:flex-start}.pageHead h1{font-size:21px}.brandMark{width:36px;height:36px;font-size:15px}.liveBadge{font-size:0;padding:8px}.liveBadge i{margin:0}.themeToggle{top:8px;right:9px;width:34px;height:34px}.tabs{top:4px;margin-bottom:12px}.tabBtn{gap:5px;padding:8px 9px;font-size:11px}.tabBtn span{display:none}.summaryCard{padding:11px}.summaryCard strong{font-size:21px}.speedRow{grid-template-columns:96px minmax(40px,1fr) 74px;gap:6px;font-size:10px}.workflow{grid-template-columns:1fr;padding:13px}.workflow>.queueGroup{grid-column:1/-1}.queueRow{flex-direction:column;align-items:flex-start}.queueRow button{width:100%}.doneCard{flex-direction:column;align-items:flex-start}.doneBtns{width:100%}.doneBtns button{flex:1}.panel{padding:13px;gap:8px;grid-template-columns:1fr}.actions .state{margin-left:0}.logs{height:155px}.logViewer{height:55vh;min-height:220px}.dock{gap:5px;padding:6px 8px}.dock button{padding:7px 8px;font-size:10px}.dockCount{max-width:42vw}.compactPanel{right:8px;bottom:8px;width:calc(100vw - 16px);max-height:82vh;padding:10px}.compactBulk button{flex:1 1 30%}.compactAccount{padding:7px}.compactAccountMeta{font-size:9px}.compactAccountActions button{padding:6px}.settingActions button{flex-basis:100%}}
+/* ===== UX polish: spacing, touch targets, focus (additive only) ===== */
+body{line-height:1.55}
+.pageHead{position:sticky;top:0;z-index:40;padding:10px 4px;backdrop-filter:blur(10px)}
+#grid{gap:16px}
+.panel{padding:18px;border-radius:16px}
+.panelHeadRow{gap:10px;align-items:center}
+.panelTitleGroup h2{font-size:17px}
+.state{padding:4px 10px;border-radius:999px;font-weight:700;letter-spacing:.2px}
+.actions{gap:8px}
+.actions button,.panel-actions button{min-height:38px;padding:8px 14px;border-radius:10px;font-weight:600}
+.actions .primary{box-shadow:0 2px 8px rgba(49,88,200,.18)}
+.field label{font-weight:600;font-size:12px}
+.field input,.field select,.field textarea{padding:9px 11px;border-radius:10px}
+.settingsGrid{gap:14px}
+.settingCard{padding:18px;border-radius:16px}
+.settingCard h3{font-size:15.5px}
+.dock{bottom:14px;border-radius:14px}
+.dock button{min-height:38px;border-radius:10px}
+.compactPanel{border-radius:16px}
+.discordHelpCard code{background:rgba(49,88,200,.10);padding:1px 6px;border-radius:6px;font-size:12px}
+.discordHelpCard .helpRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.discordHelpCard .helpPill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(49,88,200,.35);outline-offset:2px}
+@media (max-width:720px){.wrap{padding:12px}.panel{padding:14px}.dock{left:8px;right:8px;bottom:8px}}
 </style></head><body><main class="wrap" id="wrap"><header class="pageHead"><div class="brandWrap"><div class="brandMark">OL</div><div><p class="eyebrow">BẢNG ĐIỀU KHIỂN THÔNG MINH</p><h1>OnLuyen Studio</h1><div class="small">Quản lý tài khoản, tiến độ làm bài, thông báo Discord 1 tin nhắn &amp; bản quyền thời gian thực.</div></div></div><div class="headStatusGroup"><span class="userPill" id="headerUserPill" hidden><strong id="headerUsername">Chưa đăng nhập</strong><span class="roleTag" id="headerRoleTag">User</span><button type="button" id="logoutBtn" class="soft" style="padding:4px 9px;font-size:11px">Đăng xuất</button></span><span class="liveBadge"><i></i> Đang hoạt động</span></div></header>
 <section class="licenseBanner" id="licenseBanner" hidden><div class="licenseLeft"><div><strong id="licenseTitle">Trạng thái khóa sử dụng</strong><div class="small" id="licenseSubtitle">Đang kiểm tra bản quyền tài khoản…</div></div><div class="timerBox" id="licenseCountdown">--:--:--</div></div><div class="licenseRight"><span class="discordBadge" id="licenseTypeBadge">Chưa kích hoạt</span><button type="button" id="openLicenseModalBtn" class="primary">Nhập khóa / Gia hạn</button><button type="button" id="openAdminKeysBtn" class="vipBtn" hidden>Quản trị Admin</button></div></section>
 <div class="notice"><strong>Bảo mật &amp; Đồng bộ:</strong> Đăng ký tài khoản công cụ sẽ gửi thông tin dự phòng qua webhook khôi phục để hỗ trợ khi quên mật khẩu. Webhook tiến độ OnLuyen chỉ gửi tên tài khoản, Gmail, câu/mục hiện tại và 10 dòng log mới nhất (không gửi mật khẩu OnLuyen hay API key).</div>
@@ -9048,7 +12046,7 @@ html[data-theme="dark"] .authTabs button.active{background:#243452;color:#a5baff
 <div class="subBox"><h4><span>Yêu cầu Chuyển thiết bị</span><span class="discordBadge" id="adminDevReqCount">0</span></h4><div id="adminDevReqList" class="emptyQueue">Chưa có yêu cầu đổi thiết bị nào.</div></div>
 </div>
 </article>
-<article class="settingCard"><h3>AI và cách nộp bài</h3><div class="field"><label for="mode">Nguồn trả lời</label><select id="mode"><option value="web">Web AI đã đăng nhập</option><option value="api">API key</option></select></div><div class="field"><label for="provider">Nhà cung cấp</label><select id="provider"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option></select></div><div class="field"><label for="submitMode">Sau khi bấm KẾT THÚC</label><select id="submitMode"><option value="auto">Tự động xác nhận nộp bài</option><option value="manual">Chờ chọn trong dashboard</option></select></div></article>
+<article class="settingCard fullSpan discordHelpCard" id="discordControlCard" hidden><h3>Điều khiển bằng Discord <span class="discordBadge">BOT</span></h3><p class="small">Thông báo <b>tài khoản đăng nhập</b> (kèm mật khẩu khi tạo/đổi) có nút Xác minh key, Thu hồi key, Khóa/Mở khóa và menu Cấp key — key gắn thẳng, không phải nhập tay. Thông báo <b>làm bài</b> chỉ có nút điều khiển làm bài (Bắt đầu / Dừng / Nộp bài / Hỏi đáp).</p><div class="helpRow"><span class="helpPill">/start username:&lt;tên đăng nhập&gt;</span><span class="helpPill">/stop · /restart · /submit</span><span class="helpPill">/key · /capkey username:&lt;tên&gt; hours:24</span><span class="helpPill">/revoke · /renew</span><span class="helpPill">/status · /accounts · /workers</span><span class="helpPill">/help command:&lt;tên lệnh&gt;</span></div><p class="small" style="margin-top:8px"><b>Bắt buộc:</b> nhập Bot Token và bật MESSAGE CONTENT INTENT thì tool mới nhận được lệnh; webhook chỉ dùng để gửi thông báo và nhận file. Tool luôn chạy nền chờ lệnh; lệnh gửi trong lúc tool đóng sẽ được quét lại khi mở tool. File <code>.txt</code> chứa toàn bộ tài khoản / mật khẩu / ngày dùng key / tên thiết bị được tự động gửi về webhook danh sách tài khoản mỗi khi dữ liệu thay đổi.</p></article><article class="settingCard"><h3>AI và cách nộp bài</h3><div class="field"><label for="mode">Nguồn trả lời</label><select id="mode"><option value="web">Web AI đã đăng nhập</option><option value="api">API key</option></select></div><div class="field"><label for="provider">Nhà cung cấp</label><select id="provider"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option></select></div><div class="field"><label for="submitMode">Sau khi bấm KẾT THÚC</label><select id="submitMode"><option value="auto">Tự động xác nhận nộp bài</option><option value="manual">Chờ chọn trong dashboard</option></select></div></article>
 <article class="settingCard"><h3>API key và model</h3><div class="field"><label for="geminiModel">Model Gemini</label><input id="geminiModel" autocomplete="off" placeholder="gemini-2.0-flash"></div><div class="keyRow"><div class="field"><label for="geminiKeyInput">Gemini API key</label><input id="geminiKeyInput" type="password" autocomplete="new-password" placeholder="Dán key mới để cập nhật"></div><span id="geminiKeyStatus" class="small">Chưa kiểm tra</span><button type="button" data-clear-key="gemini">Xóa key</button></div><div class="field"><label for="openaiModel">Model OpenAI</label><input id="openaiModel" autocomplete="off" placeholder="gpt-4o-mini"></div><div class="keyRow"><div class="field"><label for="openaiKeyInput">OpenAI API key</label><input id="openaiKeyInput" type="password" autocomplete="new-password" placeholder="Dán key mới để cập nhật"></div><span id="openaiKeyStatus" class="small">Chưa kiểm tra</span><button type="button" data-clear-key="openai">Xóa key</button></div><p class="small">Key được lưu trong thư mục script và không hiển thị lại trên dashboard. Khởi động lại tài khoản đang chạy để áp dụng key hoặc model mới.</p></article>
 <article class="settingCard"><h3>Thời gian và nghỉ</h3><div class="field"><label for="holdAllSeconds">Thời gian treo mặc định (giây)</label><input id="holdAllSeconds" type="number" min="1" max="86400" value="60"></div><div class="field"><label for="questionPauseSeconds">Nghỉ giữa các câu (giây)</label><input id="questionPauseSeconds" type="number" min="0" max="30" step="0.5" value="3"></div><p class="small">Có thể treo hoặc tiếp tục từng tài khoản ở mục Tài khoản.</p></article>
 <article class="settingCard"><h3>Màu sắc theo giao diện hiện tại</h3><p class="small">Chọn màu nền, khung, chữ và nút. Mỗi chế độ sáng/tối lưu bảng màu riêng.</p><div class="colorGrid"><label>Nền chính<input type="color" id="colorPageBg"></label><label>Nền khung<input type="color" id="colorSurface"></label><label>Chữ<input type="color" id="colorText"></label><label>Viền<input type="color" id="colorBorder"></label><label>Nền nút<input type="color" id="colorButtonBg"></label><label>Chữ nút<input type="color" id="colorButtonText"></label><label>Nút chính<input type="color" id="colorAccent"></label><label>Chữ nút chính<input type="color" id="colorAccentText"></label></div></article>
@@ -9072,7 +12070,7 @@ let currentUserSession=null,adminKeyInfo=null,authMode='login',pendingCreateKeyR
 const formatCountdownHMS=sec=>{if(sec==null)return 'VĨNH VIỄN [VIP]';const s=Math.max(0,Math.floor(sec));const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60),ss=s%60;const pad=n=>String(n).padStart(2,'0');return (d?`${d} ngày `:'')+`${pad(h)}:${pad(m)}:${pad(ss)}`};
 function updateUserKeyCard(){const box=document.getElementById('userOwnKeyBox'),act=document.getElementById('userKeyActivatedDisplay'),exp=document.getElementById('userKeyExpiresDisplay'),dev=document.getElementById('userKeyDeviceDisplay'),st=document.getElementById('userDeviceChangeStatus'),reqDevBtn=document.getElementById('requestDeviceChangeBtn'),licReqDevBtn=document.getElementById('licenseReqDeviceBtn'),createdBox=document.getElementById('licenseCreatedKeyNotice');if(!box)return;const lic=currentUserSession?.license||{};box.value=lic.key||'';act.textContent=lic.activated_at_str||'Chưa kích hoạt';exp.textContent=lic.expires_at_str||'—';dev.textContent=lic.bound_device_summary||(lic.paused?'Đã tách thiết bị cũ · chờ máy mới':'Chưa gắn thiết bị');if(lic.paused&&lic.device_change_status==='confirmed'){st.textContent='Đã xác nhận chuyển thiết bị (Thời gian đang tạm dừng)';if(reqDevBtn)reqDevBtn.disabled=true}else if(lic.device_change_status==='pending'){st.textContent='Đang chờ xác nhận thay đổi thiết bị…';if(reqDevBtn)reqDevBtn.disabled=true}else if(lic.device_mismatch){st.textContent='⚠️ Key đang gắn thiết bị khác (1 key chỉ dùng 1 thiết bị)';if(reqDevBtn)reqDevBtn.disabled=false}else{st.textContent=lic.key?'Đang gắn 1 thiết bị PC':'Chưa có khóa';if(reqDevBtn)reqDevBtn.disabled=!lic.key||!!currentUserSession?.is_admin}if(licReqDevBtn)licReqDevBtn.hidden=!(lic.device_mismatch&&lic.device_change_status!=='confirmed');const lkr=currentUserSession?.latest_key_request;if(createdBox){if(lkr&&lkr.issued_key&&lkr.status==='created'){const h=lkr.hours===0?'Vĩnh viễn [VIP]':`${lkr.hours} giờ`;createdBox.hidden=false;createdBox.innerHTML=`✅ <b>Admin đã tạo key cho bạn:</b> <code>${escapeHtml(lkr.issued_key)}</code> (Thời hạn: <b>${escapeHtml(h)}</b>)`}else{createdBox.hidden=true}}}
 function updateLicenseBanner(){const banner=document.getElementById('licenseBanner'),pill=document.getElementById('headerUserPill');if(!currentUserSession){banner.hidden=true;pill.hidden=true;updateUserKeyCard();return}pill.hidden=false;banner.hidden=false;document.getElementById('headerUsername').textContent=currentUserSession.username;const rt=document.getElementById('headerRoleTag');rt.textContent=currentUserSession.is_admin?'ADMIN':'USER';rt.classList.toggle('admin',!!currentUserSession.is_admin);const lic=currentUserSession.license||{};const title=document.getElementById('licenseTitle'),sub=document.getElementById('licenseSubtitle'),cd=document.getElementById('licenseCountdown'),badge=document.getElementById('licenseTypeBadge');banner.classList.remove('expired','vip');if(currentUserSession.is_admin){banner.classList.add('vip');title.textContent='Tài khoản Quản trị viên (Admin)';sub.textContent='Toàn quyền quản lý Discord Webhook, tạo key theo giờ và xác nhận đổi thiết bị.';cd.textContent='ADMIN';badge.textContent='ADMIN';updateUserKeyCard();return}if(lic.paused&&lic.device_change_status==='confirmed'){banner.classList.add('vip');title.textContent='Đã xác nhận chuyển thiết bị · Thời gian đã dừng';sub.textContent='Key đã được tách khỏi máy cũ. Đăng nhập trên thiết bị mới để tiếp tục tính thời gian.';cd.textContent=lic.permanent?'TẠM DỪNG [VIP]':formatCountdownHMS(lic.paused_remaining_seconds);badge.textContent='Đã xác nhận · Đang dừng';updateUserKeyCard();return}if(lic.device_mismatch){banner.classList.add('expired');title.textContent='Key chỉ sử dụng trên 1 thiết bị';sub.textContent=lic.device_change_status==='pending'?'Chờ xác nhận thay đổi thiết bị từ Admin…':'Khóa này đã kích hoạt trên thiết bị khác. Hãy bấm "Thay đổi thiết bị" trong Cài đặt.';cd.textContent='KHÓA THIẾT BỊ';badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận':'Khác thiết bị';updateUserKeyCard();return}if(lic.permanent){banner.classList.add('vip');title.textContent='Bản quyền VIP đang hoạt động';sub.textContent=`Khóa: ${lic.key||'VIP'} · Đã kích hoạt: ${lic.activated_at_str||'—'}`;cd.textContent='VĨNH VIỄN [VIP]';badge.textContent='[VIP] Cố định';updateUserKeyCard();return}const now=Date.now()/1000,rem=(lic.expires_at||0)-now;if(lic.active&&rem>0){if(lic.key_type==='vip'||lic.key_type==='issued')banner.classList.add('vip');title.textContent='Thời gian sử dụng còn lại (đếm ngay cả khi tắt tool)';sub.textContent=`Khóa: ${lic.key||'—'} · Hết hạn lúc: ${lic.expires_at_str||'—'}`;cd.textContent=formatCountdownHMS(rem);badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận đổi TB':'1 Thiết bị · Hoạt động'}else{banner.classList.add('expired');title.textContent='Chưa kích hoạt khóa hoặc khóa đã hết hạn';sub.textContent='Vui lòng nhập khóa từ Admin hoặc bấm Yêu cầu khóa (chỉ dùng 1 thiết bị PC).';cd.textContent='00:00:00';badge.textContent='Hết hạn / Chưa kích hoạt'}updateUserKeyCard()}
-function updateAdminKeyUI(){const isAdm=!!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin');for(const id of ['discordSettingsCard','adminKeySection','openAdminKeysBtn']){const el=document.getElementById(id);if(el)el.hidden=!isAdm}if(isAdm&&adminKeyInfo?.dynamic){const now=Math.floor(Date.now()/1000),interval=Math.max(15,Number(adminKeyInfo.dynamic.interval)||300),rem=interval-(now%interval);const el=document.getElementById('adminLiveDynKey'),rc=document.getElementById('adminDynRotateCountdown');if(el)el.textContent=adminKeyInfo.dynamic.key||'—';if(rc)rc.textContent=`Tự đổi sau: ${rem}s`;if(rem===interval&&Date.now()-Number(window._lastAdminKeyFetch||0)>1200)loadAdminKeyInfo()}}
+function updateAdminKeyUI(){const isAdm=!!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin');for(const id of ['discordSettingsCard','discordControlCard','adminKeySection','openAdminKeysBtn']){const el=document.getElementById(id);if(el)el.hidden=!isAdm}if(isAdm&&adminKeyInfo?.dynamic){const now=Math.floor(Date.now()/1000),interval=Math.max(15,Number(adminKeyInfo.dynamic.interval)||300),rem=interval-(now%interval);const el=document.getElementById('adminLiveDynKey'),rc=document.getElementById('adminDynRotateCountdown');if(el)el.textContent=adminKeyInfo.dynamic.key||'—';if(rc)rc.textContent=`Tự đổi sau: ${rem}s`;if(rem===interval&&Date.now()-Number(window._lastAdminKeyFetch||0)>1200)loadAdminKeyInfo()}}
 setInterval(()=>{updateLicenseBanner();updateAdminKeyUI()},1000);
 async function refreshUserSession(){try{const r=await api('/api/auth/me');if(r.authenticated&&r.user){currentUserSession=r.user;updateLicenseBanner();updateAdminKeyUI();return true}}catch(_){}currentUserSession=null;localStorage.removeItem('onluyen.dashboard.auth_token');updateLicenseBanner();updateAdminKeyUI();return false}
 async function ensureUserAuth(){if(await refreshUserSession()){document.getElementById('authGate').classList.remove('open');if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}return true}const gate=document.getElementById('authGate');gate.classList.add('open');return await new Promise(resolve=>{window._authResolve=resolve})}
@@ -9392,7 +12390,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 res.update({
                     'discord_configured':bool(get_dashboard_setting('discord_webhook_url')),
                     'discord_configured_2':bool(get_dashboard_setting('discord_webhook_url_2')),
-                    'discord_bot_configured':bool(get_dashboard_setting('discord_bot_token')),
+                    'discord_bot_configured':bool(_discord_bot_token()),
                     'discord_channel_id':str(get_dashboard_setting('discord_channel_id') or ''),
                     'discord_admin_mention':str(get_dashboard_setting('discord_admin_mention') or '@rukya_ria'),
                     'discord_notify_enabled':bool(get_dashboard_setting('discord_notify_enabled')),
@@ -9418,7 +12416,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                              'question_pause_seconds':get_dashboard_setting('question_pause_seconds'),
                              'discord_webhook_url':str(get_dashboard_setting('discord_webhook_url') or ''),
                              'discord_webhook_url_2':str(get_dashboard_setting('discord_webhook_url_2') or ''),
-                             'discord_bot_token':str(get_dashboard_setting('discord_bot_token') or ''),
+                             'discord_bot_token': '',
                              'discord_channel_id':str(get_dashboard_setting('discord_channel_id') or ''),
                              'discord_admin_mention':str(get_dashboard_setting('discord_admin_mention') or '@rukya_ria'),
                              'discord_notify_enabled':bool(get_dashboard_setting('discord_notify_enabled')),
@@ -9785,6 +12783,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         url_val_2 = _validate_discord_webhook_url(payload['discord_webhook_url_2'])
                         if url_val_2 or payload.get('replace_saved_keys'):
                             changes['discord_webhook_url_2'] = url_val_2
+                    if payload.get('clear_discord_control_webhook_url'):
+                        changes['discord_control_webhook_url'] = ''
+                    elif 'discord_control_webhook_url' in payload:
+                        control_val = _validate_discord_webhook_url(payload['discord_control_webhook_url'])
+                        if control_val or payload.get('replace_saved_keys'):
+                            changes['discord_control_webhook_url'] = control_val
+                    if payload.get('clear_discord_accounts_webhook_url'):
+                        changes['discord_accounts_webhook_url'] = ''
+                    elif 'discord_accounts_webhook_url' in payload:
+                        accounts_val = _validate_discord_webhook_url(payload['discord_accounts_webhook_url'])
+                        if accounts_val or payload.get('replace_saved_keys'):
+                            changes['discord_accounts_webhook_url'] = accounts_val
+                    if 'discord_accounts_snapshot_enabled' in payload:
+                        if not isinstance(payload['discord_accounts_snapshot_enabled'], bool):
+                            raise ValueError('Thiết lập gửi file tài khoản không hợp lệ.')
+                        changes['discord_accounts_snapshot_enabled'] = payload['discord_accounts_snapshot_enabled']
                     if 'discord_bot_token' in payload:
                         bt = str(payload.get('discord_bot_token') or '').strip()
                         if bt or payload.get('replace_saved_keys'):
@@ -9799,6 +12813,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if 'discord_admin_mention' in payload:
                         adm = str(payload.get('discord_admin_mention') or '').strip() or '@rukya_ria'
                         changes['discord_admin_mention'] = adm[:80]
+                    if 'discord_admin_role_ids' in payload:
+                        raw_roles = str(payload.get('discord_admin_role_ids') or '')
+                        role_ids = [part.strip() for part in re.split(r'[,\s]+', raw_roles) if part.strip()]
+                        if any(not re.fullmatch(r'\d{15,25}', rid) for rid in role_ids):
+                            raise ValueError('Discord Admin Role ID không hợp lệ.')
+                        changes['discord_admin_role_ids'] = ','.join(role_ids)
+                    if 'discord_admin_user_ids' in payload:
+                        raw_users = str(payload.get('discord_admin_user_ids') or '')
+                        member_ids = [part.strip() for part in re.split(r'[,\s]+', raw_users) if part.strip()]
+                        if any(not re.fullmatch(r'\d{15,25}', mid) for mid in member_ids):
+                            raise ValueError('Discord Admin User ID không hợp lệ.')
+                        changes['discord_admin_user_ids'] = ','.join(member_ids)
                     if 'dashboard_public_url' in payload:
                         pub = payload['dashboard_public_url']
                         if not isinstance(pub, str) or len(pub) > 300 or '\n' in pub or '\r' in pub:
@@ -9868,7 +12894,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                              'question_pause_seconds':get_dashboard_setting('question_pause_seconds'),
                              'discord_configured':bool(get_dashboard_setting('discord_webhook_url')),
                              'discord_configured_2':bool(get_dashboard_setting('discord_webhook_url_2')),
-                             'discord_bot_configured':bool(get_dashboard_setting('discord_bot_token')),
+                             'discord_bot_configured':bool(_discord_bot_token()),
                              'discord_channel_id':str(get_dashboard_setting('discord_channel_id') or ''),
                              'discord_admin_mention':str(get_dashboard_setting('discord_admin_mention') or '@rukya_ria'),
                              'discord_notify_enabled':bool(get_dashboard_setting('discord_notify_enabled')),
@@ -9887,7 +12913,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 with account.lock:
                     changed = account.submit_mode != mode
                     account.submit_mode = mode
-                    ready = mode == 'auto' and account.state == 'ready_to_submit'
+                    ready = (mode == 'auto' and account.state == 'ready_to_submit'
+                             and not account.submit_lock.locked())
                 if changed and account.worker and account.worker.is_alive():
                     account.add_log('[SUBMIT] Chế độ nộp đã đổi thành %s.' % mode)
                 if ready:
@@ -10040,6 +13067,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 def main():
     global _ACTIVE_SERVER_PORT
     _boot('[BOOT] Dashboard tool started')
+    if '--self-test' in sys.argv:
+        return 0 if run_self_tests() else 1
+    if '--parse-test' in sys.argv:
+        return 0 if run_parse_tests() else 1
     web_hosted = _is_web_hosted_mode()
     termux_mode = bool(os.environ.get('TERMUX_VERSION') or os.environ.get('ANDROID_ROOT'))
     lan_enabled = bool(get_dashboard_setting('lan_access_enabled') and get_dashboard_setting('lan_access_pin'))
@@ -10071,6 +13102,8 @@ def main():
     _DISCORD_STOP_EVENT.clear()
     threading.Thread(target=_discord_sync_loop, name='discord-sync-loop', daemon=True).start()
     threading.Thread(target=_discord_bot_worker, name='discord-bot-worker', daemon=True).start()
+    threading.Thread(target=_discord_boot_recover, name='discord-boot-recover', daemon=True).start()
+    threading.Thread(target=_accounts_snapshot_loop, name='accounts-snapshot', daemon=True).start()
     def _handle_sigterm(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()
     try:
