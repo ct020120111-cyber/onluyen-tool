@@ -202,12 +202,17 @@ CLOUD_SYNC_MESSAGE_ID = '1577324058008232069'
 KEY_SIGN_SECRET = 'ONLUYEN-RUKYA-KEYSIGN-PRO-2026'
 SESSION_TTL_SECONDS = 7 * 86400
 OFFLINE_CACHE_GRACE_SECONDS = 1800
+# ============================================================================
+#  CẤU HÌNH DISCORD — BẢN CÔNG KHAI
+#  ---------------------------------------------------------------------------
+#  Dán token bot của bạn vào DISCORD_BOT_TOKEN_DEFAULT bên dưới.
+#  - Để trống: tool dùng token nhập trong Dashboard > Cài đặt > Discord.
+#  - Token ở đây hiển thị công khai có chủ đích để người dùng dễ thay.
+#  - Sau khi đổi token, khởi động lại tool để bot kết nối lại.
+# ============================================================================
+DISCORD_BOT_TOKEN_DEFAULT = 'paste token bot'
+DISCORD_BOT_PERMISSIONS = 117760
 DISCORD_SUPPORT_INVITE_URL = 'https://discord.gg/QnC3xJ8UHM'
-# Bot token is stored base64-encoded so the raw token never appears as plain text.
-_DISCORD_BOT_TOKEN_EMBEDDED_B64 = (
-    'TVRVM056WTRNRFkxTmpjek1UY3pPREV6TXcuR2VEYjJlLlJlZ0ZoeXJkUjI4SGJQQ1ZwVFViVVpmZDIzV0d3TXN6OXplTWhJ'
-)
-_DISCORD_BOT_PERMISSIONS = 117760
 # Admin credentials are stored obfuscated: the username is base64 and the
 # password exists only as a PBKDF2 hash (no plaintext in the source file).
 ADMIN_ACCOUNT_USERNAME = base64.b64decode(b'YWRtaW4=').decode('ascii')
@@ -3194,10 +3199,8 @@ def _discord_listen_channels():
 
 
 def _embedded_bot_token():
-    try:
-        return base64.b64decode(_DISCORD_BOT_TOKEN_EMBEDDED_B64).decode('ascii')
-    except Exception:
-        return ''
+    """Token mặc định — sửa trực tiếp hằng DISCORD_BOT_TOKEN_DEFAULT ở đầu file."""
+    return str(DISCORD_BOT_TOKEN_DEFAULT or '').strip()
 
 
 def _discord_bot_token():
@@ -3220,7 +3223,7 @@ def _discord_invite_url():
     if not app_id:
         return ''
     return ('https://discord.com/api/oauth2/authorize?client_id=%s&permissions=%d'
-            '&scope=bot+applications.commands' % (app_id, _DISCORD_BOT_PERMISSIONS))
+            '&scope=bot+applications.commands' % (app_id, DISCORD_BOT_PERMISSIONS))
 
 
 def _discord_app_flags(token=''):
@@ -4362,6 +4365,11 @@ def _discord_account_payload(account):
     }
 
 
+# ----------------------------------------------------------------------------
+#  NƠI XỬ LÝ LỆNH — mỗi lệnh là một nhánh `if action == '...'` bên dưới.
+#  Thêm lệnh mới: khai báo trong _DISCORD_SLASH_COMMANDS, ánh xạ trong
+#  _discord_slash_action, rồi thêm nhánh xử lý ở đây.
+# ----------------------------------------------------------------------------
 def _execute_discord_action(action, payload=None, by='Discord', source='discord'):
     payload = dict(payload or {})
     if action == 'status':
@@ -4907,6 +4915,15 @@ def _format_qa_for_discord(account_id):
     return out[:1950]
 
 
+# ----------------------------------------------------------------------------
+#  NÚT BẤM / MENU — custom_id có dạng "<verb>:<id hoặc username>".
+#  Ví dụ:
+#     key_verify:2 / key_revoke:2   -> nút của ô làm bài (legacy)
+#     uverify:khach1 / urevoke:khach1 -> nút của tài khoản đăng nhập
+#     ugrant:khach1                 -> menu cấp key theo thời hạn
+#     acc_start:2 / acc_submit:2    -> điều khiển ô làm bài
+#  Thêm nút mới: thêm nhánh ở đây + case trong _execute_discord_action.
+# ----------------------------------------------------------------------------
 def _discord_interaction_action(custom_id, values=None):
     """Map a button/select custom_id to a durable command action."""
     cid = str(custom_id or '')
@@ -4990,7 +5007,25 @@ _DISCORD_CONTENT_WARN = {'at': 0.0}
 _DISCORD_INVITE_WARN = {'at': 0.0}
 
 
+# ============================================================================
+#  KHU VỰC LỆNH DISCORD (SLASH COMMANDS) — CHỈNH SỬA TẠI ĐÂY
+#  ---------------------------------------------------------------------------
+#  Muốn thêm / sửa / xoá lệnh: chỉ cần sửa danh sách _DISCORD_SLASH_COMMANDS.
+#  Mỗi lệnh là một dict:
+#     name    : tên lệnh, chữ thường, 1-32 ký tự (a-z, 0-9, _, -)
+#     desc    : mô tả ngắn hiện trong Discord (1-100 ký tự)
+#     options : danh sách (tên, mô tả, loại, bắt buộc)
+#               loại 3 = chuỗi, 4 = số nguyên, 10 = số thực
+#     usage   : cú pháp hiện trong /help command:<tên>
+#     example : ví dụ (tuỳ chọn)
+#
+#  Sau khi thêm lệnh:
+#     1. Thêm nhánh xử lý trong _execute_discord_action (bên dưới).
+#     2. Thêm ánh xạ tên -> action trong _discord_slash_action.
+#     3. Khởi động lại tool để đăng ký lại lệnh với Discord.
+# ============================================================================
 _DISCORD_SLASH_COMMANDS = [
+    # --- Nhóm 1: Tài khoản & ô làm bài --------------------------------
     {'name': 'start', 'desc': 'Bắt đầu làm bài cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/start username:<tên đăng nhập>', 'example': '/start username:hocsinh1@gmail.com'},
     {'name': 'stop', 'desc': 'Dừng tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
@@ -5013,6 +5048,7 @@ _DISCORD_SLASH_COMMANDS = [
      'usage': '/record_start username:<tên đăng nhập>'},
     {'name': 'record_stop', 'desc': 'Dừng quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/record_stop username:<tên đăng nhập>'},
+    # --- Nhóm 2: Theo dõi & ghi hình ---------------------------------
     {'name': 'logs', 'desc': 'Xem log gần nhất của tài khoản',
      'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('lines', 'Số dòng log (5-50)', 4, False)],
      'usage': '/logs username:<tên> [lines:<số dòng>]'},
@@ -5024,6 +5060,7 @@ _DISCORD_SLASH_COMMANDS = [
      'usage': '/clear_history username:<tên đăng nhập>'},
     {'name': 'delete_account', 'desc': 'Xóa hẳn ô tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/delete_account username:<tên đăng nhập>'},
+    # --- Nhóm 3: Quản lý ô làm bài -----------------------------------
     {'name': 'add_account', 'desc': 'Thêm một ô tài khoản mới', 'options': []},
     {'name': 'set_name', 'desc': 'Đổi tên hiển thị của tài khoản',
      'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('name', 'Tên hiển thị mới', 3, True)],
@@ -5038,6 +5075,7 @@ _DISCORD_SLASH_COMMANDS = [
     {'name': 'submit_all', 'desc': 'Nộp tất cả tài khoản đang chờ', 'options': []},
     {'name': 'end_all', 'desc': 'Mở KẾT THÚC cho tất cả tài khoản đang chờ', 'options': []},
     {'name': 'workers', 'desc': 'Xem worker đang chạy', 'options': []},
+    # --- Nhóm 4: Key & tài khoản đăng nhập ---------------------------
     {'name': 'key', 'desc': 'Xác minh key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
      'usage': '/key username:<tên đăng nhập tool>'},
     {'name': 'capkey', 'desc': 'Cấp key cho tài khoản đăng nhập (tự gắn)',
@@ -5070,6 +5108,7 @@ _DISCORD_SLASH_COMMANDS = [
     {'name': 'approve_device', 'desc': 'Duyệt yêu cầu chuyển thiết bị',
      'options': [('username', 'Tên đăng nhập tool', 3, False), ('request_id', 'Mã yêu cầu (nếu có)', 3, False)],
      'usage': '/approve_device username:<tên> [request_id:<mã>]'},
+    # --- Nhóm 5: Hệ thống --------------------------------------------
     {'name': 'backup', 'desc': 'Gửi file TXT danh sách tài khoản ngay', 'options': []},
     {'name': 'help', 'desc': 'Xem hướng dẫn sử dụng lệnh', 'options': [('command', 'Tên lệnh cần xem', 3, False)],
      'usage': '/help [command:<tên lệnh>]', 'example': '/help command:capkey'},
@@ -5125,6 +5164,10 @@ def _discord_register_commands(token='', force=False):
     return True
 
 
+# ----------------------------------------------------------------------------
+#  /help — tự sinh từ _DISCORD_SLASH_COMMANDS; muốn đổi cách nhóm thì sửa
+#  biến `groups` bên dưới (không cần sửa từng lệnh).
+# ----------------------------------------------------------------------------
 def _discord_help_payload(command_name=''):
     command_name = clean(str(command_name or '')).lstrip('/').lower()
     if command_name and command_name in _DISCORD_COMMAND_MAP:
