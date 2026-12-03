@@ -101,7 +101,7 @@ Lấy câu hỏi → Gửi AI → Chuẩn hoá đáp án → Bấm đáp án →
 ### Chạy trên Windows
 
 ```bat
-git clone <https://github.com/b68910aa-17c4-4ac7-b401-3b20c8f807f1> onluyen-studio
+git clone <https://github.com/e9d4d373-daf2-4a69-be09-46e444a40c49> onluyen-studio
 cd onluyen-studio
 
 python "auto onluyen 2.0 - Termux.py"
