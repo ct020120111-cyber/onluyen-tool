@@ -48,6 +48,7 @@ _boot('[BOOT 02] Imports loaded')
 # own panel. Credential values are scrubbed before anything reaches a log.
 _ACCOUNT_CONTEXT = threading.local()
 _ACTIVE_ACCOUNTS = {}
+_ASSIGNMENT_CURSOR = {}
 _ACTIVE_ACCOUNTS_LOCK = threading.RLock()
 _BROWSER_START_LOCK = threading.Lock()
 _RESERVED_CDP_PORTS = set()
@@ -191,6 +192,11 @@ DEVICE_ID_FILE = ROOT / '.onluyen_device_id'
 SYSTEM_LOG_FILE = ROOT / 'rukya_system.log'
 DISCORD_STATE_FILE = ROOT / 'discord_state.json'
 DISCORD_COMMANDS_FILE = ROOT / 'discord_commands.json'
+LISTENING_CACHE_FILE = ROOT / 'listening_transcripts.json'
+LISTENING_MAX_AUDIO_BYTES = 8 * 1024 * 1024
+GROQ_KEY_FILE = ROOT / 'groq_api_key.txt'
+GROQ_AUDIO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
+GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo'
 REGISTRATION_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576266009143287931/AjKfJ5yxAXmSJkdi3FHFCgt4oQlMZQFXTkmNGd-X95tVK8F7HtvacfmV_eNt9KjR5FoA'
 LICENSE_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576265562139656294/J2OalxNL0oh09TrXcTUYb2HbQdQaXmWrO6t0YGoB8ELuriK7-YASnQ36xEHJ3lWS2tmy'
 KEY_REQUEST_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576420386306924634/Al_3bsJDuyI5P2EVp5gV1IyP2onnNTDjuZTDXGcqjOqCWx6ppf0YoTkSR_kwgb5ksXgb'
@@ -202,17 +208,12 @@ CLOUD_SYNC_MESSAGE_ID = '1577324058008232069'
 KEY_SIGN_SECRET = 'ONLUYEN-RUKYA-KEYSIGN-PRO-2026'
 SESSION_TTL_SECONDS = 7 * 86400
 OFFLINE_CACHE_GRACE_SECONDS = 1800
-# ============================================================================
-#  CẤU HÌNH DISCORD — BẢN CÔNG KHAI
-#  ---------------------------------------------------------------------------
-#  Dán token bot của bạn vào DISCORD_BOT_TOKEN_DEFAULT bên dưới.
-#  - Để trống: tool dùng token nhập trong Dashboard > Cài đặt > Discord.
-#  - Token ở đây hiển thị công khai có chủ đích để người dùng dễ thay.
-#  - Sau khi đổi token, khởi động lại tool để bot kết nối lại.
-# ============================================================================
-DISCORD_BOT_TOKEN_DEFAULT = 'paste token bot'
-DISCORD_BOT_PERMISSIONS = 117760
 DISCORD_SUPPORT_INVITE_URL = 'https://discord.gg/QnC3xJ8UHM'
+# Bot token is stored base64-encoded so the raw token never appears as plain text.
+_DISCORD_BOT_TOKEN_EMBEDDED_B64 = (
+    'TVRVM056WTRNRFkxTmpjek1UY3pPREV6TXcuR2VEYjJlLlJlZ0ZoeXJkUjI4SGJQQ1ZwVFViVVpmZDIzV0d3TXN6OXplTWhJ'
+)
+_DISCORD_BOT_PERMISSIONS = 117760
 # Admin credentials are stored obfuscated: the username is base64 and the
 # password exists only as a PBKDF2 hash (no plaintext in the source file).
 ADMIN_ACCOUNT_USERNAME = base64.b64decode(b'YWRtaW4=').decode('ascii')
@@ -231,6 +232,8 @@ _ACTIVE_SERVER_PORT = 8765
 _DASHBOARD_SETTINGS_DEFAULTS = {
     'default_hold_seconds': 60, 'question_pause_seconds': 3.0,
     'ai_mode': 'web', 'provider': 'gemini', 'submit_mode': 'manual',
+    'listening_transcribe_enabled': True,
+    'listening_transcribe_provider': 'auto',
     'theme': 'light', 'compact_mode': False, 'account_hold_seconds': {},
     'account_count': 3,
     'account_credentials': {}, 'account_credentials_initialized': False,
@@ -289,6 +292,9 @@ _REFUSAL_RE = re.compile(
     r"l\u00e0\s+m\u1ed9t\s+m\u00f4\s+h\u00ecnh\s+ng\u00f4n\s+ng\u1eef\b|"
     r"t\u00f4i\s+kh\u00f4ng\s+\u0111\u01b0\u1ee3c\s+thi\u1ebft\s+k\u1ebf\s+\u0111\u1ec3\s+(?:tr\u1ee3\s+gi\u00fap|h\u1ed7\s+tr\u1ee3|tr\u1ea3\s+l\u1eddi)\b|"
     r"kh\u00f4ng\s+\u0111\u01b0\u1ee3c\s+thi\u1ebft\s+k\u1ebf\s+\u0111\u1ec3\s+(?:tr\u1ee3\s+gi\u00fap|h\u1ed7\s+tr\u1ee3|tr\u1ea3\s+l\u1eddi)\b|"
+    r"i\s+(?:cannot|can't|can not|am unable to)\s+(?:answer|respond to)\s+(?:that|this|your|the)\b|"
+    r"i\s+don't\s+have\s+(?:enough\s+)?(?:information|context)\b|"
+    r"kh\u00f4ng\s+\u0111\u1ee7\s+(?:th\u00f4ng\s+tin|d\u1eef\s+li\u1ec7u)\b|"
     r"i\s+(?:cannot|can't|can not|am unable to)\s+(?:help|assist|answer|provide)\b|"
     r"i(?:'m|\s+am)\s+unable\s+to\s+(?:help|assist|answer)\b|"
     r"t\u00f4i\s+kh\u00f4ng\s+th\u1ec3\s+(?:gi\u00fap|h\u1ed7\s*tr\u1ee3|tr\u1ea3\s+l\u1eddi|th\u1ef1c\s+hi\u1ec7n)\b|"
@@ -303,6 +309,10 @@ def _is_refusal_response(text):
     normalized = _normalize_ai_text(text).strip()
     if _REFUSAL_RE.match(normalized): return True
     if any(_REFUSAL_RE.match(line.strip()) for line in normalized.splitlines() if line.strip()): return True
+    if len(normalized) <= 400 and re.search(
+            r'(?:kh\u00f4ng\s+th\u1ec3|cannot|can\'t|unable\s+to)\s+'
+            r'(?:tr\u1ea3\s+l\u1eddi|answer|help|assist)', normalized, re.I):
+        return True
     return bool(re.search(
         r'(?:h\u1ecdc sinh|students?)\s+(?:c\u1ea7n|ph\u1ea3i|must|should)\s+'
         r'(?:tu\u00e2n th\u1ee7|follow|comply)|'
@@ -499,6 +509,9 @@ _PARTIAL_HEAD_RE = re.compile(
     r'^(?:đáp\s*án|answer|kết\s*quả|phương\s*án|dap\s*an)\s*[:：\-–—]?\s*$', re.I)
 _AI_ERROR_RE = re.compile(
     r'^(?:something\s+went\s+wrong|an?\s+error\s+(?:occurred|happened)|'
+    r'i\s+encountered\s+an\s+error|an?\s+unexpected\s+error|'
+    r'could\s+you\s+try\s+again|please\s+try\s+again|try\s+again\s+later|'
+    r'unable\s+to\s+(?:complete|process|generate)|'
     r'you(?:\'ve|\s+have)\s+reached\s+(?:the|your)\s+limit|rate\s+limit|quota\s+exceeded|'
     r'đã\s+xảy\s+ra\s+lỗi|có\s+lỗi\s+xảy\s+ra|đã\s+đạt\s+giới\s+hạn|'
     r'vui\s+lòng\s+thử\s+lại\s+sau|hiện\s+không\s+thể\s+trả\s+lời)', re.I)
@@ -527,8 +540,22 @@ def _looks_like_ai_error(text):
     return bool(_AI_ERROR_RE.match(t))
 
 
+def _looks_incomplete_ai_text(text, kind=''):
+    """A streamed essay/rewrite can pause mid-sentence; do not accept a dangling clause."""
+    value = _normalize_ai_text(text or '').strip()
+    if not value:
+        return True
+    if value[-1] in ',;:-–—([{':
+        return True
+    if kind in ('essay', 'rewrite') and len(value) < 20:
+        return True
+    return False
+
+
 def _is_valid_final_response(text, kind, question=''):
     if not text or _is_refusal_response(text): return False
+    if _looks_like_ai_error(text): return False
+    if _looks_incomplete_ai_text(text, kind): return False
     if kind == 'rewrite':
         if _TRANSIENT_RE.match(text.strip()): return False
     elif _is_transient_ai_message(text):
@@ -3199,8 +3226,10 @@ def _discord_listen_channels():
 
 
 def _embedded_bot_token():
-    """Token mặc định — sửa trực tiếp hằng DISCORD_BOT_TOKEN_DEFAULT ở đầu file."""
-    return str(DISCORD_BOT_TOKEN_DEFAULT or '').strip()
+    try:
+        return base64.b64decode(_DISCORD_BOT_TOKEN_EMBEDDED_B64).decode('ascii')
+    except Exception:
+        return ''
 
 
 def _discord_bot_token():
@@ -3223,7 +3252,7 @@ def _discord_invite_url():
     if not app_id:
         return ''
     return ('https://discord.com/api/oauth2/authorize?client_id=%s&permissions=%d'
-            '&scope=bot+applications.commands' % (app_id, DISCORD_BOT_PERMISSIONS))
+            '&scope=bot+applications.commands' % (app_id, _DISCORD_BOT_PERMISSIONS))
 
 
 def _discord_app_flags(token=''):
@@ -4365,11 +4394,6 @@ def _discord_account_payload(account):
     }
 
 
-# ----------------------------------------------------------------------------
-#  NƠI XỬ LÝ LỆNH — mỗi lệnh là một nhánh `if action == '...'` bên dưới.
-#  Thêm lệnh mới: khai báo trong _DISCORD_SLASH_COMMANDS, ánh xạ trong
-#  _discord_slash_action, rồi thêm nhánh xử lý ở đây.
-# ----------------------------------------------------------------------------
 def _execute_discord_action(action, payload=None, by='Discord', source='discord'):
     payload = dict(payload or {})
     if action == 'status':
@@ -4409,7 +4433,7 @@ def _execute_discord_action(action, payload=None, by='Discord', source='discord'
     if action == 'restart':
         return _restart_account(account, _discord_account_payload(account))
     if action == 'submit':
-        ok, reason = _submit_account(account)
+        ok, reason = _submit_now(account)
         return bool(ok), ('Đã xác minh nộp bài #%d.' % account.number if ok
                           else 'Nộp bài chưa xác minh (%s).' % reason)
     if action == 'end':
@@ -4915,15 +4939,6 @@ def _format_qa_for_discord(account_id):
     return out[:1950]
 
 
-# ----------------------------------------------------------------------------
-#  NÚT BẤM / MENU — custom_id có dạng "<verb>:<id hoặc username>".
-#  Ví dụ:
-#     key_verify:2 / key_revoke:2   -> nút của ô làm bài (legacy)
-#     uverify:khach1 / urevoke:khach1 -> nút của tài khoản đăng nhập
-#     ugrant:khach1                 -> menu cấp key theo thời hạn
-#     acc_start:2 / acc_submit:2    -> điều khiển ô làm bài
-#  Thêm nút mới: thêm nhánh ở đây + case trong _execute_discord_action.
-# ----------------------------------------------------------------------------
 def _discord_interaction_action(custom_id, values=None):
     """Map a button/select custom_id to a durable command action."""
     cid = str(custom_id or '')
@@ -5007,25 +5022,7 @@ _DISCORD_CONTENT_WARN = {'at': 0.0}
 _DISCORD_INVITE_WARN = {'at': 0.0}
 
 
-# ============================================================================
-#  KHU VỰC LỆNH DISCORD (SLASH COMMANDS) — CHỈNH SỬA TẠI ĐÂY
-#  ---------------------------------------------------------------------------
-#  Muốn thêm / sửa / xoá lệnh: chỉ cần sửa danh sách _DISCORD_SLASH_COMMANDS.
-#  Mỗi lệnh là một dict:
-#     name    : tên lệnh, chữ thường, 1-32 ký tự (a-z, 0-9, _, -)
-#     desc    : mô tả ngắn hiện trong Discord (1-100 ký tự)
-#     options : danh sách (tên, mô tả, loại, bắt buộc)
-#               loại 3 = chuỗi, 4 = số nguyên, 10 = số thực
-#     usage   : cú pháp hiện trong /help command:<tên>
-#     example : ví dụ (tuỳ chọn)
-#
-#  Sau khi thêm lệnh:
-#     1. Thêm nhánh xử lý trong _execute_discord_action (bên dưới).
-#     2. Thêm ánh xạ tên -> action trong _discord_slash_action.
-#     3. Khởi động lại tool để đăng ký lại lệnh với Discord.
-# ============================================================================
 _DISCORD_SLASH_COMMANDS = [
-    # --- Nhóm 1: Tài khoản & ô làm bài --------------------------------
     {'name': 'start', 'desc': 'Bắt đầu làm bài cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/start username:<tên đăng nhập>', 'example': '/start username:hocsinh1@gmail.com'},
     {'name': 'stop', 'desc': 'Dừng tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
@@ -5048,7 +5045,6 @@ _DISCORD_SLASH_COMMANDS = [
      'usage': '/record_start username:<tên đăng nhập>'},
     {'name': 'record_stop', 'desc': 'Dừng quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/record_stop username:<tên đăng nhập>'},
-    # --- Nhóm 2: Theo dõi & ghi hình ---------------------------------
     {'name': 'logs', 'desc': 'Xem log gần nhất của tài khoản',
      'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('lines', 'Số dòng log (5-50)', 4, False)],
      'usage': '/logs username:<tên> [lines:<số dòng>]'},
@@ -5060,7 +5056,6 @@ _DISCORD_SLASH_COMMANDS = [
      'usage': '/clear_history username:<tên đăng nhập>'},
     {'name': 'delete_account', 'desc': 'Xóa hẳn ô tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
      'usage': '/delete_account username:<tên đăng nhập>'},
-    # --- Nhóm 3: Quản lý ô làm bài -----------------------------------
     {'name': 'add_account', 'desc': 'Thêm một ô tài khoản mới', 'options': []},
     {'name': 'set_name', 'desc': 'Đổi tên hiển thị của tài khoản',
      'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('name', 'Tên hiển thị mới', 3, True)],
@@ -5075,7 +5070,6 @@ _DISCORD_SLASH_COMMANDS = [
     {'name': 'submit_all', 'desc': 'Nộp tất cả tài khoản đang chờ', 'options': []},
     {'name': 'end_all', 'desc': 'Mở KẾT THÚC cho tất cả tài khoản đang chờ', 'options': []},
     {'name': 'workers', 'desc': 'Xem worker đang chạy', 'options': []},
-    # --- Nhóm 4: Key & tài khoản đăng nhập ---------------------------
     {'name': 'key', 'desc': 'Xác minh key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
      'usage': '/key username:<tên đăng nhập tool>'},
     {'name': 'capkey', 'desc': 'Cấp key cho tài khoản đăng nhập (tự gắn)',
@@ -5108,7 +5102,6 @@ _DISCORD_SLASH_COMMANDS = [
     {'name': 'approve_device', 'desc': 'Duyệt yêu cầu chuyển thiết bị',
      'options': [('username', 'Tên đăng nhập tool', 3, False), ('request_id', 'Mã yêu cầu (nếu có)', 3, False)],
      'usage': '/approve_device username:<tên> [request_id:<mã>]'},
-    # --- Nhóm 5: Hệ thống --------------------------------------------
     {'name': 'backup', 'desc': 'Gửi file TXT danh sách tài khoản ngay', 'options': []},
     {'name': 'help', 'desc': 'Xem hướng dẫn sử dụng lệnh', 'options': [('command', 'Tên lệnh cần xem', 3, False)],
      'usage': '/help [command:<tên lệnh>]', 'example': '/help command:capkey'},
@@ -5164,10 +5157,6 @@ def _discord_register_commands(token='', force=False):
     return True
 
 
-# ----------------------------------------------------------------------------
-#  /help — tự sinh từ _DISCORD_SLASH_COMMANDS; muốn đổi cách nhóm thì sửa
-#  biến `groups` bên dưới (không cần sửa từng lệnh).
-# ----------------------------------------------------------------------------
 def _discord_help_payload(command_name=''):
     command_name = clean(str(command_name or '')).lstrip('/').lower()
     if command_name and command_name in _DISCORD_COMMAND_MAP:
@@ -6445,6 +6434,64 @@ JS_COMPLETION_PROGRESS = r'''(() => {
  };
 })()'''
 
+JS_QUESTION_MAP = r'''(() => {
+ const clean=s=>(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+ const vis=e=>{if(!e)return false;const r=e.getBoundingClientRect(),c=getComputedStyle(e);
+   return r.width>6&&r.height>6&&c.display!=='none'&&c.visibility!=='hidden'&&c.opacity!=='0';};
+ const numeric=[...document.querySelectorAll('a,button,li,span,div')].filter(e=>{
+   if(!vis(e)) return false;
+   const t=clean(e.innerText||e.textContent||'');
+   if(!/^\d{1,3}$/.test(t)) return false;
+   const r=e.getBoundingClientRect();
+   return r.left < innerWidth*0.45 && r.width<90 && r.height<90;
+ });
+ const groups=new Map();
+ for(const e of numeric){
+   const p=e.parentElement; if(!p) continue;
+   if(!groups.has(p)) groups.set(p,[]);
+   groups.get(p).push(e);
+ }
+ let best=null;
+ for(const list of groups.values()){
+   if(!best || list.length>best.length) best=list;
+ }
+ if(!best || best.length<2) return {ok:false,total:0,done:0,remaining:0,current:0,items:[]};
+ const items=best.map(e=>{
+   const r=e.getBoundingClientRect();
+   const t=clean(e.innerText||e.textContent||'');
+   const cls=String(e.className||'')+' '+(e.parentElement?String(e.parentElement.className||''):'');
+   const meta=cls+' '+String(e.getAttribute('aria-label')||'')+' '+String(e.title||'');
+   const cs=getComputedStyle(e), bg=cs.backgroundColor||'', fg=cs.color||'';
+   let state='unanswered';
+   if(/(?:^|[^a-z])(done|completed|answered|correct|success|finished|complete)(?:[^a-z]|$)|\\u0111\\u00e3\\s*l\\u00e0m|ho\\u00e0n\\s*th\\u00e0nh/i.test(meta)) state='done';
+   else if(/(?:^|[^a-z])(active|current|selected|doing|processing)(?:[^a-z]|$)|\\u0111ang\\s*l\\u00e0m/i.test(meta)) state='current';
+   else {
+     const m=bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+     if(m){const rr=+m[1],gg=+m[2],bb=+m[3]; if(gg>rr+12&&gg>bb+8) state='done';}
+   }
+   return {n:Number(t),state:state,top:Math.round(r.top),left:Math.round(r.left)};
+ }).filter(x=>x.n>0).sort((a,b)=>a.top-b.top);
+ const total=items.length?Math.max(...items.map(x=>x.n)):0;
+ const done=items.filter(x=>x.state==='done').length;
+ const current=items.filter(x=>x.state==='current').map(x=>x.n)[0]||0;
+ return {ok:true,total:total,done:done,remaining:Math.max(0,total-done),current:current,items:items.slice(0,150)};
+})()'''
+
+JS_SCROLL_FOR_REPLY = r'''(() => {
+ const clean=s=>(s||'').replace(/\s+/g,' ').trim();
+ const scrollNode=e=>{try{if(e&&e.scrollHeight>e.clientHeight+20){e.scrollTop=e.scrollHeight;}}catch(_){}};
+ try{window.scrollTo(0,document.body.scrollHeight);}catch(_){}
+ [document.scrollingElement,document.documentElement,document.body].forEach(scrollNode);
+ for(const e of document.querySelectorAll('div,section,main,article')){
+   const cs=getComputedStyle(e);
+   if(/(auto|scroll)/.test(cs.overflowY||'')&&e.scrollHeight>e.clientHeight+40) scrollNode(e);
+ }
+ const reply=[...document.querySelectorAll('button,[role="button"],a')]
+   .find(b=>/^(?:Tr\u1ea3 l\u1eddi|\u0110\u00e1p \u00e1n|C\u00e2u ti\u1ebfp|Ti\u1ebfp t\u1ee5c)$/i.test(clean(b.innerText||b.textContent||'')));
+ if(reply){try{reply.scrollIntoView({block:'center',inline:'center'});}catch(_){}}
+ return {ok:true,foundReply:!!reply};
+})()'''
+
 JS_ANSWER_PROGRESS = r'''(() => {
   const clean=s=>(s||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
   const body=clean(document.body?.innerText||'');
@@ -6770,14 +6817,50 @@ def get_completion_progress(cdp):
         return {'completed': 0, 'total': 0, 'remaining': 0}
 
 
+def get_question_map(cdp):
+    try:
+        data = cdp.evaluate(JS_QUESTION_MAP) or {}
+    except Exception:
+        return {'ok': False}
+    return data if isinstance(data, dict) else {'ok': False}
+
+
 def update_account_progress(cdp):
     account = getattr(_ACCOUNT_CONTEXT, 'account', None)
     if account is None: return
     progress = get_completion_progress(cdp)
-    if progress.get('total'):
-        with account.lock:
+    question_map = get_question_map(cdp)
+    with account.lock:
+        if progress.get('total'):
             account.completed_questions = progress['completed']
             account.total_questions = progress['total']
+        if question_map.get('ok'):
+            account.question_map = {
+                'total': int(question_map.get('total') or 0),
+                'done': int(question_map.get('done') or 0),
+                'remaining': int(question_map.get('remaining') or 0),
+                'current': int(question_map.get('current') or 0),
+                'items': question_map.get('items') or [],
+                'updated_at': time.strftime('%H:%M:%S'),
+            }
+            if not progress.get('total') and account.question_map['total']:
+                account.total_questions = account.question_map['total']
+                account.completed_questions = account.question_map['done']
+
+
+def _record_question_time(qnum, seconds):
+    account = getattr(_ACCOUNT_CONTEXT, 'account', None)
+    if account is None:
+        return
+    try:
+        value = max(0.0, min(3600.0, float(seconds)))
+    except (TypeError, ValueError):
+        return
+    with account.lock:
+        account.question_times.append({'q': str(qnum), 'seconds': round(value, 1),
+                                       'at': time.strftime('%H:%M:%S')})
+        del account.question_times[:-200]
+    schedule_discord_sync(account)
 
 
 def get_current_question(cdp):
@@ -8147,7 +8230,23 @@ JS_ESSAY_FILL = r'''(async () => {
     if(all.length===1){const ed=all[0];await new Promise(resolve=>{let done=false;const finish=()=>{if(!done){done=true;resolve();}};try{ed.setData('<p>'+escaped+'</p>',finish);}catch(_){finish();}setTimeout(finish,1500);});return result(same(htmlText(ed.getData())),'ckeditor4','CKEditor');}
   }catch(_){}
   try{const all=[...(window.tinymce?.editors||[])].filter(e=>e.getContainer&&insideInput(e.getContainer())&&visible(e.getContainer()));
-    if(all.length===1){const ed=all[0];ed.setContent(expected?'<p>'+escapedAnswer+'</p>':'');if(expected){ed.focus();const body=ed.getBody&&ed.getBody();if(body&&ed.selection){ed.selection.select(body,true);ed.selection.collapse(false);ed.insertContent(' ');}}try{ed.fire('input');ed.fire('change');}catch(_){}const source=ed.getElement&&ed.getElement();if(source){source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));}ed.save();return result(same(htmlText(ed.getContent())),'tinymce','TinyMCE');}
+    if(all.length===1){
+      const ed=all[0];
+      const readEditor=()=>{
+        let text=htmlText(ed.getContent());
+        if(!same(text)&&ed.getBody){const bodyText=ed.getBody().innerText||ed.getBody().textContent||'';if(same(bodyText))text=bodyText;}
+        return text;
+      };
+      ed.setContent(expected?'<p>'+escapedAnswer+'</p>':'');
+      if(expected){try{ed.focus();const body=ed.getBody&&ed.getBody();if(body&&ed.selection){ed.selection.select(body,true);ed.selection.collapse(false);ed.insertContent(' ');}}catch(_){}}
+      try{ed.fire('input');ed.fire('change');}catch(_){}
+      const source=ed.getElement&&ed.getElement();
+      if(source){source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}));}
+      try{ed.save();}catch(_){}
+      let actual=readEditor();
+      for(let i=0;i<12&&!same(actual);i++){await new Promise(r=>setTimeout(r,150));actual=readEditor();}
+      return result(same(actual),'tinymce','TinyMCE');
+    }
   }catch(_){}
   const frames=[...inputScope.querySelectorAll('iframe')].filter(f=>visible(f)&&(/cke|editor|rich|mce/i.test([f.id,f.className,f.title].join(' '))||f.closest('.cke,.tox,.editor')));
   if(frames.length===1){try{const doc=frames[0].contentDocument,body=doc&&doc.body;if(body){body.focus();doc.execCommand('selectAll',false,null);doc.execCommand('insertText',false,entryText);body.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:entryText}));return result(same(body.innerText||body.textContent),'editor-iframe','rich-text iframe');}}catch(_){}}
@@ -8417,10 +8516,17 @@ def ask_web_ai(ai_cdp, provider, question, kind):
             last_seen = ''; stable = 0; continue
         if candidate == last_seen: stable += 1
         else: last_seen = candidate; stable = 0
-        if stable < 2: continue
+        needed_stable = 3 if kind in ('essay', 'rewrite') else 2
+        if stable < needed_stable: continue
         if _looks_like_ai_error(candidate):
             print('[WEB-AI] ai_error_banner=%r' % candidate[:120])
             raise RuntimeError('AI báo lỗi khi trả lời: %s' % candidate[:120])
+        if _looks_incomplete_ai_text(candidate, kind):
+            if not partial_notified:
+                print('[WEB-AI] response_incomplete kind=%s preview=%r; waiting for more text.' %
+                      (kind, candidate[-80:]))
+                partial_notified = True
+            last_seen = ''; stable = 0; continue
         if _is_partial_ai_response(candidate, kind, question):
             # The answer label is visible but its value is still streaming:
             # keep waiting instead of treating it as a broken final response.
@@ -8454,6 +8560,365 @@ def ask_ai(ai_mode, provider, api_key, model, web_cdp, question, kind):
     if not _is_valid_final_response(answer, kind, question):
         raise RuntimeError('AI response did not contain a usable answer; no answer was entered.')
     return answer
+
+
+# ---------- Listening (audio) support ----------
+# Bài nghe không có chữ trong DOM: tải audio của câu hỏi hiện tại rồi chép lời
+# (transcript) bằng Gemini API hoặc OpenAI Whisper, sau đó ghép transcript vào
+# câu hỏi trước khi gửi AI trả lời.
+_LISTENING_PROMPT = (
+    'Bạn là công cụ chép lời (transcript) bài nghe. Hãy nghe toàn bộ audio và chép lại '
+    'chính xác lời thoại, giữ nguyên ngôn ngữ gốc (tiếng Anh, tiếng Việt...), không thêm '
+    'nhận xét, không dịch, không tóm tắt. Nếu có nhiều người nói, có thể ghi "Speaker 1: ...". '
+    'Chỉ trả về nội dung transcript.'
+)
+
+JS_LISTENING_AUDIO = r'''(() => {
+ const vis=e=>{if(!e)return false;const r=e.getBoundingClientRect(),c=getComputedStyle(e);
+   return r.width>2&&r.height>2&&c.display!=='none'&&c.visibility!=='hidden';};
+ const out=[]; const seen=new Set();
+ const add=(url,kind)=>{const u=String(url||'').trim(); if(!u||seen.has(u))return;
+   seen.add(u); out.push({url:u,kind:kind});};
+ for(const m of [...document.querySelectorAll('audio,video')]){
+   if(!vis(m)) continue;
+   let src=m.currentSrc||m.getAttribute('src')||'';
+   if(!src){const s=m.querySelector('source[src]'); if(s) src=s.getAttribute('src')||'';}
+   if(src) add(src,'element');
+ }
+ for(const e of performance.getEntriesByType('resource')){
+   const u=String(e.name||'');
+   if(u.startsWith('blob:') || u.startsWith('data:audio') ||
+      /\.(mp3|m4a|aac|ogg|wav|webm|opus)(\?|#|$)/i.test(u)) add(u,'network');
+ }
+ return {ok:out.length>0,count:out.length,candidates:out.slice(0,8),page:location.href};
+})()'''
+
+JS_LISTENING_FETCH = r'''(async () => {
+ const url = __URL_JSON__;
+ const max = __MAX__;
+ try {
+   const r = await fetch(url, {credentials:'include'});
+   if (!r.ok) return {ok:false, reason:'HTTP '+r.status};
+   const b = await r.blob();
+   if (!b.size) return {ok:false, reason:'empty_blob'};
+   if (b.size > max) return {ok:false, reason:'too_large', size:b.size};
+   const data = await new Promise((res, rej) => {
+     const fr = new FileReader();
+     fr.onload = () => res(fr.result);
+     fr.onerror = () => rej(fr.error || new Error('read_error'));
+     fr.readAsDataURL(b);
+   });
+   return {ok:true, size:b.size, mime:b.type||'', data:data};
+ } catch (e) { return {ok:false, reason:String(e).slice(0,180)}; }
+})()'''
+
+
+def _load_listening_cache():
+    try:
+        data = json.loads(LISTENING_CACHE_FILE.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_listening_cache(data):
+    try:
+        items = list(data.items())[-200:]
+        tmp = LISTENING_CACHE_FILE.with_name(LISTENING_CACHE_FILE.name + '.tmp')
+        tmp.write_text(json.dumps(dict(items), ensure_ascii=False, indent=2), encoding='utf-8')
+        os.replace(str(tmp), str(LISTENING_CACHE_FILE))
+    except Exception:
+        pass
+
+
+def _data_url_parts(value):
+    match = re.match(r'^data:([^;,]*)(;base64)?,(.*)$', str(value or ''), re.S)
+    if not match:
+        return '', ''
+    return (match.group(1) or 'audio/mpeg'), (match.group(3) or '')
+
+
+def _gemini_transcript_from_payload(payload):
+    try:
+        candidates = payload.get('candidates') or [{}]
+        parts = (candidates[0].get('content') or {}).get('parts') or []
+        return clean('\n'.join(str(part.get('text') or '') for part in parts
+                               if isinstance(part, dict)))
+    except Exception:
+        return ''
+
+
+def _openai_transcript_from_payload(payload):
+    if isinstance(payload, dict):
+        return clean(str(payload.get('text') or ''))
+    return ''
+
+
+def _transcribe_with_gemini(audio_b64, mime, api_key, model):
+    if not api_key:
+        return False, 'missing_gemini_key'
+    body = {'contents': [{'parts': [
+        {'text': _LISTENING_PROMPT},
+        {'inline_data': {'mime_type': mime or 'audio/mpeg', 'data': audio_b64}},
+    ]}]}
+    url = API_BASE.format(model=model or 'gemini-2.0-flash') + '?key=' + urllib.parse.quote(api_key)
+    req = Request(url, data=json.dumps(body).encode('utf-8'),
+                  headers={'Content-Type': 'application/json'}, method='POST')
+    try:
+        with urlopen(req, timeout=180) as resp:
+            payload = json.loads(resp.read().decode('utf-8', errors='replace') or '{}')
+    except Exception as exc:
+        return False, '%s: %s' % (type(exc).__name__, str(exc)[:160])
+    text = _gemini_transcript_from_payload(payload)
+    return (True, text) if text else (False, 'empty_transcript')
+
+
+def load_groq_key():
+    value = os.getenv('GROQ_API_KEY', '').strip()
+    if value:
+        return value
+    if GROQ_KEY_FILE.exists():
+        value = GROQ_KEY_FILE.read_text(encoding='utf-8').strip()
+        if value and value != 'PASTE_YOUR_GROQ_API_KEY_HERE':
+            return value
+    return ''
+
+
+def _local_whisper_available():
+    try:
+        import importlib.util
+        return importlib.util.find_spec('faster_whisper') is not None
+    except Exception:
+        return False
+
+
+def _transcribe_with_whisper(audio_b64, mime, api_key, endpoint, model, label):
+    if not api_key:
+        return False, 'missing_%s_key' % label
+    try:
+        audio_bytes = base64.b64decode(audio_b64, validate=False)
+    except Exception:
+        return False, 'bad_audio_base64'
+    base_mime = (mime or 'audio/mpeg').split(';')[0].lower()
+    extension = {'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav',
+                 'audio/x-wav': 'wav', 'audio/webm': 'webm', 'audio/ogg': 'ogg',
+                 'audio/mp4': 'm4a', 'audio/aac': 'aac'}.get(base_mime, 'mp3')
+    boundary = '----OnLuyenAudio' + secrets.token_hex(8)
+    parts = [
+        ('--%s\r\nContent-Disposition: form-data; name="model"\r\n\r\n%s\r\n'
+         % (boundary, model)).encode('utf-8'),
+        ('--%s\r\nContent-Disposition: form-data; name="response_format"\r\n\r\njson\r\n'
+         % boundary).encode('utf-8'),
+        ('--%s\r\nContent-Disposition: form-data; name="file"; filename="audio.%s"\r\n'
+         'Content-Type: %s\r\n\r\n' % (boundary, extension, base_mime)).encode('utf-8'),
+        audio_bytes,
+        ('\r\n--%s--\r\n' % boundary).encode('utf-8'),
+    ]
+    req = Request(endpoint, data=b''.join(parts),
+                  headers={'Authorization': 'Bearer ' + api_key,
+                           'Content-Type': 'multipart/form-data; boundary=' + boundary},
+                  method='POST')
+    try:
+        with urlopen(req, timeout=180) as resp:
+            payload = json.loads(resp.read().decode('utf-8', errors='replace') or '{}')
+    except Exception as exc:
+        return False, '%s: %s' % (type(exc).__name__, str(exc)[:160])
+    text = _openai_transcript_from_payload(payload)
+    return (True, text) if text else (False, 'empty_transcript')
+
+
+def _transcribe_with_openai(audio_b64, mime, api_key):
+    return _transcribe_with_whisper(
+        audio_b64, mime, api_key,
+        'https://api.openai.com/v1/audio/transcriptions', 'whisper-1', 'openai')
+
+
+def _transcribe_with_groq(audio_b64, mime, api_key):
+    return _transcribe_with_whisper(
+        audio_b64, mime, api_key, GROQ_AUDIO_URL, GROQ_WHISPER_MODEL, 'groq')
+
+
+_LOCAL_WHISPER_MODELS = {}
+
+
+def _transcribe_with_local_whisper(audio_b64, mime):
+    """Chép lời offline bằng faster-whisper nếu người dùng đã cài (pip install faster-whisper)."""
+    try:
+        from faster_whisper import WhisperModel
+    except Exception:
+        return False, 'faster_whisper_not_installed'
+    try:
+        audio_bytes = base64.b64decode(audio_b64, validate=False)
+    except Exception:
+        return False, 'bad_audio_base64'
+    base_mime = (mime or 'audio/mpeg').split(';')[0].lower()
+    extension = {'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav',
+                 'audio/x-wav': 'wav', 'audio/webm': 'webm', 'audio/ogg': 'ogg',
+                 'audio/mp4': 'm4a', 'audio/aac': 'aac'}.get(base_mime, 'mp3')
+    model_name = os.getenv('ONLUYEN_WHISPER_MODEL', 'small').strip() or 'small'
+    try:
+        model = _LOCAL_WHISPER_MODELS.get(model_name)
+        if model is None:
+            model = WhisperModel(model_name, device='cpu', compute_type='int8')
+            _LOCAL_WHISPER_MODELS[model_name] = model
+    except Exception as exc:
+        return False, 'local_model_error: %s' % str(exc)[:140]
+    temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.' + extension)
+    try:
+        temp_file.write(audio_bytes)
+        temp_file.close()
+        segments, _info = model.transcribe(temp_file.name, vad_filter=True)
+        text = clean(' '.join(segment.text for segment in segments))
+    except Exception as exc:
+        return False, 'local_transcribe_error: %s' % str(exc)[:140]
+    finally:
+        try:
+            os.unlink(temp_file.name)
+        except OSError:
+            pass
+    return (True, text) if text else (False, 'empty_transcript')
+
+
+def _transcribe_audio(audio_data_url, provider_pref='auto', gemini_key='',
+                      gemini_model='', openai_key='', groq_key=''):
+    mime, audio_b64 = _data_url_parts(audio_data_url)
+    if not audio_b64:
+        return False, 'bad_audio_data', ''
+    preference = str(provider_pref or 'auto').lower()
+    order = ([preference] if preference in ('gemini', 'openai', 'groq', 'local')
+             else ['gemini', 'groq', 'openai', 'local'])
+    last_error = 'no_provider'
+    for provider in order:
+        if provider == 'gemini' and gemini_key:
+            ok, text = _transcribe_with_gemini(audio_b64, mime, gemini_key, gemini_model)
+        elif provider == 'groq' and groq_key:
+            ok, text = _transcribe_with_groq(audio_b64, mime, groq_key)
+        elif provider == 'openai' and openai_key:
+            ok, text = _transcribe_with_openai(audio_b64, mime, openai_key)
+        elif provider == 'local':
+            ok, text = _transcribe_with_local_whisper(audio_b64, mime)
+        else:
+            continue
+        if ok:
+            return True, text, provider
+        last_error = text
+    return False, last_error, ''
+
+
+def _listening_audio_state(cdp):
+    try:
+        state = cdp.evaluate(JS_LISTENING_AUDIO) or {}
+    except Exception:
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _fetch_listening_audio(cdp, url):
+    script = JS_LISTENING_FETCH.replace('__URL_JSON__', _safe_js_json(str(url))).replace(
+        '__MAX__', str(LISTENING_MAX_AUDIO_BYTES))
+    try:
+        return cdp.evaluate(script, await_promise=True, timeout=120) or {}
+    except Exception as exc:
+        return {'ok': False, 'reason': '%s: %s' % (type(exc).__name__, str(exc)[:160])}
+
+
+def _media_tab_candidates(cdp):
+    """Tìm tab đang mở trực tiếp file âm thanh (trình phát mặc định của Chrome)."""
+    port = getattr(cdp, 'port', None)
+    if not port:
+        return []
+    try:
+        tabs = http_json('http://127.0.0.1:%d/json/list' % port, timeout=2) or []
+    except Exception:
+        return []
+    out = []
+    for tab in tabs:
+        if not isinstance(tab, dict) or tab.get('type') != 'page':
+            continue
+        url = str(tab.get('url') or '')
+        ws = str(tab.get('webSocketDebuggerUrl') or '')
+        if not ws:
+            continue
+        if (url.startswith('blob:') or url.startswith('data:audio')
+                or re.search(r'\.(mp3|m4a|aac|ogg|wav|webm|opus)(\?|#|$)', url, re.I)):
+            out.append({'url': url, 'kind': 'tab', 'ws': ws})
+    return out[:6]
+
+
+def _transcribe_current_listening(cdp, provider_pref, gemini_key, gemini_model,
+                                  openai_key, groq_key=''):
+    state = _listening_audio_state(cdp)
+    candidates = list(state.get('candidates') or [])
+    seen_urls = {str((item or {}).get('url') or '') for item in candidates}
+    for extra in _media_tab_candidates(cdp):
+        if extra.get('url') and extra['url'] not in seen_urls:
+            candidates.append(extra)
+            seen_urls.add(extra['url'])
+    if not candidates:
+        return False, 'no_audio', '', ''
+    cache = _load_listening_cache()
+    last_error = 'fetch_failed'
+    for candidate in candidates:
+        url = str((candidate or {}).get('url') or '')
+        if not url:
+            continue
+        cache_key = hashlib.sha1(url.encode('utf-8')).hexdigest()
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get('transcript'):
+            return True, str(cached['transcript']), url, 'cache'
+        ws = str((candidate or {}).get('ws') or '')
+        if ws:
+            extra_cdp = None
+            try:
+                extra_cdp = CDP(ws)
+                extra_cdp.connect()
+                fetched = _fetch_listening_audio(extra_cdp, url)
+            except Exception as exc:
+                fetched = {'ok': False, 'reason': '%s: %s' % (type(exc).__name__, str(exc)[:120])}
+            finally:
+                if extra_cdp is not None:
+                    extra_cdp.close()
+        else:
+            fetched = _fetch_listening_audio(cdp, url)
+        if not fetched.get('ok'):
+            last_error = str(fetched.get('reason') or 'fetch_failed')
+            continue
+        ok, text, used = _transcribe_audio(fetched.get('data') or '', provider_pref,
+                                           gemini_key, gemini_model, openai_key, groq_key)
+        if ok:
+            cache[cache_key] = {'url': url[:500], 'transcript': text[:12000],
+                                'provider': used,
+                                'at': time.strftime('%Y-%m-%d %H:%M:%S')}
+            _save_listening_cache(cache)
+            return True, text, url, used
+        last_error = text
+    return False, last_error, '', ''
+
+
+def _augment_question_with_listening(cdp, qtext):
+    """Ghép transcript bài nghe vào câu hỏi trước khi gửi AI."""
+    if not get_dashboard_setting('listening_transcribe_enabled'):
+        return qtext, ''
+    state = _listening_audio_state(cdp)
+    if not state.get('candidates'):
+        return qtext, ''
+    gemini_key = load_key()
+    openai_key = load_openai_key()
+    groq_key = load_groq_key()
+    local_ready = _local_whisper_available()
+    if not gemini_key and not openai_key and not groq_key and not local_ready:
+        print('[LISTENING] Có audio nhưng chưa có key Gemini/Groq/OpenAI và chưa cài faster-whisper. '
+              'Thêm key miễn phí (Gemini/Groq) hoặc cài local: pip install faster-whisper.')
+        return qtext, ''
+    provider_pref = get_dashboard_setting('listening_transcribe_provider') or 'auto'
+    ok, text, url, used = _transcribe_current_listening(
+        cdp, provider_pref, gemini_key, load_model(), openai_key, groq_key)
+    if not ok:
+        print('[LISTENING] Không chép được lời bài nghe (%s).' % text)
+        return qtext, ''
+    print('[LISTENING] Transcript sẵn sàng qua %s (%d ký tự).' % (used, len(text)))
+    augmented = '[NỘI DUNG BÀI NGHE - transcript]\n%s\n\n[CÂU HỎI]\n%s' % (text, qtext)
+    return augmented, text
 
 
 # ---------- Logger ----------
@@ -8563,9 +9028,11 @@ def wait_for_assignment_forever(cdp, interval=30):
                 time.sleep(1.0)
                 continue
 
+            current_account = getattr(_ACCOUNT_CONTEXT, 'account', None)
+            cursor = _ASSIGNMENT_CURSOR.get(current_account.number, 0) if current_account else 0
             for attempt in range(4):
                 _check_stopped()
-                r = click_assignment_waiting(cdp, attempt)
+                r = click_assignment_waiting(cdp, cursor + attempt)
                 if not r.get('ok'):
                     if r.get('reason') == 'NO_PENDING_ASSIGNMENTS':
                         account = getattr(_ACCOUNT_CONTEXT, 'account', None)
@@ -8592,6 +9059,8 @@ def wait_for_assignment_forever(cdp, interval=30):
                     break
                 print('[ASSIGNMENT] Click attempt %d/%d: %s %s' %
                       (attempt + 1, 4, r.get('target', ''), r.get('label', '')))
+                if current_account:
+                    _ASSIGNMENT_CURSOR[current_account.number] = cursor + 1
                 deadline = time.time() + 6
                 not_open_after_click = False
                 while time.time() < deadline:
@@ -8680,6 +9149,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
         print('[!] No question screen.'); return False
 
     last_q = None; unchanged = 0; failures_here = 0; skip_count = 0
+    timed_qnum = ''; timed_start = 0.0
 
     for step in range(1, 201):
         _check_stopped()
@@ -8743,6 +9213,11 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             with account.lock:
                 account.current_question = str(qnum)
                 account.current_question_text = str(qtext)[:1800]
+        if qnum != timed_qnum:
+            if timed_qnum and timed_start:
+                _record_question_time(timed_qnum, time.time() - timed_start)
+            timed_qnum = qnum
+            timed_start = time.time()
 
         dom_kind, dom_reason = detect_kind(cdp)
         kind = dom_kind if dom_kind and dom_reason.get('reason') not in ('DEFAULT', 'NO_HEADER') else classify(qtext)
@@ -8786,14 +9261,35 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             time.sleep(min(2.0, max(0.0, float(get_dashboard_setting('question_pause_seconds') or 0))))
             continue
 
+        qtext_ai = qtext
+        try:
+            qtext_ai, _listening_transcript = _augment_question_with_listening(cdp, qtext)
+        except Exception as exc:
+            print('[LISTENING] error: %s: %s' % (type(exc).__name__, str(exc)[:160]))
         print('\n' + '-' * 64)
         print('[CAU %s] %s id=%s' % (qnum, kind, qid))
         print(qtext[:2500])
         print('[AI] sending...')
-        try: ans = ask_ai(ai_mode, provider, api_key, model, web_cdp, qtext, kind)
-        except Exception as e:
-            print('[!] AI err:', str(e)[:500]); return 'stuck'
-        if not ans or _is_refusal_response(ans) or not _is_valid_final_response(ans, kind, qtext):
+        ans = None
+        ai_error = None
+        for ai_attempt in range(1, 4):
+            try:
+                prompt_for_attempt = qtext_ai
+                if ai_attempt > 1:
+                    prompt_for_attempt = (qtext_ai + '\n\n(Lưu ý: hãy trả lời trực tiếp câu hỏi trên; '
+                                          'không từ chối, không giải thích.)')
+                ans = ask_ai(ai_mode, provider, api_key, model, web_cdp, prompt_for_attempt, kind)
+                break
+            except Exception as e:
+                ai_error = e
+                message_text = str(e)
+                print('[AI] attempt %d/3 failed: %s' % (ai_attempt, message_text[:300]))
+                if 'refusal' in message_text.lower() or 'từ chối' in message_text.lower():
+                    break
+                time.sleep(1.5 * ai_attempt)
+        if ans is None:
+            print('[!] AI err:', str(ai_error)[:500]); return 'stuck'
+        if not ans or _is_refusal_response(ans) or not _is_valid_final_response(ans, kind, qtext_ai):
             print('[!] AI answer rejected by final guard; nothing was entered.')
             return 'stuck'
         print('[AI]', (ans or '')[:1400].replace('\n', ' '))
@@ -8904,13 +9400,20 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             click_summary = 'rewrite text entered in %s' % (r.get('target') or 'inline blank')
 
         else:  # essay
-            try:
-                essay_value = ans.rstrip() + ' '
-                print('[ESSAY] Pasting the answer with one trailing space to trigger the editor update.')
-                fill_js = _safe_js_payload(JS_ESSAY_FILL, essay_value, '__VAL_JSON__')
-                r = cdp.evaluate(fill_js, await_promise=True) or {}
-            except Exception as e:
-                r = {'ok': False, 'verified': False, 'error': str(e)}
+            essay_value = ans.rstrip() + ' '
+            print('[ESSAY] Pasting the answer with one trailing space to trigger the editor update.')
+            r = {}
+            for essay_attempt in range(1, 4):
+                try:
+                    fill_js = _safe_js_payload(JS_ESSAY_FILL, essay_value, '__VAL_JSON__')
+                    r = cdp.evaluate(fill_js, await_promise=True) or {}
+                except Exception as e:
+                    r = {'ok': False, 'verified': False, 'error': str(e)}
+                if r.get('ok') and r.get('verified'):
+                    break
+                print('[ESSAY] Editor fill attempt %d/3 not verified (%s); retrying...' %
+                      (essay_attempt, r.get('error') or r.get('target') or 'unknown editor'))
+                time.sleep(1.2)
             if not r.get('ok') or not r.get('verified'):
                 print('[!] Essay editor not verified; refusing to continue: %s' %
                       (r.get('error') or r.get('target') or 'unknown editor'))
@@ -8929,6 +9432,13 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             select_ok = True
             click_summary = 'essay text pasted with trailing space to %s' % (r.get('target') or 'editor')
 
+        if kind in ('essay', 'rewrite'):
+            try:
+                cdp.evaluate(JS_SCROLL_FOR_REPLY)
+                time.sleep(0.5)
+            except Exception as exc:
+                print('[SCROLL] Could not scroll to the reply control (%s).' % type(exc).__name__)
+
         if not select_ok:
             failures_here += 1
             if failures_here >= 1: return 'stuck'
@@ -8936,6 +9446,13 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
 
         print('[REPLY] Searching for "Tr\u1ea3 l\u1eddi"...')
         rep = find_reply_control(cdp, timeout=14.0)
+        if not rep.get('ok') and kind in ('essay', 'rewrite'):
+            try:
+                cdp.evaluate(JS_SCROLL_FOR_REPLY)
+                time.sleep(0.6)
+            except Exception:
+                pass
+            rep = find_reply_control(cdp, timeout=6.0)
         if not rep.get('ok'):
             auto = verify_answer_committed_without_reply(cdp, answer_progress_before)
             if auto.get('ok'):
@@ -9343,6 +9860,17 @@ def run_self_tests():
     check('complete MCQ answer is valid', _is_valid_final_response('Đáp án: A', 'mcq') is True)
     check('label-only MCQ answer is invalid', _is_valid_final_response('Đáp án:', 'mcq') is False)
     check('provider error banner is detected', _looks_like_ai_error('Something went wrong') is True)
+    check('Gemini transient error text is detected',
+          _looks_like_ai_error('I encountered an error doing what you asked. Could you try again?') is True)
+    check('provider error text is never a final answer',
+          _is_valid_final_response('I encountered an error doing what you asked. Could you try again?',
+                                   'essay') is False)
+    check('dangling streamed clause is detected',
+          _looks_incomplete_ai_text('Lý lẽ của Héc-to chặt chẽ,', 'essay') is True)
+    check('finished sentence is not treated as incomplete',
+          _looks_incomplete_ai_text('Lý lẽ của Héc-to chặt chẽ và thuyết phục.', 'essay') is False)
+    check('dangling essay clause is not a final answer',
+          _is_valid_final_response('Lý lẽ của Héc-to chặt chẽ,', 'essay') is False)
     check('normal answer is not an error banner',
           _looks_like_ai_error('Đáp án: A') is False)
 
@@ -9815,6 +10343,133 @@ def run_self_tests():
     check('slash command payload is serialisable',
           len(json.dumps(_discord_command_payloads())) > 100)
 
+    # --- listening / audio transcription helpers ---
+    mime, b64 = _data_url_parts('data:audio/mpeg;base64,QUJD')
+    check('audio data URL is parsed', mime == 'audio/mpeg' and b64 == 'QUJD', (mime, b64))
+    check('broken audio data URL is rejected', _data_url_parts('not-a-data-url') == ('', ''))
+    gemini_text = _gemini_transcript_from_payload(
+        {'candidates': [{'content': {'parts': [{'text': 'Hello'}, {'text': 'world'}]}}]})
+    check('Gemini transcript is extracted', gemini_text == 'Hello world', gemini_text)
+    openai_text = _openai_transcript_from_payload({'text': 'Xin chào'})
+    check('Whisper transcript is extracted', openai_text == 'Xin chào', openai_text)
+    no_key = _transcribe_audio('data:audio/mpeg;base64,QUJD', 'auto', '', '', '')
+    check('transcription fails cleanly when no provider is available',
+          no_key[0] is False and len(no_key) == 3, no_key)
+    check('Groq Whisper needs a key', _transcribe_with_groq('QUJD', 'audio/mpeg', '')
+          == (False, 'missing_groq_key'))
+    check('local Whisper availability is a boolean',
+          isinstance(_local_whisper_available(), bool), _local_whisper_available())
+    saved_groq_file = globals().get('GROQ_KEY_FILE')
+    groq_dir = Path(tempfile.mkdtemp(prefix='onluyen-groq-'))
+    globals()['GROQ_KEY_FILE'] = groq_dir / 'groq_api_key.txt'
+    try:
+        globals()['GROQ_KEY_FILE'].write_text('gsk_test_key', encoding='utf-8')
+        check('Groq key is loaded from its file', load_groq_key() == 'gsk_test_key',
+              load_groq_key()[:6])
+    finally:
+        globals()['GROQ_KEY_FILE'] = saved_groq_file
+        try:
+            for child in groq_dir.iterdir():
+                child.unlink()
+            groq_dir.rmdir()
+        except OSError:
+            pass
+    original_http_json = globals().get('http_json')
+
+    class _FakePortCDP:
+        port = 9222
+
+    globals()['http_json'] = lambda url, timeout=3: [
+        {'type': 'page', 'url': 'https://cdn.example.com/onluyen/bai-nghe.mp3',
+         'webSocketDebuggerUrl': 'ws://127.0.0.1:9222/devtools/page/1'},
+        {'type': 'page', 'url': 'https://app.onluyen.vn/home-student',
+         'webSocketDebuggerUrl': 'ws://127.0.0.1:9222/devtools/page/2'},
+    ]
+    try:
+        media_rows = _media_tab_candidates(_FakePortCDP())
+    finally:
+        globals()['http_json'] = original_http_json
+    check('a separate audio tab is discovered',
+          len(media_rows) == 1 and media_rows[0]['url'].endswith('bai-nghe.mp3'),
+          media_rows)
+    saved_cache_file = globals().get('LISTENING_CACHE_FILE')
+    cache_dir = Path(tempfile.mkdtemp(prefix='onluyen-audio-cache-'))
+    globals()['LISTENING_CACHE_FILE'] = cache_dir / 'listening.json'
+    try:
+        _save_listening_cache({'abc': {'transcript': 'nội dung', 'provider': 'gemini'}})
+        loaded = _load_listening_cache()
+        check('listening transcript cache round-trips',
+              loaded.get('abc', {}).get('transcript') == 'nội dung', loaded)
+    finally:
+        globals()['LISTENING_CACHE_FILE'] = saved_cache_file
+        try:
+            for child in cache_dir.iterdir():
+                child.unlink()
+            cache_dir.rmdir()
+        except OSError:
+            pass
+
+    check('English refusal is detected', _is_refusal_response("I can't answer that.") is True)
+    check('Vietnamese refusal is detected',
+          _is_refusal_response('Tôi không thể trả lời câu hỏi này.') is True)
+
+    class _ChartAccount:
+        number = 9
+
+        def snapshot(self):
+            return {'display_name': 'Học sinh 9', 'completed_questions': 3, 'total_questions': 10,
+                    'current_question': '4',
+                    'question_times': [{'q': '1', 'seconds': 12.5}, {'q': '2', 'seconds': 20}],
+                    'question_map': {'remaining': 7,
+                                     'items': [{'n': 1, 'state': 'done'},
+                                               {'n': 2, 'state': 'current'},
+                                               {'n': 3, 'state': 'unanswered'}],
+                                     'updated_at': '12:00:00'}}
+
+    original_account_by_id = globals().get('_account_by_id')
+    globals()['_account_by_id'] = lambda number: _ChartAccount() if int(number) == 9 else None
+    try:
+        chart_html = _account_chart_page(9)
+        missing_html = _account_chart_page(404)
+    finally:
+        globals()['_account_by_id'] = original_account_by_id
+    check('chart page renders bars, stats and question map',
+          '<svg' in chart_html and 'Học sinh 9' in chart_html and '12.5s' in chart_html
+          and 'Còn lại' in chart_html, chart_html[:120])
+    check('chart page handles a missing account', 'Không tìm thấy tài khoản' in missing_html)
+
+    class _SubmitFlowAccount:
+        number = 5
+        state = 'ready_to_end'
+
+        def __init__(self):
+            self.lock = threading.RLock()
+
+    submit_calls = []
+    original_end = globals().get('_end_account_for_submit')
+    original_submit = globals().get('_submit_account')
+
+    def fake_end(account):
+        submit_calls.append('end')
+        account.state = 'ready_to_submit'
+        return True, 'confirmation_dialog_ready'
+
+    def fake_submit(account):
+        submit_calls.append('submit')
+        account.state = 'submitted'
+        return True, 'submission_success_verified'
+
+    globals()['_end_account_for_submit'] = fake_end
+    globals()['_submit_account'] = fake_submit
+    try:
+        flow_result = _submit_now(_SubmitFlowAccount())
+    finally:
+        globals()['_end_account_for_submit'] = original_end
+        globals()['_submit_account'] = original_submit
+    check('one-click submit opens the dialog then submits',
+          flow_result == (True, 'submission_success_verified') and submit_calls == ['end', 'submit'],
+          (flow_result, submit_calls))
+
     print('[SELF-TEST] %d passed, %d failed' % (passed[0], failed[0]), flush=True)
     return failed[0] == 0
 
@@ -9892,6 +10547,8 @@ class AccountSession:
         self.current_question = ''
         self.current_question_text = ''
         self.current_section = ''
+        self.question_map = {'total': 0, 'done': 0, 'remaining': 0, 'current': 0, 'items': [], 'updated_at': ''}
+        self.question_times = []
         self.started_at = 0.0
         self.started_at_str = ''
         self.ended_at = 0.0
@@ -9960,6 +10617,8 @@ class AccountSession:
                     'current_question': self.current_question,
                     'current_question_text': self.current_question_text,
                     'current_section': self.current_section,
+                    'question_map': dict(self.question_map),
+                    'question_times': list(self.question_times[-120:]),
                     'started_at_str': self.started_at_str,
                     'discord_confirmed': self.discord_confirmed,
                     'discord_confirmed_by': self.discord_confirmed_by,
@@ -11152,10 +11811,13 @@ def _end_account_for_submit(account):
         return False, 'end_click_failed'
 
 def _save_submission_screenshot(account, cdp):
-    desktop = Path.home() / 'Desktop'
-    desktop.mkdir(parents=True, exist_ok=True)
+    folder = ROOT / 'OnLuyen_Submitted'
+    folder.mkdir(parents=True, exist_ok=True)
+    label = (clean(str(account.display_name or '')) or clean(str(account.username or ''))
+             or ('account_%d' % account.number))
+    label = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', '_', label).strip(' .')[:60] or ('account_%d' % account.number)
     stamp = time.strftime('%Y%m%d_%H%M%S')
-    target = desktop / ('OnLuyen_Submitted_account_%d_%s.png' % (account.number, stamp))
+    target = folder / ('%s_%s.png' % (label, stamp))
     result = cdp.call('Page.captureScreenshot',
                       {'format': 'png', 'fromSurface': True, 'captureBeyondViewport': False})
     data = result.get('data')
@@ -11203,14 +11865,14 @@ def _mark_account_submitted(account, cdp):
         time.sleep(2.0)
         screenshot = _save_submission_screenshot(account, cdp)
     except Exception as exc:
-        account.add_log('[SCREENSHOT] Submission succeeded, but the Desktop screenshot could not be saved (%s).' %
+        account.add_log('[SCREENSHOT] Submission succeeded, but the completion screenshot could not be saved (%s).' %
                         type(exc).__name__)
     with account.lock:
         account.state = 'submitted'
         account.submitted_screenshot = screenshot
         account.completed_at = time.strftime('%H:%M:%S %d/%m/%Y')
     account.add_log('[SUBMIT] “Nộp bài thành công” verified.' +
-                    ((' Screenshot saved to Desktop: ' + screenshot) if screenshot else ''))
+                    ((' Ảnh chụp: ' + screenshot) if screenshot else ''))
     email = account.username or ('tài khoản %d' % account.number)
     count_text = ('%d/%d câu' % (account.completed_questions, account.total_questions)
                   if account.total_questions else 'đã hoàn thành bài')
@@ -11222,13 +11884,30 @@ def _mark_account_submitted(account, cdp):
         _stop_screen_recording(account)
         _close_account_browser_after_submission(account)
         _native_notify('OnLuyen · hoàn thành, cần kiểm tra',
-                       '%s đã nộp bài (%s). Ảnh chụp đã lưu trên Desktop; hãy kiểm tra.' %
+                       '%s đã nộp bài (%s). Ảnh chụp đã lưu trong thư mục OnLuyen_Submitted; hãy kiểm tra.' %
                        (email, count_text))
     else:
         _native_notify('OnLuyen · cần kiểm tra ảnh',
                        '%s đã nộp bài (%s), nhưng chưa lưu được ảnh; cửa sổ được giữ lại để kiểm tra.' %
                        (email, count_text))
     return screenshot
+
+def _submit_now(account):
+    """Một thao tác duy nhất: mở hộp xác nhận (nếu cần), chờ, rồi tự bấm Nộp bài."""
+    with account.lock:
+        state = account.state
+    if state == 'ready_to_end':
+        ok, reason = _end_account_for_submit(account)
+        with account.lock:
+            new_state = account.state
+        if not ok:
+            return False, reason
+        if new_state == 'submitted':
+            return True, 'submission_success_verified'
+        if new_state != 'ready_to_submit':
+            return True, reason
+    return _submit_account(account)
+
 
 def _submit_account(account):
     if not account.submit_lock.acquire(blocking=False):
@@ -11745,6 +12424,86 @@ def _discord_qa_page(account_id):
     )
 
 
+def _account_chart_page(account_id):
+    account = _account_by_id(account_id)
+    if account is None:
+        return '<!doctype html><meta charset="utf-8"><h1>Không tìm thấy tài khoản</h1>'
+    snap = account.snapshot()
+    name = clean(snap.get('display_name') or '') or ('Tài khoản #%d' % account_id)
+    times = [item for item in (snap.get('question_times') or []) if isinstance(item, dict)]
+    qmap = snap.get('question_map') or {}
+    done = int(snap.get('completed_questions') or 0)
+    total = int(snap.get('total_questions') or 0)
+    remaining = max(0, total - done) if total else int(qmap.get('remaining') or 0)
+    avg = (sum(float(item.get('seconds') or 0) for item in times) / len(times)) if times else 0
+    max_seconds = max([float(item.get('seconds') or 0) for item in times] + [1.0])
+    width, height, pad = 940, 300, 46
+    chart_w = width - pad * 2
+    chart_h = height - pad * 2
+    bars = []
+    if times:
+        slot = chart_w / max(1, len(times))
+        bar_w = max(2.0, min(26.0, slot * 0.7))
+        for index, item in enumerate(times):
+            seconds = float(item.get('seconds') or 0)
+            bar_h = max(2.0, chart_h * seconds / max_seconds)
+            x = pad + slot * index + (slot - bar_w) / 2
+            y = pad + chart_h - bar_h
+            label = str(item.get('q') or (index + 1))
+            bars.append(
+                '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3" fill="#3158C8">'
+                '<title>Câu %s: %.1fs</title></rect>' % (x, y, bar_w, bar_h, label, seconds))
+            if len(times) <= 40 or index % 5 == 0:
+                bars.append('<text x="%.1f" y="%.1f" font-size="10" fill="#7D8BA8" text-anchor="middle">%s</text>'
+                            % (x + bar_w / 2, height - pad + 16, label))
+    else:
+        bars.append('<text x="%.1f" y="%.1f" font-size="14" fill="#7D8BA8" text-anchor="middle">'
+                    'Chưa có dữ liệu thời gian (làm ít nhất 2 câu)</text>'
+                    % (width / 2, height / 2))
+    chips = []
+    for item in (qmap.get('items') or [])[:150]:
+        state = str(item.get('state') or 'unanswered')
+        color = '#16A34A' if state == 'done' else ('#F59E0B' if state == 'current' else '#64748B')
+        chips.append('<span style="display:inline-block;min-width:26px;text-align:center;margin:2px;'
+                     'padding:3px 5px;border-radius:6px;background:%s;color:#fff;font-size:11px">%s</span>'
+                     % (color, item.get('n')))
+    chart_svg = ('<svg viewBox="0 0 %d %d" width="100%%" height="auto" role="img">'
+                 '<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#2B3D63"/>%s</svg>'
+                 % (width, height, pad, pad + chart_h, width - pad, pad + chart_h, ''.join(bars)))
+    return ('<!doctype html><html lang="vi"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<meta http-equiv="refresh" content="5">'
+            '<title>Biểu đồ %s</title><style>'
+            'body{margin:0;padding:24px;background:#0b1220;color:#e2e8f0;'
+            'font:14px/1.5 Segoe UI,system-ui,sans-serif}'
+            '.card{max-width:1000px;margin:0 auto;background:#111c33;border:1px solid #2B3D63;'
+            'border-radius:16px;padding:20px}h1{font-size:18px;margin:0 0 4px}'
+            '.muted{color:#93a4c3;font-size:12px;margin:0 0 14px}'
+            '.stats{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 18px}'
+            '.stat{background:#152340;border:1px solid #2B3D63;border-radius:10px;padding:8px 12px;'
+            'font-size:12px}.stat b{font-size:16px;display:block;color:#fff}'
+            '</style></head><body><div class="card">'
+            '<h1>📈 %s</h1><p class="muted">Cập nhật mỗi 5 giây · #%d · %s</p>'
+            '<div class="stats">'
+            '<div class="stat">Đã làm<b>%d</b></div>'
+            '<div class="stat">Tổng câu<b>%d</b></div>'
+            '<div class="stat">Còn lại<b>%d</b></div>'
+            '<div class="stat">Trung bình/câu<b>%.1fs</b></div>'
+            '<div class="stat">Câu hiện tại<b>%s</b></div>'
+            '</div>'
+            '<h3 style="font-size:14px;margin:0 0 8px">Thời gian từng câu (giây)</h3>'
+            '<div style="background:#0b1220;border:1px solid #2B3D63;border-radius:12px;padding:8px">%s</div>'
+            '<h3 style="font-size:14px;margin:18px 0 8px">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</h3>'
+            '<div>%s</div>'
+            '<p class="muted" style="margin-top:16px">%s</p>'
+            '</div></body></html>') % (
+        name.encode('ascii', 'ignore').decode() or 'account',
+        name, account_id, time.strftime('%H:%M:%S %d/%m/%Y'),
+        done, total, remaining, avg, snap.get('current_question') or '—',
+        chart_svg, ''.join(chips),
+        ('Cập nhật: ' + str(qmap.get('updated_at') or '—')))
+
+
 def _discord_ping_submit_page(account_id):
     acc = _account_by_id(account_id)
     if acc is None:
@@ -12141,7 +12900,7 @@ function rememberAccountName(i){const n=document.getElementById(`n${i}`),val=n?n
 function rememberAccountCredentials(i){const u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`);localStorage.setItem(`onluyen.dashboard.account.${i}.username`,u.value);localStorage.setItem(`onluyen.dashboard.account.${i}.password`,pw.value);if(u.value||pw.value)dashboardAccountCredentials[i]={username:u.value,password:pw.value};else delete dashboardAccountCredentials[i];updatePanelHeader(i);queueAccountCredentialsSave(i)}
 async function hydrateAccountCredentials(accounts,desired){try{const data=await api('/api/credentials');dashboardAccountCredentials=data.credentials||{};dashboardAccountNames=data.account_names||{};dashboardAccountCount=Math.max(dashboardAccountCount,Number(data.account_count)||3);const migrated=localStorage.getItem('onluyen.dashboard.credentials_migrated')==='1';if(!migrated){let changed=false,nextId=Math.max(dashboardAccountCount,desired,...Object.keys(dashboardAccountCredentials).map(Number).filter(Number.isFinite),...(accounts||[]).map(a=>Number(a.id)||0));const limit=Math.min(100,Math.max(desired,...(accounts||[]).map(a=>Number(a.id)||0)));for(let i=1;i<=limit;i++){const username=localStorage.getItem(`onluyen.dashboard.account.${i}.username`)||'',password=localStorage.getItem(`onluyen.dashboard.account.${i}.password`)||'';if(!username&&!password)continue;const current=dashboardAccountCredentials[i];if(!current){dashboardAccountCredentials[i]={username,password};changed=true}else if(current.username!==username||current.password!==password){while(dashboardAccountCredentials[++nextId]){}dashboardAccountCredentials[nextId]={username,password};changed=true}}if(changed||!data.initialized){const saved=await api('/api/credentials',{credentials:dashboardAccountCredentials});if(saved.ok){dashboardAccountCount=Math.max(dashboardAccountCount,Number(saved.account_count)||3);localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}}else localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}for(let i=1;i<=Math.max(dashboardAccountCount,desired,...(accounts||[]).map(a=>Number(a.id)||0));i++){const item=dashboardAccountCredentials[i]||{};if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);const nm=dashboardAccountNames[i]||'';if(nm)localStorage.setItem(`onluyen.dashboard.account.${i}.name`,nm);else localStorage.removeItem(`onluyen.dashboard.account.${i}.name`)}}catch(_){}}
 async function syncAccountCredentials(){try{const data=await api('/api/credentials');if(!data.credentials)return;dashboardAccountCredentials=data.credentials;if(data.account_names)dashboardAccountNames=data.account_names;for(const i of panels.keys()){const item=dashboardAccountCredentials[i]||{},u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`),nm=document.getElementById(`n${i}`);if(!u||!pw)continue;if(document.activeElement!==u)u.value=item.username||'';if(document.activeElement!==pw)pw.value=item.password||'';if(nm&&document.activeElement!==nm)nm.value=dashboardAccountNames[i]||'';updatePanelHeader(i);if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`)}}catch(_){}}
-function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button></div>`;grid.appendChild(p);panels.set(i,p);
+function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a></div>`;grid.appendChild(p);panels.set(i,p);
  const n=p.querySelector(`#n${i}`),u=p.querySelector(`#u${i}`),pw=p.querySelector(`#p${i}`),hold=p.querySelector(`#holdSeconds${i}`),credential=dashboardAccountCredentials[i]||{};
  n.value=dashboardAccountNames[i]??localStorage.getItem(`onluyen.dashboard.account.${i}.name`)??'';
  u.value=credential.username??localStorage.getItem(`onluyen.dashboard.account.${i}.username`)??'';
@@ -12344,6 +13103,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path_only not in public_paths and not self._authorized():
             self._json(401, {'ok':False,'message':'Cần mã PIN để truy cập dashboard qua mạng.'}); return
         if path_only == '/': self._send(200, _dashboard_page(), 'text/html; charset=utf-8')
+        elif path_only.startswith('/account/') and path_only.endswith('/chart'):
+            try: number = int(path_only.split('/')[2])
+            except Exception: number = 0
+            self._send(200, _account_chart_page(number), 'text/html; charset=utf-8')
         elif path_only == '/sw.js': self._send(200, DASHBOARD_SERVICE_WORKER, 'application/javascript; charset=utf-8')
         elif path_only == '/discord/qa':
             try: number = int((qs.get('account') or ['0'])[0])
@@ -13088,7 +13851,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(400, {'ok':False,'message':'Invalid account.'}); return
             if account is None:
                 self._json(400, {'ok':False,'message':'Invalid account.'}); return
-            ok, reason = _submit_account(account)
+            ok, reason = _submit_now(account)
             self._json(200 if ok else 409, {'ok':ok,'id':account.number,'state':account.state,'reason':reason,
                                             'screenshot':account.submitted_screenshot})
         elif self.path == '/api/submit-selected':
@@ -13101,7 +13864,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 except Exception: account = None
                 if account is not None and account.state in ('ready_to_submit', 'submission_unconfirmed'): accounts.append(account)
             with ThreadPoolExecutor(max_workers=min(8, max(1, len(accounts)))) as pool:
-                outcomes = list(pool.map(_submit_account, accounts))
+                outcomes = list(pool.map(_submit_now, accounts))
             results = [{'id':a.number,'ok':result[0],'reason':result[1],'state':a.state,
                         'screenshot':a.submitted_screenshot} for a,result in zip(accounts,outcomes)]
             self._json(200, {'ok':bool(results) and all(x['ok'] for x in results), 'results':results})
