@@ -33,7 +33,7 @@
 
 ## ✨ Giới thiệu
 
-**OnLuyen Studio** là một công cụ Python duy nhất (~13.000 dòng, chỉ dùng thư viện chuẩn) giúp:
+**OnLuyen Studio** là một công cụ Python duy nhất (>13.000 dòng, chỉ dùng thư viện chuẩn) giúp:
 
 - Tự động làm bài trên **OnLuyen.vn** bằng Chrome/Edge điều khiển qua **CDP**.
 - Hỏi đáp bằng **Web AI** (Gemini/ChatGPT đang đăng nhập) hoặc **API key**.
