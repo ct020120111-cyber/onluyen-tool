@@ -6,7 +6,10 @@ except Exception: pass
 try: sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 except Exception: pass
 
-_BOOT_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)) or '.', 'boot.log')
+_BOOT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)) or '.', 'logs')
+try: os.makedirs(_BOOT_DIR, exist_ok=True)
+except Exception: _BOOT_DIR = os.path.dirname(os.path.abspath(__file__)) or '.'
+_BOOT_LOG = os.path.join(_BOOT_DIR, 'boot.log')
 
 def _boot(m):
     try: print(m, flush=True)
@@ -32,7 +35,7 @@ def _hook(t, v, tb):
 sys.excepthook = _hook
 
 try:
-    import re, json, time, hashlib, socket, base64, struct, subprocess, threading, hmac
+    import re, json, time, hashlib, socket, base64, struct, subprocess, threading, hmac, shutil
     import platform, uuid, unicodedata, secrets, ssl, urllib.parse
     import sqlite3, zlib, signal, tempfile, ipaddress
     from concurrent.futures import ThreadPoolExecutor
@@ -178,23 +181,28 @@ def _is_public_http_url(url):
 
 
 ROOT = Path(__file__).resolve().parent
-KEY_FILE = ROOT / 'api_key.txt'
-MODEL_FILE = ROOT / 'model.txt'
-OPENAI_MODEL_FILE = ROOT / 'openai_model.txt'
+DATA_DIR = ROOT / 'data'
+LOGS_DIR = ROOT / 'logs'
+ANSWERS_DIR = LOGS_DIR / 'answers'
+BACKUPS_DIR = ROOT / 'backups'
+SCREENSHOT_DIR = ROOT / 'OnLuyen_Submitted'
+KEY_FILE = DATA_DIR / 'api_key.txt'
+MODEL_FILE = DATA_DIR / 'model.txt'
+OPENAI_MODEL_FILE = DATA_DIR / 'openai_model.txt'
 DEFAULT_URL = 'https://app.onluyen.vn/home-student'
-AI_CONFIG_FILE = ROOT / 'ai_config.txt'
-OPENAI_KEY_FILE = ROOT / 'openai_api_key.txt'
-DASHBOARD_SETTINGS_FILE = ROOT / 'dashboard_settings.json'
-DASHBOARD_HISTORY_FILE = ROOT / 'onluyen_question_history.json'
-TOOL_AUTH_FILE = ROOT / 'tool_users.json'
-AUTH_DB_FILE = ROOT / 'onluyen_rukya.db'
-DEVICE_ID_FILE = ROOT / '.onluyen_device_id'
-SYSTEM_LOG_FILE = ROOT / 'rukya_system.log'
-DISCORD_STATE_FILE = ROOT / 'discord_state.json'
-DISCORD_COMMANDS_FILE = ROOT / 'discord_commands.json'
-LISTENING_CACHE_FILE = ROOT / 'listening_transcripts.json'
+AI_CONFIG_FILE = DATA_DIR / 'ai_config.txt'
+OPENAI_KEY_FILE = DATA_DIR / 'openai_api_key.txt'
+DASHBOARD_SETTINGS_FILE = DATA_DIR / 'dashboard_settings.json'
+DASHBOARD_HISTORY_FILE = DATA_DIR / 'onluyen_question_history.json'
+TOOL_AUTH_FILE = DATA_DIR / 'tool_users.json'
+AUTH_DB_FILE = DATA_DIR / 'onluyen_rukya.db'
+DEVICE_ID_FILE = DATA_DIR / '.onluyen_device_id'
+SYSTEM_LOG_FILE = LOGS_DIR / 'rukya_system.log'
+DISCORD_STATE_FILE = DATA_DIR / 'discord_state.json'
+DISCORD_COMMANDS_FILE = DATA_DIR / 'discord_commands.json'
+LISTENING_CACHE_FILE = DATA_DIR / 'listening_transcripts.json'
 LISTENING_MAX_AUDIO_BYTES = 8 * 1024 * 1024
-GROQ_KEY_FILE = ROOT / 'groq_api_key.txt'
+GROQ_KEY_FILE = DATA_DIR / 'groq_api_key.txt'
 GROQ_AUDIO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo'
 REGISTRATION_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576266009143287931/AjKfJ5yxAXmSJkdi3FHFCgt4oQlMZQFXTkmNGd-X95tVK8F7HtvacfmV_eNt9KjR5FoA'
@@ -229,6 +237,65 @@ _CLOUD_SYNC_LOCK = threading.RLock()
 _DISCORD_STATE_LOCK = threading.RLock()
 _DISCORD_COMMAND_LOCK = threading.RLock()
 _ACTIVE_SERVER_PORT = 8765
+def _migrate_storage_layout():
+    """Move legacy loose files into data/, logs/ and backups/ once."""
+    for folder in (DATA_DIR, LOGS_DIR, ANSWERS_DIR, BACKUPS_DIR, SCREENSHOT_DIR):
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+    moves = [
+        ('api_key.txt', KEY_FILE),
+        ('model.txt', MODEL_FILE),
+        ('openai_model.txt', OPENAI_MODEL_FILE),
+        ('ai_config.txt', AI_CONFIG_FILE),
+        ('openai_api_key.txt', OPENAI_KEY_FILE),
+        ('groq_api_key.txt', GROQ_KEY_FILE),
+        ('dashboard_settings.json', DASHBOARD_SETTINGS_FILE),
+        ('onluyen_question_history.json', DASHBOARD_HISTORY_FILE),
+        ('tool_users.json', TOOL_AUTH_FILE),
+        ('onluyen_rukya.db', AUTH_DB_FILE),
+        ('.onluyen_device_id', DEVICE_ID_FILE),
+        ('discord_state.json', DISCORD_STATE_FILE),
+        ('discord_commands.json', DISCORD_COMMANDS_FILE),
+        ('listening_transcripts.json', LISTENING_CACHE_FILE),
+        ('boot.log', LOGS_DIR / 'boot.log'),
+        ('rukya_system.log', SYSTEM_LOG_FILE),
+        ('chrome_launch.log', LOGS_DIR / 'chrome_launch.log'),
+        ('public_run.out.log', LOGS_DIR / 'public_run.out.log'),
+        ('public_run.err.log', LOGS_DIR / 'public_run.err.log'),
+    ]
+    for name, target in moves:
+        source = ROOT / name
+        if not source.is_file():
+            continue
+        try:
+            if target.exists():
+                if target.name in ('boot.log', 'rukya_system.log'):
+                    with open(target, 'a', encoding='utf-8', errors='replace') as handle:
+                        handle.write(source.read_text(encoding='utf-8', errors='replace'))
+                    source.unlink()
+                continue
+            shutil.move(str(source), str(target))
+        except Exception:
+            pass
+    for pattern, target_dir in (('onluyen_ai_answers_*.txt', ANSWERS_DIR),
+                                ('tool_users.json.bak*', BACKUPS_DIR),
+                                ('onluyen_rukya.db-*', DATA_DIR)):
+        for source in ROOT.glob(pattern):
+            if not source.is_file():
+                continue
+            target = target_dir / source.name
+            if target.exists():
+                continue
+            try:
+                shutil.move(str(source), str(target))
+            except Exception:
+                pass
+
+
+_migrate_storage_layout()
+
 _DASHBOARD_SETTINGS_DEFAULTS = {
     'default_hold_seconds': 60, 'question_pause_seconds': 3.0,
     'ai_mode': 'web', 'provider': 'gemini', 'submit_mode': 'manual',
@@ -238,6 +305,7 @@ _DASHBOARD_SETTINGS_DEFAULTS = {
     'account_count': 3,
     'account_credentials': {}, 'account_credentials_initialized': False,
     'account_names': {},
+    'public_tokens': {},
     'discord_webhook_url': '', 'discord_webhook_url_2': '',
     'discord_bot_token': '', 'discord_channel_id': '',
     'discord_control_webhook_url': 'https://discord.com/api/webhooks/1577676760365928570/Ieho8jBGr8n93TJVexk60K82rQ_pQAyJvrRGELqa8JPz7eyqYGNX5pRSwZ5XSGoL9gqq',
@@ -1047,8 +1115,7 @@ def _migrate_json_to_sqlite_if_needed():
             backup = None
             raw = None
             if TOOL_AUTH_FILE.exists():
-                backup = TOOL_AUTH_FILE.with_name(
-                    TOOL_AUTH_FILE.name + '.bak.' + time.strftime('%Y%m%d_%H%M%S'))
+                backup = BACKUPS_DIR / (TOOL_AUTH_FILE.name + '.bak.' + time.strftime('%Y%m%d_%H%M%S'))
                 try:
                     backup.write_bytes(TOOL_AUTH_FILE.read_bytes())
                 except Exception as exc:
@@ -6363,7 +6430,7 @@ def open_browser(url):
                '--disable-features=Translate,OptimizationHints,MediaRouter',
                *_headless_browser_flags(),
                '--window-size=1365,900', '--start-maximized', url]
-        log_path = ROOT / 'chrome_launch.log'
+        log_path = LOGS_DIR / 'chrome_launch.log'
         try:
             log = open(log_path, 'a', encoding='utf-8', errors='ignore')
         except Exception:
@@ -8926,8 +8993,10 @@ class QuestionLogger:
     def __init__(self, path=None, account=None):
         if path is None:
             ts = time.strftime('%Y%m%d_%H%M%S')
-            path = ROOT / ('onluyen_ai_answers_%s.txt' % ts)
+            path = ANSWERS_DIR / ('onluyen_ai_answers_%s.txt' % ts)
         self.path = Path(path); self.fh = None; self.account = account
+        try: self.path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError: pass
         try:
             self.fh = open(self.path, 'w', encoding='utf-8')
             self.fh.write('OnLuyen AI run log - %s\n' % time.strftime('%Y-%m-%d %H:%M:%S'))
@@ -9901,9 +9970,11 @@ def run_self_tests():
     db_dir = Path(tempfile.mkdtemp(prefix='onluyen-dbtest-'))
     saved_db = globals().get('AUTH_DB_FILE')
     saved_json = globals().get('TOOL_AUTH_FILE')
+    saved_backups_dir = globals().get('BACKUPS_DIR')
     try:
         globals()['AUTH_DB_FILE'] = db_dir / 'auth.db'
         globals()['TOOL_AUTH_FILE'] = db_dir / 'tool_users.json'
+        globals()['BACKUPS_DIR'] = db_dir
         legacy = db_dir / 'tool_users.json'
         legacy.write_text('{ not valid json', encoding='utf-8')
         _migrate_json_to_sqlite_if_needed()
@@ -9945,6 +10016,7 @@ def run_self_tests():
     finally:
         globals()['AUTH_DB_FILE'] = saved_db
         globals()['TOOL_AUTH_FILE'] = saved_json
+        globals()['BACKUPS_DIR'] = saved_backups_dir
         try:
             for child in db_dir.iterdir():
                 child.unlink()
@@ -10437,6 +10509,53 @@ def run_self_tests():
           '<svg' in chart_html and 'Học sinh 9' in chart_html and '12.5s' in chart_html
           and 'Còn lại' in chart_html, chart_html[:120])
     check('chart page handles a missing account', 'Không tìm thấy tài khoản' in missing_html)
+
+    class _PublicAccount:
+        number = 3
+        display_name = 'Học sinh 3'
+        discord_confirmed = False
+        discord_confirmed_by = ''
+        discord_confirmed_at = ''
+
+        def __init__(self):
+            self.lock = threading.RLock()
+
+        def snapshot(self):
+            return {'display_name': self.display_name, 'state': 'running',
+                    'completed_questions': 2, 'total_questions': 5, 'current_question': '3',
+                    'current_section': 'Trắc nghiệm', 'question_map': {'items': [], 'remaining': 3},
+                    'question_times': [], 'logs': []}
+
+    public_account = _PublicAccount()
+    original_setting = globals().get('get_dashboard_setting')
+    original_by_id = globals().get('_account_by_id')
+    original_notify = globals().get('notify_discord_account')
+    globals()['get_dashboard_setting'] = lambda key, default=None: (
+        {'public_tokens': {'3': 'publictoken1234567890'}}.get(key, default)
+        if key == 'public_tokens' else default)
+    globals()['_account_by_id'] = lambda number: public_account if int(number) == 3 else None
+    globals()['notify_discord_account'] = lambda *a, **k: None
+    try:
+        resolved = _account_by_public_token('publictoken1234567890')
+        check('public token resolves the account', resolved is public_account)
+        check('unknown public token is rejected', _account_by_public_token('wrong-token-123456') is None)
+        public_html = _public_account_page('publictoken1234567890')
+        check('public page renders controls and token',
+              'Hỏi &amp; Đáp' in public_html and 'Nộp bài' in public_html
+              and 'publictoken1234567890' in public_html and 'Bắt đầu' in public_html)
+        confirm_code, confirm_body = _public_account_action('publictoken1234567890', 'confirm')
+        check('public confirm action works',
+              confirm_code == 200 and public_account.discord_confirmed is True, (confirm_code, confirm_body))
+        invalid_code, _ = _public_account_action('publictoken1234567890', 'delete_everything')
+        check('unknown public action is rejected', invalid_code in (400, 429), invalid_code)
+        state_code, state_body = _public_account_action('publictoken1234567890', 'state')
+        check('public state returns progress',
+              state_code == 200 and state_body.get('completed') == 2
+              and state_body.get('remaining') == 3, state_body)
+    finally:
+        globals()['get_dashboard_setting'] = original_setting
+        globals()['_account_by_id'] = original_by_id
+        globals()['notify_discord_account'] = original_notify
 
     class _SubmitFlowAccount:
         number = 5
@@ -11811,7 +11930,7 @@ def _end_account_for_submit(account):
         return False, 'end_click_failed'
 
 def _save_submission_screenshot(account, cdp):
-    folder = ROOT / 'OnLuyen_Submitted'
+    folder = SCREENSHOT_DIR
     folder.mkdir(parents=True, exist_ok=True)
     label = (clean(str(account.display_name or '')) or clean(str(account.username or ''))
              or ('account_%d' % account.number))
@@ -12177,7 +12296,7 @@ def _account_worker(account, username, password, ai_mode, provider):
             bring_tab_to_front(cdp)
             set_browser_visible(True)
             print('[BROWSER] Returned to the OnLuyen tab for assignment detection.')
-        logger = QuestionLogger(ROOT / ('onluyen_ai_answers_account_%d_%s.txt' %
+        logger = QuestionLogger(ANSWERS_DIR / ('onluyen_ai_answers_account_%d_%s.txt' %
                               (account.number, time.strftime('%Y%m%d_%H%M%S'))), account=account)
         with account.lock:
             account.state = 'running'
@@ -12422,6 +12541,217 @@ def _discord_qa_page(account_id):
         '<a class="pill" href="/discord/ping-submit?account=' + str(acc.number) + '">🚀 Mở để nộp bài (Ping @rukya_ria)</a></div>' +
         body_html + '</div></body></html>'
     )
+
+
+_PUBLIC_TOKEN_LOCK = threading.RLock()
+_PUBLIC_ACTION_LAST = {}
+
+
+def _html_escape(value):
+    return (str(value or '').replace('&', '&amp;').replace('<', '&lt;')
+            .replace('>', '&gt;').replace('"', '&quot;'))
+
+
+def _account_public_token(number):
+    key = str(int(number))
+    with _PUBLIC_TOKEN_LOCK:
+        tokens = dict(get_dashboard_setting('public_tokens') or {})
+        token = str(tokens.get(key) or '')
+        if len(token) < 20:
+            token = secrets.token_urlsafe(24)
+            tokens[key] = token
+            save_dashboard_settings({'public_tokens': tokens})
+        return token
+
+
+def _account_by_public_token(token):
+    token = str(token or '').strip()
+    if len(token) < 16:
+        return None
+    tokens = get_dashboard_setting('public_tokens') or {}
+    for key, value in tokens.items():
+        if isinstance(value, str) and hmac.compare_digest(value, token):
+            try:
+                return _account_by_id(int(key))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def _public_account_state(account):
+    snapshot = account.snapshot()
+    question_map = snapshot.get('question_map') or {}
+    total = int(snapshot.get('total_questions') or 0)
+    done = int(snapshot.get('completed_questions') or 0)
+    remaining = max(0, total - done) if total else int(question_map.get('remaining') or 0)
+    return {
+        'ok': True, 'id': account.number,
+        'name': clean(snapshot.get('display_name') or '') or ('Tài khoản #%d' % account.number),
+        'state': snapshot.get('state') or 'stopped',
+        'completed': done, 'total': total, 'remaining': remaining,
+        'current': snapshot.get('current_question') or '',
+        'section': snapshot.get('current_section') or '',
+        'map': {'total': int(question_map.get('total') or 0),
+                'done': int(question_map.get('done') or 0),
+                'remaining': int(question_map.get('remaining') or 0),
+                'current': int(question_map.get('current') or 0),
+                'items': (question_map.get('items') or [])[:120]},
+        'times': (snapshot.get('question_times') or [])[-60:],
+        'logs': (snapshot.get('logs') or [])[-60:],
+        'updated': time.strftime('%H:%M:%S'),
+    }
+
+
+def _public_account_action(token, action):
+    account = _account_by_public_token(token)
+    if account is None:
+        return 404, {'ok': False, 'message': 'Link không hợp lệ hoặc đã bị thu hồi.'}
+    action = str(action or '')
+    if action == 'state':
+        return 200, _public_account_state(account)
+    now = time.time()
+    if now - _PUBLIC_ACTION_LAST.get(token, 0) < 1.2:
+        return 429, {'ok': False, 'message': 'Thao tác quá nhanh, thử lại sau 1 giây.'}
+    _PUBLIC_ACTION_LAST[token] = now
+    if action == 'qa':
+        return 200, {'ok': True, 'message': '', 'qa': _format_qa_for_discord(account.number)}
+    if action == 'confirm':
+        with account.lock:
+            account.discord_confirmed = True
+            account.discord_confirmed_by = 'Public link'
+            account.discord_confirmed_at = time.strftime('%H:%M:%S %d/%m/%Y')
+        try:
+            notify_discord_account(account, 'confirmed', detail='Xác nhận từ link công khai')
+        except Exception:
+            pass
+        return 200, {'ok': True, 'message': 'Đã xác nhận tài khoản.'}
+    if action == 'start':
+        threading.Thread(target=_start_account,
+                         args=(account, _discord_account_payload(account)), daemon=True).start()
+        return 202, {'ok': True, 'message': 'Đang bắt đầu tài khoản...'}
+    if action == 'stop':
+        threading.Thread(target=_stop_account, args=(account,), daemon=True).start()
+        return 202, {'ok': True, 'message': 'Đang dừng tài khoản...'}
+    if action == 'restart':
+        threading.Thread(target=_restart_account,
+                         args=(account, _discord_account_payload(account)), daemon=True).start()
+        return 202, {'ok': True, 'message': 'Đang khởi động lại...'}
+    if action in ('submit', 'nop'):
+        threading.Thread(target=_submit_now, args=(account,), daemon=True).start()
+        return 202, {'ok': True, 'message': 'Đang nộp bài và chờ xác minh...'}
+    if action in ('end', 'open_submit'):
+        threading.Thread(target=_end_account_for_submit, args=(account,), daemon=True).start()
+        return 202, {'ok': True, 'message': 'Đang mở hộp xác nhận nộp bài...'}
+    return 400, {'ok': False, 'message': 'Thao tác không được hỗ trợ.'}
+
+
+def _public_account_page(token):
+    account = _account_by_public_token(token)
+    if account is None:
+        return ('<!doctype html><html lang="vi"><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                '<body style="background:#0b1220;color:#e2e8f0;font:15px Segoe UI,sans-serif;'
+                'padding:32px;text-align:center"><h2>Link không hợp lệ</h2>'
+                '<p>Link này đã bị thu hồi hoặc không tồn tại.</p></body></html>')
+    name = clean(account.display_name or '') or ('Tài khoản #%d' % account.number)
+    page = r'''<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__NAME__ · OnLuyen</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:14px;background:#0b1220;color:#e2e8f0;
+font:14px/1.5 Segoe UI,system-ui,sans-serif}
+.card{max-width:640px;margin:0 auto;background:#111c33;border:1px solid #2b3d63;
+border-radius:16px;padding:16px}
+h1{font-size:18px;margin:0 0 2px}.muted{color:#93a4c3;font-size:12px}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;background:#1e293b;
+font-size:12px;font-weight:700;margin-top:6px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+.stat{background:#152340;border:1px solid #2b3d63;border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:20px;color:#fff}.bar{height:8px;background:#1e293b;
+border-radius:6px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;
+background:linear-gradient(90deg,#3158c8,#22d3ee);width:0}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+button{border:0;border-radius:10px;padding:11px 10px;font-weight:700;font-size:13px;
+color:#fff;cursor:pointer;background:#64748b}
+button:disabled{opacity:.45}
+.b-gray{background:#94a3b8;color:#0b1220}.b-green{background:#16a34a}
+.b-red{background:#dc2626}.b-blue{background:#3158c8}.b-purple{background:#4f46e5}
+.map{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.map span{min-width:26px;text-align:center;border-radius:6px;padding:2px 5px;font-size:11px;
+background:#64748b;color:#fff}.map span.done{background:#16a34a}
+.map span.current{background:#f59e0b}
+pre{white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #2b3d63;
+border-radius:10px;padding:10px;font-size:11px;max-height:260px;overflow:auto;margin:6px 0 0}
+#msg{min-height:18px;color:#fbbf24;font-size:12px;margin:8px 0}
+</style></head><body><div class="card">
+<h1>__NAME__</h1><div class="muted">Link riêng của tài khoản · tự cập nhật 3 giây</div>
+<div class="badge" id="state">Đang tải...</div>
+<div class="stats">
+<div class="stat">Đã làm<b id="done">0</b></div>
+<div class="stat">Tổng câu<b id="total">0</b></div>
+<div class="stat">Còn lại<b id="remaining">0</b></div>
+</div>
+<div class="bar"><i id="progress"></i></div>
+<div class="muted" id="current" style="margin-top:6px"></div>
+<div class="actions">
+<button class="b-gray" onclick="act('qa')">📋 Hỏi &amp; Đáp</button>
+<button class="b-green" onclick="act('end')">🚀 Mở để nộp bài</button>
+<button class="b-blue" onclick="act('confirm')">✅ Xác nhận</button>
+<button class="b-blue" onclick="act('submit')">📤 Nộp bài</button>
+<button class="b-green" onclick="act('start')">▶️ Bắt đầu</button>
+<button class="b-red" onclick="act('stop')">⏹️ Dừng</button>
+<button class="b-gray" onclick="act('restart')">🔄 Khởi động lại</button>
+</div>
+<div id="msg"></div>
+<div class="muted">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</div>
+<div class="map" id="map"></div>
+<div class="muted" style="margin-top:12px">Log gần nhất</div>
+<pre id="logs">—</pre>
+<div class="muted" style="margin-top:10px">Hỏi &amp; Đáp</div>
+<pre id="qa" hidden></pre>
+</div>
+<script>
+const TOKEN = __TOKEN_JSON__;
+const $ = id => document.getElementById(id);
+function setMsg(t){$('msg').textContent=t||'';}
+function renderMap(items){
+  const box=$('map'); box.innerHTML='';
+  (items||[]).forEach(x=>{const s=document.createElement('span');s.textContent=x.n;
+    s.className=x.state==='done'?'done':(x.state==='current'?'current':'');box.appendChild(s);});
+}
+async function refresh(){
+  try{
+    const r=await fetch('/api/a/'+encodeURIComponent(TOKEN)+'/state',{cache:'no-store'});
+    const d=await r.json(); if(!d.ok)return;
+    const total=Number(d.total||0), done=Number(d.completed||0);
+    $('done').textContent=done; $('total').textContent=total;
+    $('remaining').textContent=Number(d.remaining||0);
+    $('state').textContent=d.state;
+    $('progress').style.width=(total?Math.min(100,done*100/total):0)+'%';
+    $('current').textContent=(d.current?('Câu hiện tại: '+d.current+' · '):'')+
+      (d.section||'')+' · cập nhật '+d.updated;
+    renderMap((d.map||{}).items);
+    const logs=(d.logs||[]).map(l=>'['+l.time+'] '+l.message).join('\n');
+    $('logs').textContent=logs||'—';
+  }catch(e){}
+}
+async function act(action){
+  setMsg('Đang gửi...');
+  document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{
+    const r=await fetch('/api/a/'+encodeURIComponent(TOKEN)+'/action',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action})});
+    const d=await r.json();
+    setMsg(d.message||(d.ok?'OK':'Lỗi'));
+    if(d.qa){$('qa').hidden=false;$('qa').textContent=d.qa;}
+  }catch(e){setMsg('Không kết nối được tool.');}
+  setTimeout(()=>{document.querySelectorAll('button').forEach(b=>b.disabled=false);refresh();},1200);
+}
+refresh(); setInterval(refresh,3000);
+</script></body></html>'''
+    return page.replace('__NAME__', _html_escape(name)).replace('__TOKEN_JSON__', json.dumps(token))
 
 
 def _account_chart_page(account_id):
@@ -12900,7 +13230,7 @@ function rememberAccountName(i){const n=document.getElementById(`n${i}`),val=n?n
 function rememberAccountCredentials(i){const u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`);localStorage.setItem(`onluyen.dashboard.account.${i}.username`,u.value);localStorage.setItem(`onluyen.dashboard.account.${i}.password`,pw.value);if(u.value||pw.value)dashboardAccountCredentials[i]={username:u.value,password:pw.value};else delete dashboardAccountCredentials[i];updatePanelHeader(i);queueAccountCredentialsSave(i)}
 async function hydrateAccountCredentials(accounts,desired){try{const data=await api('/api/credentials');dashboardAccountCredentials=data.credentials||{};dashboardAccountNames=data.account_names||{};dashboardAccountCount=Math.max(dashboardAccountCount,Number(data.account_count)||3);const migrated=localStorage.getItem('onluyen.dashboard.credentials_migrated')==='1';if(!migrated){let changed=false,nextId=Math.max(dashboardAccountCount,desired,...Object.keys(dashboardAccountCredentials).map(Number).filter(Number.isFinite),...(accounts||[]).map(a=>Number(a.id)||0));const limit=Math.min(100,Math.max(desired,...(accounts||[]).map(a=>Number(a.id)||0)));for(let i=1;i<=limit;i++){const username=localStorage.getItem(`onluyen.dashboard.account.${i}.username`)||'',password=localStorage.getItem(`onluyen.dashboard.account.${i}.password`)||'';if(!username&&!password)continue;const current=dashboardAccountCredentials[i];if(!current){dashboardAccountCredentials[i]={username,password};changed=true}else if(current.username!==username||current.password!==password){while(dashboardAccountCredentials[++nextId]){}dashboardAccountCredentials[nextId]={username,password};changed=true}}if(changed||!data.initialized){const saved=await api('/api/credentials',{credentials:dashboardAccountCredentials});if(saved.ok){dashboardAccountCount=Math.max(dashboardAccountCount,Number(saved.account_count)||3);localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}}else localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}for(let i=1;i<=Math.max(dashboardAccountCount,desired,...(accounts||[]).map(a=>Number(a.id)||0));i++){const item=dashboardAccountCredentials[i]||{};if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);const nm=dashboardAccountNames[i]||'';if(nm)localStorage.setItem(`onluyen.dashboard.account.${i}.name`,nm);else localStorage.removeItem(`onluyen.dashboard.account.${i}.name`)}}catch(_){}}
 async function syncAccountCredentials(){try{const data=await api('/api/credentials');if(!data.credentials)return;dashboardAccountCredentials=data.credentials;if(data.account_names)dashboardAccountNames=data.account_names;for(const i of panels.keys()){const item=dashboardAccountCredentials[i]||{},u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`),nm=document.getElementById(`n${i}`);if(!u||!pw)continue;if(document.activeElement!==u)u.value=item.username||'';if(document.activeElement!==pw)pw.value=item.password||'';if(nm&&document.activeElement!==nm)nm.value=dashboardAccountNames[i]||'';updatePanelHeader(i);if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`)}}catch(_){}}
-function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a></div>`;grid.appendChild(p);panels.set(i,p);
+function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a><button data-public-link="${i}">🔗 Lấy link</button><span class="publicLinkText" id="plink${i}"></span></div>`;grid.appendChild(p);panels.set(i,p);
  const n=p.querySelector(`#n${i}`),u=p.querySelector(`#u${i}`),pw=p.querySelector(`#p${i}`),hold=p.querySelector(`#holdSeconds${i}`),credential=dashboardAccountCredentials[i]||{};
  n.value=dashboardAccountNames[i]??localStorage.getItem(`onluyen.dashboard.account.${i}.name`)??'';
  u.value=credential.username??localStorage.getItem(`onluyen.dashboard.account.${i}.username`)??'';
@@ -12957,7 +13287,7 @@ const stateLabels={stopped:'Đã dừng',starting:'Đang khởi động',running
 const accountPayload=i=>({id:i,display_name:(document.getElementById(`n${i}`)?.value||'').trim(),username:document.getElementById(`u${i}`).value,password:document.getElementById(`p${i}`).value,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value});
 async function deleteAccountPanels(ids,emptyOnly=false){const r=await api('/api/delete-accounts',{ids,empty_only:emptyOnly});if(!r.ok){alert(r.message||'Không thể xóa tài khoản.');return r}for(const id of (r.deleted_ids||[])){const p=panels.get(id);if(p)p.remove();panels.delete(id);delete dashboardAccountCredentials[id];delete dashboardAccountNames[id];localStorage.removeItem(`onluyen.dashboard.account.${id}.username`);localStorage.removeItem(`onluyen.dashboard.account.${id}.password`);localStorage.removeItem(`onluyen.dashboard.account.${id}.name`)}localStorage.setItem('onluyen.dashboard.account.count',String(panels.size));refresh();workflowRefresh();return r}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(accountPayload);const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);b.textContent='Đã sao chép';setTimeout(()=>b.textContent='Sao chép log',1200)}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range)}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const res=await api('/api/start',accountPayload(n));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(b.dataset.publicLink){const newTab=window.open('about:blank','_blank');r=await api('/api/public-link?id='+Number(b.dataset.publicLink));const box=document.getElementById('plink'+b.dataset.publicLink);if(r.ok){if(box){box.textContent='';const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url;a.style.cssText='font-size:11px;color:var(--accent,#3158c8);word-break:break-all;margin-left:6px';box.appendChild(a);}try{await navigator.clipboard.writeText(r.url);if(box)box.title='Đã copy link'}catch(_){prompt('Link công khai (đã mở tab mới):',r.url)}if(newTab){try{newTab.opener=null}catch(_){}newTab.location.href=r.url}else{window.open(r.url,'_blank')}}else{if(newTab){try{newTab.close()}catch(_){}}alert(r.message||'Không tạo được link.')}return}if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
 document.getElementById('clearAll').onclick=()=>{for(const i of panels.keys()){localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);localStorage.removeItem(`onluyen.dashboard.account.${i}.name`);if(document.getElementById(`n${i}`))document.getElementById(`n${i}`).value='';document.getElementById(`u${i}`).value='';document.getElementById(`p${i}`).value='';updatePanelHeader(i)}dashboardAccountCredentials={};dashboardAccountNames={};queueAccountCredentialsSave(null,true);api('/api/account-names',{names:{}}).catch(()=>{})};
 let lastQuestionRefresh=0;async function refresh(){try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id)}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
 async function refreshOperations(){try{const data=await api('/api/state');for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);el.textContent=parts.join(' · ');el.title=a.recording_file||a.recording_error||''}}catch(_){}}setInterval(refreshOperations,1100);refreshOperations();
@@ -13005,6 +13335,51 @@ document.getElementById('refreshDiscordStateBtn').onclick=()=>refreshDiscordStat
 </script></body></html>'''
 
 DASHBOARD_SERVICE_WORKER = r'''self.addEventListener('notificationclick',event=>{const action=event.action;event.notification.close();event.waitUntil((async()=>{const wins=await self.clients.matchAll({type:'window',includeUncontrolled:true});let client=wins[0];if(!client)client=await self.clients.openWindow('/');if(client){await client.focus();if(action==='end-all')client.postMessage({type:'end-all-ready'})}})())});'''
+
+def _host_is_external(handler):
+    """True when the request arrived through a public tunnel (Funnel/Cloudflare)."""
+    if any(handler.headers.get(name) for name in
+           ('X-Forwarded-For', 'X-Real-Ip', 'Tailscale-User-Login', 'Tailscale-User-Name')):
+        return True
+    raw = handler.headers.get('X-Forwarded-Host') or handler.headers.get('Host') or ''
+    host = raw.split(',')[0].strip()
+    if host.startswith('['):
+        host = host[1:host.find(']')] if ']' in host else host
+    else:
+        host = host.split(':')[0]
+    host = host.lower().strip('.')
+    if not host:
+        return False
+    if host in ('127.0.0.1', 'localhost', '::1'):
+        return False
+    try:
+        if host in {str(ip).lower() for ip in _local_ipv4_addresses()}:
+            return False
+    except Exception:
+        pass
+    if host in (socket.gethostname().lower(), socket.gethostname().lower() + '.local'):
+        return False
+    return True
+
+
+def _tailscale_dns_name():
+    """Return this machine's Tailscale DNS name, if the CLI is logged in."""
+    candidates = [r'C:\Program Files\Tailscale\tailscale.exe', r'C:\Program Files (x86)\Tailscale\tailscale.exe',
+                  'tailscale']
+    for exe in candidates:
+        try:
+            result = subprocess.run([exe, 'status', '--json'], capture_output=True, text=True,
+                                    timeout=4, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode != 0:
+                continue
+            data = json.loads(result.stdout or '{}')
+            name = str((data.get('Self') or {}).get('DNSName') or '').strip().rstrip('.')
+            if name:
+                return name
+        except Exception:
+            continue
+    return ''
+
 
 class DashboardHandler(BaseHTTPRequestHandler):
     server_version = 'LocalDashboard'
@@ -13093,6 +13468,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self._client_context()
         path_only = self.path.split('?', 1)[0]
         qs = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
+        if _host_is_external(self) and not (path_only.startswith('/a/') or path_only.startswith('/api/a/')) \
+                and path_only not in ('/healthz', '/health'):
+            self._json(403, {'ok':False,'message':'Từ Internet chỉ mở được link /a/<token> của từng tài khoản.'}); return
         if path_only in ('/healthz', '/health'):
             self._json(200, {'ok':True,'mode':'web' if _is_web_hosted_mode() else 'local','data_dir':str(ROOT)}); return
         ua = self.headers.get('User-Agent', '')
@@ -13100,9 +13478,44 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # Termux mode: mobile browser is the user's own browser — do not block it
         public_paths = ('/', '/sw.js', '/healthz', '/health', '/api/access-info', '/discord/qa', '/discord/ping-submit',
                         '/discord/create-key', '/discord/approve-device')
-        if path_only not in public_paths and not self._authorized():
+        if path_only not in public_paths and not self._authorized() and not (
+                path_only.startswith('/a/') or path_only.startswith('/api/a/')):
             self._json(401, {'ok':False,'message':'Cần mã PIN để truy cập dashboard qua mạng.'}); return
         if path_only == '/': self._send(200, _dashboard_page(), 'text/html; charset=utf-8')
+        elif path_only.startswith('/a/') and path_only.count('/') == 2:
+            token = path_only.split('/')[-1]
+            code = 200 if _account_by_public_token(token) is not None else 404
+            self._send(code, _public_account_page(token), 'text/html; charset=utf-8')
+        elif path_only.startswith('/api/a/') and path_only.endswith('/state'):
+            parts = path_only.split('/')
+            token = parts[3] if len(parts) > 3 else ''
+            account = _account_by_public_token(token)
+            if account is None:
+                self._json(404, {'ok': False, 'message': 'Link không hợp lệ hoặc đã bị thu hồi.'})
+            else:
+                self._json(200, _public_account_state(account))
+        elif path_only == '/api/public-link':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ admin mới tạo được link công khai.'}); return
+            try: number = int((qs.get('id') or ['0'])[0])
+            except Exception: number = 0
+            account = _account_by_id(number)
+            if account is None:
+                self._json(400, {'ok':False,'message':'Tài khoản không hợp lệ.'}); return
+            token = _account_public_token(number)
+            base = str(get_dashboard_setting('dashboard_public_url') or '').strip().rstrip('/')
+            if not base:
+                host = str(self.headers.get('X-Forwarded-Host') or self.headers.get('Host') or '').split(',')[0].strip()
+                host_only = host.split(':')[0].lower()
+                if host_only in ('127.0.0.1', 'localhost', '::1', ''):
+                    tailscale_name = _tailscale_dns_name()
+                    base = ('https://' + tailscale_name) if tailscale_name else ''
+                if not base:
+                    proto = str(self.headers.get('X-Forwarded-Proto') or 'http').split(',')[0].strip() or 'http'
+                    base = ('%s://%s' % (proto, host)) if host else ''
+            self._json(200, {'ok':True, 'path':'/a/' + token, 'url':(base + '/a/' + token) if base else ('/a/' + token),
+                             'note':'Nếu URL là 127.0.0.1, hãy đặt dashboard_public_url hoặc mở từ link Tailscale.'})
         elif path_only.startswith('/account/') and path_only.endswith('/chart'):
             try: number = int(path_only.split('/')[2])
             except Exception: number = 0
@@ -13232,11 +13645,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                              'lan_access_pin':str(get_dashboard_setting('lan_access_pin') or '')})
         else: self._json(404, {'ok':False})
     def do_POST(self):
+        if _host_is_external(self) and not self.path.startswith('/api/a/'):
+            self._json(403, {'ok':False,'message':'Từ Internet chỉ mở được link /a/<token> của từng tài khoản.'}); return
         if not self._same_origin():
             self._json(403, {'ok':False,'message':'Local dashboard origin check failed.'}); return
         exempt_pin = ('/api/verify-access', '/api/discord/ping-submit',
                       '/api/discord/create-key-action', '/api/discord/approve-device-action')
-        if self.path not in exempt_pin and not self._authorized():
+        if self.path not in exempt_pin and not self._authorized() and not self.path.startswith('/api/a/'):
             self._json(401, {'ok':False,'message':'Cần mã PIN để truy cập dashboard qua mạng.'}); return
         try:
             length = int(self.headers.get('Content-Length','0'))
@@ -13245,6 +13660,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         except Exception:
             self._json(400, {'ok':False,'message':'Invalid request.'}); return
         dev_id, ua, is_mob = self._client_context(payload)
+        if self.path.startswith('/api/a/') and self.path.endswith('/action'):
+            parts = self.path.split('/')
+            token = parts[3] if len(parts) > 3 else ''
+            code, result = _public_account_action(token, payload.get('action'))
+            self._json(code, result); return
         if self.path == '/api/verify-access':
             pin = str(get_dashboard_setting('lan_access_pin') or '')
             supplied = payload.get('pin')
