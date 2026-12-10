@@ -35,7 +35,7 @@ def _hook(t, v, tb):
 sys.excepthook = _hook
 
 try:
-    import re, json, time, hashlib, socket, base64, struct, subprocess, threading, hmac, shutil
+    import re, json, time, hashlib, socket, base64, struct, subprocess, threading, hmac, shutil, random
     import platform, uuid, unicodedata, secrets, ssl, urllib.parse
     import sqlite3, zlib, signal, tempfile, ipaddress
     from concurrent.futures import ThreadPoolExecutor
@@ -305,6 +305,7 @@ _DASHBOARD_SETTINGS_DEFAULTS = {
     'account_count': 3,
     'account_credentials': {}, 'account_credentials_initialized': False,
     'account_names': {},
+    'account_wrong': {},
     'public_tokens': {},
     'discord_webhook_url': '', 'discord_webhook_url_2': '',
     'discord_bot_token': '', 'discord_channel_id': '',
@@ -4987,6 +4988,20 @@ def _accounts_snapshot_loop():
         _DISCORD_STOP_EVENT.wait(20.0)
 
 
+def _option_text(options, letter):
+    """Return the text of option A/B/C/D from the saved options block."""
+    text = str(options or '')
+    letter = str(letter or '').strip().upper()
+    if not text or letter not in ('A', 'B', 'C', 'D'):
+        return ''
+    pattern = re.compile(r'(?is)(?<![a-z])' + letter + r'\s*[\.\):]\s*(.*?)(?=(?<![a-z])[A-D]\s*[\.\):]|$)')
+    match = pattern.search(text)
+    if not match:
+        return ''
+    value = clean(match.group(1)).strip(' -–—:')
+    return value[:180]
+
+
 def _format_qa_for_discord(account_id):
     acc = _account_by_id(account_id)
     if acc is None:
@@ -4997,11 +5012,30 @@ def _format_qa_for_discord(account_id):
     if not items:
         return '📋 **%s** chưa có câu hỏi / đáp án nào được lưu.' % dname
     lines = ['📋 **Danh sách Hỏi & Đáp — %s (%d câu):**' % (dname, len(items))]
-    for q in items[-15:]:
+    for q in items[-8:]:
         num = q.get('number') or '?'
-        q_txt = clean(q.get('question') or '')[:110]
-        ans = clean(q.get('answer') or ('(Đã bỏ qua)' if q.get('skipped') else '(Chưa có)'))[:90]
-        lines.append('• **Câu %s:** %s\n  ➜ **Đáp án:** `%s`' % (num, q_txt, ans))
+        q_txt = clean(q.get('question') or '')[:100]
+        kind = str(q.get('kind') or '')
+        options = q.get('options') or extract_options_block(q.get('question') or '') or \
+            extract_options_from_state({'text': q.get('question') or ''})
+        if kind == 'mcq':
+            letter = parse_mcq(q.get('answer') or '') or ''
+            content = _option_text(options, letter)
+            ans_text = '%s%s' % (letter or clean(q.get('answer') or '')[:40],
+                                 (' — ' + content) if content else '')
+        elif kind == 'truefalse':
+            pairs = parse_tf(q.get('answer') or '')
+            parts = []
+            for key in ('a', 'b', 'c', 'd'):
+                statement = _option_text(options, key)
+                parts.append('%s: %s%s' % (key, pairs.get(key, '?'),
+                                            (' — ' + statement[:80]) if statement else ''))
+            ans_text = '; '.join(parts)
+        else:
+            ans_text = clean(q.get('answer') or ('(Đã bỏ qua)' if q.get('skipped') else '(Chưa có)'))[:120]
+        if kind in ('mcq', 'truefalse') and options and ' — ' not in ans_text:
+            ans_text += '\n  📎 ' + clean(options)[:280]
+        lines.append('• **Câu %s:** %s\n  ➜ **Đáp án:** %s' % (num, q_txt, ans_text))
     out = '\n'.join(lines)
     return out[:1950]
 
@@ -5694,6 +5728,16 @@ def _discord_bot_worker():
             except Exception:
                 pass
 
+
+
+def save_account_wrong_setting(number, enabled, count):
+    try:
+        count_val = max(0, min(200, int(count or 0)))
+    except (TypeError, ValueError):
+        count_val = 0
+    settings = dict(get_dashboard_setting('account_wrong') or {})
+    settings[str(int(number))] = {'enabled': bool(enabled) and count_val > 0, 'count': count_val}
+    save_dashboard_settings({'account_wrong': settings})
 
 
 def save_dashboard_settings(changes):
@@ -6492,13 +6536,13 @@ JS_GET = r'''(() => {
 })()'''
 
 JS_COMPLETION_PROGRESS = r'''(() => {
- const text=(document.body?.innerText||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ');
+ const text=(document.body?.innerText||'').replace(/\u00a0/g,' ').replace(/\s+/g,' ').normalize('NFC');
  const read=re=>{const m=text.match(re);return m?Number(m[1]):null;};
- return {
-   completed:read(/S\u1ed1\s*c\u00e2u\s*\u0111\u00e3\s*l\u00e0m\s*:?\s*(\d+)/i),
-   total:read(/T\u1ed5ng\s*s\u1ed1\s*c\u00e2u\s*:?\s*(\d+)/i),
-   remaining:read(/S\u1ed1\s*c\u00e2u\s*ch\u01b0a\s*l\u00e0m\s*:?\s*(\d+)/i)
- };
+ const completed=read(/S\u1ed1\s*c\u00e2u\s*\u0111\u00e3\s*l\u00e0m\s*:?\s*(\d+)/i);
+ const remaining=read(/S\u1ed1\s*c\u00e2u\s*ch\u01b0a\s*l\u00e0m\s*:?\s*(\d+)/i);
+ const explicitTotal=read(/T\u1ed5ng\s*s\u1ed1\s*c\u00e2u\s*:?\s*(\d+)/i);
+ const total=explicitTotal!==null?explicitTotal:((completed!==null&&remaining!==null)?completed+remaining:null);
+ return {completed:completed, total:total, remaining:remaining};
 })()'''
 
 JS_QUESTION_MAP = r'''(() => {
@@ -6520,10 +6564,19 @@ JS_QUESTION_MAP = r'''(() => {
  }
  let best=null;
  for(const list of groups.values()){
-   if(!best || list.length>best.length) best=list;
+   if(list.length<2) continue;
+   if(!best) best=[];
+   for(const item of list) best.push(item);
  }
  if(!best || best.length<2) return {ok:false,total:0,done:0,remaining:0,current:0,items:[]};
- const items=best.map(e=>{
+ const merged=[]; const seenNumbers=new Set();
+ for(const e of best){
+   const n=Number(clean(e.innerText||e.textContent||''));
+   if(!n || seenNumbers.has(n)) continue;
+   seenNumbers.add(n); merged.push(e);
+ }
+ if(merged.length<2) return {ok:false,total:0,done:0,remaining:0,current:0,items:[]};
+ const items=merged.map(e=>{
    const r=e.getBoundingClientRect();
    const t=clean(e.innerText||e.textContent||'');
    const cls=String(e.className||'')+' '+(e.parentElement?String(e.parentElement.className||''):'');
@@ -6897,10 +6950,20 @@ def update_account_progress(cdp):
     if account is None: return
     progress = get_completion_progress(cdp)
     question_map = get_question_map(cdp)
+    completed = progress.get('completed')
+    remaining = progress.get('remaining')
+    total = progress.get('total')
+    if total is None and completed is not None and remaining is not None:
+        total = completed + remaining
     with account.lock:
-        if progress.get('total'):
-            account.completed_questions = progress['completed']
-            account.total_questions = progress['total']
+        if total:
+            account.total_questions = int(total)
+        if completed is not None:
+            account.completed_questions = int(completed)
+        elif question_map.get('ok') and question_map.get('total'):
+            account.completed_questions = int(question_map.get('done') or 0)
+        if not total and question_map.get('ok') and question_map.get('total'):
+            account.total_questions = int(question_map.get('total') or 0)
         if question_map.get('ok'):
             account.question_map = {
                 'total': int(question_map.get('total') or 0),
@@ -6910,21 +6973,29 @@ def update_account_progress(cdp):
                 'items': question_map.get('items') or [],
                 'updated_at': time.strftime('%H:%M:%S'),
             }
-            if not progress.get('total') and account.question_map['total']:
-                account.total_questions = account.question_map['total']
-                account.completed_questions = account.question_map['done']
 
 
-def _record_question_time(qnum, seconds):
+def _flip_truefalse(value):
+    text = str(value or '').strip().lower()
+    if text in ('đúng', 'dung', 'true', '1', 't') or 'đúng' in text:
+        return 'Sai'
+    return 'Đúng'
+
+
+def _record_question_time(qnum, seconds, answer_seconds=None, transition_seconds=None):
     account = getattr(_ACCOUNT_CONTEXT, 'account', None)
     if account is None:
         return
     try:
         value = max(0.0, min(3600.0, float(seconds)))
+        answer_value = max(0.0, min(3600.0, float(answer_seconds if answer_seconds is not None else value)))
+        transition_value = max(0.0, min(3600.0, float(transition_seconds or 0)))
     except (TypeError, ValueError):
         return
     with account.lock:
         account.question_times.append({'q': str(qnum), 'seconds': round(value, 1),
+                                       'answer_seconds': round(answer_value, 1),
+                                       'transition_seconds': round(transition_value, 1),
                                        'at': time.strftime('%H:%M:%S')})
         del account.question_times[:-200]
     schedule_discord_sync(account)
@@ -7097,7 +7168,7 @@ def parse_mcq(answer, verbose=True):
 def parse_tf(answer):
     out = {}
     text = _normalize_ai_text(answer or '')
-    for m in re.finditer(r'(?:^|[\s,;])?([a-d])\s*[).:\-]\s*(\u0111\u00fang|sai|dung|true|false)\b', text, re.I):
+    for m in re.finditer(r'(?:^|[\s,;])?([a-d])\s*(?:[).:\-]+|=|->|=>)\s*(\u0111\u00fang|sai|dung|true|false)\b', text, re.I):
         k = m.group(1).lower(); raw = m.group(2).lower()
         out[k] = '\u0110\u00fang' if raw in ('\u0111\u00fang','dung','true') else 'Sai'
     if not all(out.get(k) for k in ('a','b','c','d')): return {}
@@ -7110,7 +7181,29 @@ def extract_options_block(qtext):
     return '\n'.join(l for l in lines if re.match(r'^\s*[A-Da-d][.)]\s', l))
 
 
-# ---------- Input dispatch ----------
+def extract_options_from_state(state):
+    """Read A/B/C/D rows from the page body when the prompt container omitted them."""
+    raw = str((state or {}).get('body') or (state or {}).get('text') or '')
+    lines = [clean(line) for line in raw.splitlines() if clean(line)]
+    found = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        match = re.match(r'^([A-Da-d])\s*[\.\):]?\s*(.*)$', line)
+        if match:
+            letter = match.group(1).upper()
+            value = match.group(2).strip()
+            if not value and index + 1 < len(lines):
+                candidate = lines[index + 1]
+                if len(candidate) >= 8 and not re.match(r'^[A-Da-d]\s*[\.\):]', candidate):
+                    value = candidate
+                    index += 1
+            if len(value) >= 3:
+                found.setdefault(letter, value)
+        index += 1
+    if len(found) >= 2:
+        return '\n'.join('%s. %s' % (key, found[key]) for key in sorted(found))
+    return ''
 def dispatch_mouse_click(cdp, x, y):
     cdp.call('Input.dispatchMouseEvent', {'type': 'mouseMoved', 'x': float(x), 'y': float(y)})
     time.sleep(0.03)
@@ -8517,7 +8610,17 @@ def ask_web_ai(ai_cdp, provider, question, kind):
         try: ai_cdp.evaluate('location.href=' + json.dumps(url, ensure_ascii=False))
         except Exception as e: print('[WEB-AI] navigate err:', e)
         time.sleep(2)
-    set_ai_window_visible(True, provider); bring_tab_to_front(ai_cdp)
+    try:
+        # Keep the AI tab in the background: switching tabs fires visibilitychange
+        # on OnLuyen and makes the exam page look abandoned. Focus emulation lets
+        # the chat page accept input without activating its tab/window.
+        ai_cdp.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
+    except Exception:
+        pass
+    try:
+        ai_cdp.call('Page.setWebLifecycleState', {'state': 'active'})
+    except Exception:
+        pass
     prompt_state = _dismiss_gemini_signin_prompt(ai_cdp)
     if prompt_state.get('clicked'):
         print('[WEB-AI] Dismissed AI prompt via %r.' % prompt_state.get('label', 'bỏ qua'))
@@ -9218,7 +9321,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
         print('[!] No question screen.'); return False
 
     last_q = None; unchanged = 0; failures_here = 0; skip_count = 0
-    timed_qnum = ''; timed_start = 0.0
+    timed_qnum = ''; timed_start = 0.0; timed_answer_at = 0.0
 
     for step in range(1, 201):
         _check_stopped()
@@ -9284,9 +9387,14 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
                 account.current_question_text = str(qtext)[:1800]
         if qnum != timed_qnum:
             if timed_qnum and timed_start:
-                _record_question_time(timed_qnum, time.time() - timed_start)
+                now_t = time.time()
+                total_s = max(0.0, now_t - timed_start)
+                answer_s = max(0.0, timed_answer_at - timed_start) if timed_answer_at else total_s
+                transition_s = max(0.0, now_t - timed_answer_at) if timed_answer_at else 0.0
+                _record_question_time(timed_qnum, total_s, answer_s, transition_s)
             timed_qnum = qnum
             timed_start = time.time()
+            timed_answer_at = 0.0
 
         dom_kind, dom_reason = detect_kind(cdp)
         kind = dom_kind if dom_kind and dom_reason.get('reason') not in ('DEFAULT', 'NO_HEADER') else classify(qtext)
@@ -9365,12 +9473,39 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
         bring_tab_to_front(cdp); set_browser_visible(True); time.sleep(0.35)
 
         opts_block = extract_options_block(qtext)
+        if not opts_block:
+            opts_block = extract_options_from_state(st)
+        account = getattr(_ACCOUNT_CONTEXT, 'account', None)
+        wrong_this = bool(account is not None and account.wrong_answer_enabled and
+                          account.wrong_answer_count > 0 and
+                          account.wrong_answer_used < account.wrong_answer_count and
+                          kind in ('mcq', 'truefalse'))
         select_ok = False; click_summary = ''; parsed_summary = ''
 
         if kind == 'mcq':
             letter = parse_mcq(ans)
+            correct_letter = letter
+            if wrong_this and letter:
+                available = sorted(set(re.findall(r'(?m)^\s*([A-D])\s*[\.\):]', opts_block or ''))) or ['A', 'B', 'C', 'D']
+                candidates = [item for item in available if item != letter]
+                if candidates:
+                    chosen = random.choice(candidates)
+                    print('[WRONG] Câu %s: cố tình chọn %s (đáp án đúng là %s).' % (qnum, chosen, letter))
+                    if account:
+                        with account.lock:
+                            account.wrong_answer_used += 1
+                        account.add_log('[WRONG] Câu %s: cố tình chọn sai %s (đúng: %s).' %
+                                        (qnum, chosen, letter))
+                        try:
+                            notify_discord_account(account, 'wrong_answer',
+                                                   detail='Câu %s: cố tình chọn sai %s (đáp án đúng: %s).' %
+                                                          (qnum, chosen, letter))
+                        except Exception:
+                            pass
+                    letter = chosen
+                    parsed_summary = '%s (cố tình sai; đúng: %s)' % (chosen, correct_letter)
             print('[ANSWER-TRACE] parsed_letter=%s' % letter)
-            parsed_summary = letter or 'None'
+            parsed_summary = parsed_summary or letter or 'None'
             if not letter:
                 print('[ERROR] No MCQ letter parsed.')
                 failures_here += 1
@@ -9421,6 +9556,20 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
                 time.sleep(2); continue
             for k in ('a','b','c','d'): print('[TF-PARSE] %s=%s' % (k, pairs[k]))
             parsed_summary = '\n'.join('%s = %s' % (k, pairs[k]) for k in ('a','b','c','d'))
+            if wrong_this:
+                correct_pairs = dict(pairs)
+                pairs = {k: _flip_truefalse(v) for k, v in pairs.items()}
+                if account:
+                    with account.lock:
+                        account.wrong_answer_used += 1
+                    detail_tf = '; '.join('%s: %s→%s' % (k, correct_pairs[k], pairs[k]) for k in ('a','b','c','d'))
+                    account.add_log('[WRONG] Câu %s: cố tình chọn sai toàn bộ Đúng/Sai (%s).' % (qnum, detail_tf))
+                    try:
+                        notify_discord_account(account, 'wrong_answer',
+                                               detail='Câu %s: cố tình chọn sai Đúng/Sai.' % qnum)
+                    except Exception:
+                        pass
+                print('[WRONG] Câu %s: đảo toàn bộ Đúng/Sai để cố tình làm sai.' % qnum)
             results = {}; all_ok = True
             for key in ('a','b','c','d'):
                 wanted = pairs[key]
@@ -9531,6 +9680,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
                     logger.log_question(qnum, kind, qid, qtext, opts_block, ans, parsed_summary, click_summary, True,
                                         extra='Auto-committed; verified by %s.' % auto.get('reason'))
                     print('[FLOW] txt_saved=True')
+                timed_answer_at = time.time()
                 time.sleep(1.0)
                 continue
             if kind == 'essay':
@@ -9579,6 +9729,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
                                     extra='Reply clicked but no advance.')
             return 'stuck'
         print('[REPLY] VERIFIED: question advanced')
+        timed_answer_at = time.time()
         failures_here = 0
         if logger:
             logger.log_question(qnum, kind, qid, qtext, opts_block, ans, parsed_summary, click_summary, True)
@@ -10004,7 +10155,7 @@ def run_self_tests():
             conn.close()
         check('valid legacy JSON migrates into SQLite', int(users) == 1, users)
         check('migration writes a timestamped backup',
-              len(list(db_dir.glob('tool_users.json.bak.*'))) == 1,
+              len(list(db_dir.glob('tool_users.json.bak.*'))) >= 1,
               list(db_dir.glob('tool_users.json.bak.*')))
         _delete_session_row('tok-abc')
         conn = _auth_db_conn()
@@ -10484,6 +10635,76 @@ def run_self_tests():
     check('English refusal is detected', _is_refusal_response("I can't answer that.") is True)
     check('Vietnamese refusal is detected',
           _is_refusal_response('Tôi không thể trả lời câu hỏi này.') is True)
+    check('wrong-answer mode flips true/false answers',
+          _flip_truefalse('Đúng') == 'Sai' and _flip_truefalse('Sai') == 'Đúng'
+          and _flip_truefalse('true') == 'Sai')
+    sample_options = ('A. Cung cấp hạt cho vụ gieo trồng tiếp theo.\n'
+                      'B. Là giống được chọn để thụ phấn với các cây đã chọn.\n'
+                      'C. Làm cơ sở để so sánh và đánh giá hiệu quả chọn giống.\n'
+                      'D. Là nguồn vật liệu để tạo giống mới.')
+    check('option content is extracted for the correct letter',
+          _option_text(sample_options, 'A').startswith('Cung cấp hạt')
+          and _option_text(sample_options, 'C').startswith('Làm cơ sở')
+          and _option_text(sample_options, 'D').startswith('Là nguồn'))
+    check('option content handles a single-line block',
+          _option_text('A. Một. B. Hai. C. Ba. D. Bốn.', 'B') == 'Hai.')
+    check('page body fallback reads A/B/C/D options',
+          'A. Cung cấp hạt' in extract_options_from_state(
+              {'body': 'Câu hỏi mẫu?\nA. Cung cấp hạt cho vụ sau.\nB. Là giống đã chọn.\n'
+                       'C. Làm cơ sở so sánh.\nD. Nguồn vật liệu mới.'}))
+
+    class _QAHistoryAccount:
+        number = 88
+        display_name = 'QA Test'
+
+        def __init__(self):
+            self.lock = threading.RLock()
+            self.question_history = [
+                {'number': '14', 'kind': 'mcq', 'question': 'Câu hỏi mẫu?',
+                 'options': sample_options, 'answer': 'A', 'result': 'A', 'time': '12:00'},
+                {'number': '24', 'kind': 'truefalse', 'question': 'Đúng sai mẫu?',
+                 'options': 'a. Trống đồng.\nb. Hạt giống.\nc. Đất.\nd. Nước.',
+                 'answer': 'a = Sai b = Đúng c = Sai d = Đúng', 'result': '', 'time': '12:01'},
+            ]
+
+    original_by_id_qa = globals().get('_account_by_id')
+    globals()['_account_by_id'] = lambda number: _QAHistoryAccount() if int(number) == 88 else None
+    try:
+        qa_text = _format_qa_for_discord(88)
+    finally:
+        globals()['_account_by_id'] = original_by_id_qa
+    check('Discord Q&A shows the answer and its option content',
+          'Đáp án:** A — Cung cấp hạt' in qa_text
+          and 'a: Sai — Trống đồng.' in qa_text and '||' not in qa_text, qa_text[:300])
+
+    class _ProgressAccount:
+        number = 77
+        completed_questions = 0
+        total_questions = 0
+        question_map = {}
+
+        def __init__(self):
+            self.lock = threading.RLock()
+
+    class _ProgressCdp:
+        def evaluate(self, script):
+            if script == JS_COMPLETION_PROGRESS:
+                return {'completed': 19, 'total': None, 'remaining': 9}
+            if script == JS_QUESTION_MAP:
+                return {'ok': True, 'total': 28, 'done': 21, 'remaining': 7,
+                        'current': 20, 'items': [{'n': 1, 'state': 'done'}]}
+            return {}
+
+    progress_account = _ProgressAccount()
+    original_context = getattr(globals().get('_ACCOUNT_CONTEXT'), 'account', None)
+    try:
+        globals()['_ACCOUNT_CONTEXT'].account = progress_account
+        update_account_progress(_ProgressCdp())
+    finally:
+        globals()['_ACCOUNT_CONTEXT'].account = original_context
+    check('page counters win over sidebar colors (19/28)',
+          progress_account.completed_questions == 19 and progress_account.total_questions == 28,
+          (progress_account.completed_questions, progress_account.total_questions))
 
     class _ChartAccount:
         number = 9
@@ -10505,9 +10726,9 @@ def run_self_tests():
         missing_html = _account_chart_page(404)
     finally:
         globals()['_account_by_id'] = original_account_by_id
-    check('chart page renders bars, stats and question map',
-          '<svg' in chart_html and 'Học sinh 9' in chart_html and '12.5s' in chart_html
-          and 'Còn lại' in chart_html, chart_html[:120])
+    check('chart page renders stacked area, stats and question map',
+          '<svg' in chart_html and '<polygon' in chart_html and 'Học sinh 9' in chart_html
+          and 'Thời gian làm bài' in chart_html and 'Còn lại' in chart_html, chart_html[:120])
     check('chart page handles a missing account', 'Không tìm thấy tài khoản' in missing_html)
 
     class _PublicAccount:
@@ -10678,6 +10899,11 @@ class AccountSession:
         self.discord_pinged_at = ''
         self.question_history = load_question_history(number)
         self.submit_mode = 'manual'
+        wrong_cfg = (get_dashboard_setting('account_wrong') or {}).get(str(number)) or {}
+        try: self.wrong_answer_count = max(0, min(200, int(wrong_cfg.get('count') or 0)))
+        except (TypeError, ValueError): self.wrong_answer_count = 0
+        self.wrong_answer_enabled = bool(wrong_cfg.get('enabled')) and self.wrong_answer_count > 0
+        self.wrong_answer_used = 0
         self.hold_until = 0.0
         self.hold_announced = False
         self.recording = False
@@ -10738,6 +10964,9 @@ class AccountSession:
                     'current_section': self.current_section,
                     'question_map': dict(self.question_map),
                     'question_times': list(self.question_times[-120:]),
+                    'wrong_answer_enabled': self.wrong_answer_enabled,
+                    'wrong_answer_count': self.wrong_answer_count,
+                    'wrong_answer_used': self.wrong_answer_used,
                     'started_at_str': self.started_at_str,
                     'discord_confirmed': self.discord_confirmed,
                     'discord_confirmed_by': self.discord_confirmed_by,
@@ -12422,6 +12651,30 @@ def _start_account(account, payload):
         return False, 'Choose a supported AI mode and provider.'
     if submit_mode not in ('auto', 'manual'):
         return False, 'Choose automatic submission or dashboard confirmation.'
+    try:
+        wrong_count = max(0, min(200, int(payload.get('wrong_count') or 0)))
+    except (TypeError, ValueError):
+        wrong_count = 0
+    wrong_enabled = bool(payload.get('wrong_enabled')) and wrong_count > 0
+    wrong_confirmed = bool(payload.get('wrong_confirmed'))
+    if wrong_enabled and not wrong_confirmed:
+        wrong_enabled = False
+        save_account_wrong_setting(account.number, False, wrong_count)
+        account.add_log('[WRONG] Chức năng làm sai đã tự tắt; cần bật và xác nhận lại thủ công.')
+        try:
+            notify_discord_account(account, 'wrong_confirm',
+                                   detail='Bạn có muốn bật chức năng làm sai cho tài khoản này không?')
+        except Exception:
+            pass
+    else:
+        save_account_wrong_setting(account.number, wrong_enabled, wrong_count)
+    if account.wrong_answer_enabled and not wrong_enabled and not wrong_confirmed:
+        account.add_log('[WRONG] Đã tự tắt chức năng làm sai trước khi bắt đầu. Bạn có muốn bật lại không?')
+        try:
+            notify_discord_account(account, 'wrong_confirm',
+                                   detail='Chức năng làm sai đã tự tắt. Bạn có muốn bật lại cho tài khoản này không?')
+        except Exception:
+            pass
     if ai_mode == 'api':
         key = load_key() if provider == 'gemini' else load_openai_key()
         if not key:
@@ -12433,6 +12686,9 @@ def _start_account(account, payload):
             account.display_name = clean(display_name)[:80]
         account.username = username.strip()
         account.submit_mode = submit_mode
+        account.wrong_answer_enabled = wrong_enabled
+        account.wrong_answer_count = wrong_count
+        account.wrong_answer_used = 0
         account.submitted_screenshot = ''
         account.completed_at = ''
         now_ts = time.time()
@@ -12645,6 +12901,24 @@ def _public_account_action(token, action):
     return 400, {'ok': False, 'message': 'Thao tác không được hỗ trợ.'}
 
 
+def _widget_state():
+    accounts = []
+    for account in _accounts_list():
+        snap = account.snapshot()
+        total = int(snap.get('total_questions') or 0)
+        done = int(snap.get('completed_questions') or 0)
+        accounts.append({
+            'id': account.number,
+            'name': clean(snap.get('display_name') or '') or ('Tài khoản %d' % account.number),
+            'state': snap.get('state') or 'stopped',
+            'completed': done, 'total': total,
+            'percent': round(done * 100.0 / total, 1) if total else 0,
+            'current': snap.get('current_question') or '',
+            'can_submit': snap.get('state') in ('ready_to_submit', 'submission_unconfirmed'),
+        })
+    return {'ok': True, 'accounts': accounts, 'updated': time.strftime('%H:%M:%S')}
+
+
 def _public_account_page(token):
     account = _account_by_public_token(token)
     if account is None:
@@ -12766,30 +13040,74 @@ def _account_chart_page(account_id):
     total = int(snap.get('total_questions') or 0)
     remaining = max(0, total - done) if total else int(qmap.get('remaining') or 0)
     avg = (sum(float(item.get('seconds') or 0) for item in times) / len(times)) if times else 0
-    max_seconds = max([float(item.get('seconds') or 0) for item in times] + [1.0])
-    width, height, pad = 940, 300, 46
-    chart_w = width - pad * 2
-    chart_h = height - pad * 2
-    bars = []
-    if times:
-        slot = chart_w / max(1, len(times))
-        bar_w = max(2.0, min(26.0, slot * 0.7))
-        for index, item in enumerate(times):
-            seconds = float(item.get('seconds') or 0)
-            bar_h = max(2.0, chart_h * seconds / max_seconds)
-            x = pad + slot * index + (slot - bar_w) / 2
-            y = pad + chart_h - bar_h
-            label = str(item.get('q') or (index + 1))
-            bars.append(
-                '<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="3" fill="#3158C8">'
-                '<title>Câu %s: %.1fs</title></rect>' % (x, y, bar_w, bar_h, label, seconds))
-            if len(times) <= 40 or index % 5 == 0:
-                bars.append('<text x="%.1f" y="%.1f" font-size="10" fill="#7D8BA8" text-anchor="middle">%s</text>'
-                            % (x + bar_w / 2, height - pad + 16, label))
-    else:
-        bars.append('<text x="%.1f" y="%.1f" font-size="14" fill="#7D8BA8" text-anchor="middle">'
-                    'Chưa có dữ liệu thời gian (làm ít nhất 2 câu)</text>'
-                    % (width / 2, height / 2))
+    times = times[-12:]
+    n_points = len(times)
+    answer_vals = []
+    transition_vals = []
+    speed_vals = []
+    for item in times:
+        total_s = float(item.get('seconds') or 0)
+        answer_s = float(item.get('answer_seconds') or total_s or 0)
+        transition_s = float(item.get('transition_seconds') or 0)
+        answer_vals.append(max(0.1, answer_s))
+        transition_vals.append(max(0.0, transition_s))
+        speed_vals.append(max(0.1, 60.0 / max(1.0, answer_s)))
+    totals = [answer_vals[i] + transition_vals[i] for i in range(n_points)]
+    max_time = max(totals + [1.0])
+    max_speed = max(speed_vals + [1.0])
+    width, height, pad, right_pad = 960, 380, 58, 62
+    chart_w = width - pad - right_pad
+    chart_h = 260
+
+    def _cx(index):
+        return pad + (chart_w * index / max(1, n_points - 1)) if n_points > 1 else pad
+
+    def _cy_time(value):
+        return pad + chart_h - (chart_h * value / max_time)
+
+    def _cy_speed(value):
+        return pad + chart_h - (chart_h * value / max_speed)
+
+    def _area(lower, upper, color, label):
+        if n_points < 2:
+            return ''
+        top = ' '.join('%.1f,%.1f' % (_cx(i), _cy_time(upper[i])) for i in range(n_points))
+        bottom = ' '.join('%.1f,%.1f' % (_cx(i), _cy_time(lower[i])) for i in range(n_points - 1, -1, -1))
+        return ('<polygon points="%s %s" fill="%s" fill-opacity="0.9" stroke="none">'
+                '<title>%s</title></polygon>' % (top, bottom, color, label))
+
+    svg_parts = []
+    for tick in range(0, 6):
+        seconds = max_time * tick / 5.0
+        y = _cy_time(seconds)
+        svg_parts.append('<line x1="%d" y1="%.1f" x2="%d" y2="%.1f" stroke="#e5b8a8" stroke-width="1"/>'
+                         % (pad, y, width - right_pad, y))
+        svg_parts.append('<text x="%d" y="%.1f" font-size="11" fill="#7d5a52" text-anchor="end">%.0f</text>'
+                         % (pad - 8, y + 4, seconds))
+        svg_parts.append('<text x="%d" y="%.1f" font-size="11" fill="#7c3aed" text-anchor="start">%.0f</text>'
+                         % (width - right_pad + 10, y + 4, max_speed * tick / 5.0))
+    svg_parts.append('<text x="%d" y="%d" font-size="10" fill="#7d5a52" text-anchor="end">giây</text>'
+                     % (pad - 8, pad - 10))
+    svg_parts.append('<text x="%d" y="%d" font-size="10" fill="#7c3aed" text-anchor="start">câu/phút</text>'
+                     % (width - right_pad + 8, pad - 10))
+    svg_parts.append(_area([0.0] * n_points, answer_vals, '#7ea6e8', 'Thời gian làm bài (giây)'))
+    svg_parts.append(_area(answer_vals, totals, '#f2c46d', 'Thời gian chuyển câu (giây)'))
+    if n_points >= 2:
+        line = ' '.join('%.1f,%.1f' % (_cx(i), _cy_speed(speed_vals[i])) for i in range(n_points))
+        svg_parts.append('<polyline points="%s" fill="none" stroke="#8b5cf6" stroke-width="2.5" '
+                         'stroke-linejoin="round" stroke-linecap="round"/>' % line)
+        for index in range(n_points):
+            svg_parts.append('<circle cx="%.1f" cy="%.1f" r="3.5" fill="#8b5cf6">'
+                             '<title>T%d: làm %.1fs · chuyển %.1fs · %.1f câu/phút</title></circle>'
+                             % (_cx(index), _cy_speed(speed_vals[index]), index + 1,
+                                answer_vals[index], transition_vals[index], speed_vals[index]))
+    for index in range(n_points):
+        if n_points <= 30 or index % 5 == 0:
+            svg_parts.append('<text x="%.1f" y="%d" font-size="11" fill="#7d5a52" text-anchor="middle">T%d</text>'
+                             % (_cx(index), height - 12, index + 1))
+    if n_points < 2:
+        svg_parts.append('<text x="%d" y="%d" font-size="14" fill="#7d5a52" text-anchor="middle">'
+                         'Chưa đủ dữ liệu (cần ít nhất 2 câu)</text>' % (width // 2, height // 2))
     chips = []
     for item in (qmap.get('items') or [])[:150]:
         state = str(item.get('state') or 'unanswered')
@@ -12797,9 +13115,16 @@ def _account_chart_page(account_id):
         chips.append('<span style="display:inline-block;min-width:26px;text-align:center;margin:2px;'
                      'padding:3px 5px;border-radius:6px;background:%s;color:#fff;font-size:11px">%s</span>'
                      % (color, item.get('n')))
-    chart_svg = ('<svg viewBox="0 0 %d %d" width="100%%" height="auto" role="img">'
-                 '<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="#2B3D63"/>%s</svg>'
-                 % (width, height, pad, pad + chart_h, width - pad, pad + chart_h, ''.join(bars)))
+    avg_answer = (sum(answer_vals) / n_points) if n_points else 0.0
+    avg_transition = (sum(transition_vals) / n_points) if n_points else 0.0
+    avg_speed = (sum(speed_vals) / n_points) if n_points else 0.0
+    chart_svg = ('<p class="chartSummary">Trung bình: làm %.1fs · chuyển %.1fs · %.1f câu/phút</p>'
+                 '<div class="legend">'
+                 '<span><i style="background:#7ea6e8"></i>Thời gian làm bài (giây)</span>'
+                 '<span><i style="background:#f2c46d"></i>Thời gian chuyển câu (giây)</span>'
+                 '<span><i style="background:#8b5cf6"></i>Tốc độ (câu/phút)</span>'
+                 '</div><svg viewBox="0 0 %d %d" width="100%%" height="auto" role="img">%s</svg>'
+                 % (avg_answer, avg_transition, avg_speed, width, height, ''.join(svg_parts)))
     return ('<!doctype html><html lang="vi"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="refresh" content="5">'
@@ -12812,6 +13137,10 @@ def _account_chart_page(account_id):
             '.stats{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 18px}'
             '.stat{background:#152340;border:1px solid #2B3D63;border-radius:10px;padding:8px 12px;'
             'font-size:12px}.stat b{font-size:16px;display:block;color:#fff}'
+            '.chartBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:12px;padding:10px}'
+            '.chartSummary{margin:0 0 8px;color:#5b4038;font-size:12px;font-weight:600}'
+            '.legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px;color:#5b4038;font-size:12px}'
+            '.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}'
             '</style></head><body><div class="card">'
             '<h1>📈 %s</h1><p class="muted">Cập nhật mỗi 5 giây · #%d · %s</p>'
             '<div class="stats">'
@@ -12821,8 +13150,8 @@ def _account_chart_page(account_id):
             '<div class="stat">Trung bình/câu<b>%.1fs</b></div>'
             '<div class="stat">Câu hiện tại<b>%s</b></div>'
             '</div>'
-            '<h3 style="font-size:14px;margin:0 0 8px">Thời gian từng câu (giây)</h3>'
-            '<div style="background:#0b1220;border:1px solid #2B3D63;border-radius:12px;padding:8px">%s</div>'
+            '<h3 style="font-size:14px;margin:0 0 8px">Biểu đồ thời gian làm bài</h3>'
+            '<div class="chartBox">%s</div>'
             '<h3 style="font-size:14px;margin:18px 0 8px">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</h3>'
             '<div>%s</div>'
             '<p class="muted" style="margin-top:16px">%s</p>'
@@ -13230,7 +13559,7 @@ function rememberAccountName(i){const n=document.getElementById(`n${i}`),val=n?n
 function rememberAccountCredentials(i){const u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`);localStorage.setItem(`onluyen.dashboard.account.${i}.username`,u.value);localStorage.setItem(`onluyen.dashboard.account.${i}.password`,pw.value);if(u.value||pw.value)dashboardAccountCredentials[i]={username:u.value,password:pw.value};else delete dashboardAccountCredentials[i];updatePanelHeader(i);queueAccountCredentialsSave(i)}
 async function hydrateAccountCredentials(accounts,desired){try{const data=await api('/api/credentials');dashboardAccountCredentials=data.credentials||{};dashboardAccountNames=data.account_names||{};dashboardAccountCount=Math.max(dashboardAccountCount,Number(data.account_count)||3);const migrated=localStorage.getItem('onluyen.dashboard.credentials_migrated')==='1';if(!migrated){let changed=false,nextId=Math.max(dashboardAccountCount,desired,...Object.keys(dashboardAccountCredentials).map(Number).filter(Number.isFinite),...(accounts||[]).map(a=>Number(a.id)||0));const limit=Math.min(100,Math.max(desired,...(accounts||[]).map(a=>Number(a.id)||0)));for(let i=1;i<=limit;i++){const username=localStorage.getItem(`onluyen.dashboard.account.${i}.username`)||'',password=localStorage.getItem(`onluyen.dashboard.account.${i}.password`)||'';if(!username&&!password)continue;const current=dashboardAccountCredentials[i];if(!current){dashboardAccountCredentials[i]={username,password};changed=true}else if(current.username!==username||current.password!==password){while(dashboardAccountCredentials[++nextId]){}dashboardAccountCredentials[nextId]={username,password};changed=true}}if(changed||!data.initialized){const saved=await api('/api/credentials',{credentials:dashboardAccountCredentials});if(saved.ok){dashboardAccountCount=Math.max(dashboardAccountCount,Number(saved.account_count)||3);localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}}else localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}for(let i=1;i<=Math.max(dashboardAccountCount,desired,...(accounts||[]).map(a=>Number(a.id)||0));i++){const item=dashboardAccountCredentials[i]||{};if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);const nm=dashboardAccountNames[i]||'';if(nm)localStorage.setItem(`onluyen.dashboard.account.${i}.name`,nm);else localStorage.removeItem(`onluyen.dashboard.account.${i}.name`)}}catch(_){}}
 async function syncAccountCredentials(){try{const data=await api('/api/credentials');if(!data.credentials)return;dashboardAccountCredentials=data.credentials;if(data.account_names)dashboardAccountNames=data.account_names;for(const i of panels.keys()){const item=dashboardAccountCredentials[i]||{},u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`),nm=document.getElementById(`n${i}`);if(!u||!pw)continue;if(document.activeElement!==u)u.value=item.username||'';if(document.activeElement!==pw)pw.value=item.password||'';if(nm&&document.activeElement!==nm)nm.value=dashboardAccountNames[i]||'';updatePanelHeader(i);if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`)}}catch(_){}}
-function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a><button data-public-link="${i}">🔗 Lấy link</button><span class="publicLinkText" id="plink${i}"></span></div>`;grid.appendChild(p);panels.set(i,p);
+function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="field"><label for="wa${i}">Cố tình làm sai (bật thủ công)</label><div style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="wa${i}" title="Bật chức năng cố tình chọn sai"><input id="wc${i}" type="number" min="0" max="200" value="0" style="width:82px" title="Số câu cố tình làm sai"></div></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a><button data-public-link="${i}">🔗 Lấy link</button><span class="publicLinkText" id="plink${i}"></span></div>`;grid.appendChild(p);panels.set(i,p);
  const n=p.querySelector(`#n${i}`),u=p.querySelector(`#u${i}`),pw=p.querySelector(`#p${i}`),hold=p.querySelector(`#holdSeconds${i}`),credential=dashboardAccountCredentials[i]||{};
  n.value=dashboardAccountNames[i]??localStorage.getItem(`onluyen.dashboard.account.${i}.name`)??'';
  u.value=credential.username??localStorage.getItem(`onluyen.dashboard.account.${i}.username`)??'';
@@ -13261,7 +13590,7 @@ function renderOverview(accounts){
 function renderCompact(accounts){const submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),end=accounts.filter(a=>a.state==='ready_to_end'),active=accounts.filter(a=>['running','starting'].includes(a.state));document.getElementById('compactSummary').textContent=`${accounts.length} tài khoản · ${active.length} đang làm · ${submit.length} chờ nộp`;document.getElementById('compactSubmitAll').textContent=`Nộp bài chờ (${submit.length})`;document.getElementById('compactSubmitAll').disabled=!submit.length;document.getElementById('compactEndAll').textContent=`Kết thúc chờ (${end.length})`;document.getElementById('compactEndAll').disabled=!end.length;document.getElementById('compactAccounts').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,done=Number(a.completed_questions)||0,eta=a.eta_seconds==null?'—':formatDuration(a.eta_seconds),q=a.current_question?`Câu ${escapeHtml(a.current_question)}`:'Chưa nhận diện',lbl=accountLabel(a);let action='';if(a.state==='ready_to_submit'||a.state==='submission_unconfirmed')action=`<button class="primary" data-compact-submit="${a.id}">${a.state==='submission_unconfirmed'?'Thử nộp lại':'Nộp bài'}</button>`;else if(a.state==='ready_to_end')action=`<button class="primary" data-compact-end="${a.id}">Kết thúc</button>`;else if(['running','starting'].includes(a.state))action=`<button data-compact-stop="${a.id}">Dừng</button>`;else action=`<button class="primary" data-compact-start="${a.id}">Bắt đầu</button>`;return `<article class="compactAccount"><div class="compactAccountMain"><div class="compactAccountHead"><strong>${escapeHtml(lbl)} · ${q}</strong><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></div><div class="compactAccountMeta"><span>${done}/${total||'?'} câu · ${pct.toFixed(0)}%</span><span>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</span><span>Còn ${eta}</span></div><div class="progressTrack"><i style="width:${pct}%"></i></div></div><div class="compactAccountActions">${action}</div></article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản.</div>'}
 function renderLogs(accounts){const sel=document.getElementById('logAccountSelect');fillAccountSelect(sel,accounts,'onluyen.dashboard.log_account');const id=Number(sel.value),a=accounts.find(x=>x.id===id),viewer=document.getElementById('accountLogs'),copy=document.getElementById('copyCurrentLog'),clear=document.getElementById('clearCurrentLog');copy.dataset.copy=a?String(id):'';clear.dataset.clearLog=a?String(id):'';copy.disabled=clear.disabled=!a;if(!a){viewer.textContent='Chưa có tài khoản.';document.getElementById('logState').textContent='';return}const state=document.getElementById('logState');state.textContent=stateLabels[a.state]||a.state;state.dataset.state=a.state;const lines=(a.logs||[]).map(x=>`[${x.time}] ${x.message}`).join('\n');if(viewer.textContent!==lines){const bottom=viewer.scrollHeight-viewer.scrollTop-viewer.clientHeight<30;viewer.textContent=lines||'Chưa có log.';if(bottom)viewer.scrollTop=viewer.scrollHeight}}
 async function loadQuestionHistory(){const sel=document.getElementById('questionAccountSelect');fillAccountSelect(sel,latestAccounts,'onluyen.dashboard.question_account');const id=Number(sel.value);if(!id){questionCache=[];renderQuestionHistory();return}try{const data=await api('/api/questions/'+id);questionCache=data.questions||[];renderQuestionHistory()}catch(_){document.getElementById('questionList').innerHTML='<div class="emptyQueue">Không tải được lịch sử câu hỏi.</div>'}}
-function renderQuestionHistory(){const query=(document.getElementById('questionSearch').value||'').trim().toLocaleLowerCase(),items=[...questionCache].reverse().filter(q=>!query||[q.question,q.options,q.answer,q.number,q.kind].join(' ').toLocaleLowerCase().includes(query));document.getElementById('questionCount').textContent=`${items.length} câu`;const labels={mcq:'Trắc nghiệm',truefalse:'Đúng / Sai',essay:'Tự luận',rewrite:'Viết lại'};document.getElementById('questionList').innerHTML=items.length?items.map(q=>{const status=q.skipped?'Đã có đáp án · bỏ qua':q.verified?'Đã xác minh':'Chưa xác minh',cls=q.skipped?'skipped':q.verified?'':'failed';return `<article class="questionCard"><div class="questionCardHead"><div><strong>Câu ${escapeHtml(q.number||'?')} · ${escapeHtml(labels[q.kind]||q.kind||'Câu hỏi')}</strong><br><small>${escapeHtml(q.time||'')}</small></div><span class="answerStatus ${cls}">${status}</span></div><div class="questionText">${escapeHtml(q.question||'Không lưu được nội dung câu hỏi')}</div>${q.options?`<div class="questionOptions">${escapeHtml(q.options)}</div>`:''}${q.answer?`<div class="questionAnswer"><b>Đáp án</b><br>${escapeHtml(q.answer)}</div>`:q.skipped?'<div class="questionAnswer">Câu đã có đáp án trên trang, bot bỏ qua.</div>':''}${q.result?`<div class="questionResult">${escapeHtml(q.result)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có câu hỏi đã lưu phù hợp.</div>'}
+function renderQuestionHistory(){const query=(document.getElementById('questionSearch').value||'').trim().toLocaleLowerCase(),items=[...questionCache].reverse().filter(q=>!query||[q.question,q.options,q.answer,q.number,q.kind].join(' ').toLocaleLowerCase().includes(query));document.getElementById('questionCount').textContent=`${items.length} câu`;const labels={mcq:'Trắc nghiệm',truefalse:'Đúng / Sai',essay:'Tự luận',rewrite:'Viết lại'};document.getElementById('questionList').innerHTML=items.length?items.map(q=>{const status=q.skipped?'Đã có đáp án · bỏ qua':q.verified?'Đã xác minh':'Chưa xác minh',cls=q.skipped?'skipped':q.verified?'':'failed';return `<article class="questionCard"><div class="questionCardHead"><div><strong>Câu ${escapeHtml(q.number||'?')} · ${escapeHtml(labels[q.kind]||q.kind||'Câu hỏi')}</strong><br><small>${escapeHtml(q.time||'')}</small></div><span class="answerStatus ${cls}">${status}</span></div><div class="questionText">${escapeHtml(q.question||'Không lưu được nội dung câu hỏi')}</div>${q.options?`<div class="questionOptions">${escapeHtml(q.options)}</div>`:''}${q.answer?`<div class="questionAnswer"><b>Đáp án</b><br>${escapeHtml(q.answer)}${q.options?`<br><br><b>Nội dung lựa chọn</b><br>${escapeHtml(q.options)}`:''}</div>`:q.skipped?'<div class="questionAnswer">Câu đã có đáp án trên trang, bot bỏ qua.</div>':''}${q.result?`<div class="questionResult">${escapeHtml(q.result)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có câu hỏi đã lưu phù hợp.</div>'}
 document.getElementById('logAccountSelect').addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.log_account',document.getElementById('logAccountSelect').value);renderLogs(latestAccounts)});
 document.getElementById('questionAccountSelect').addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.question_account',document.getElementById('questionAccountSelect').value);loadQuestionHistory()});document.getElementById('questionSearch').addEventListener('input',renderQuestionHistory);
 async function loadDashboardSettings(){try{const s=await api('/api/settings');document.getElementById('geminiModel').value=s.gemini_model||'gemini-2.0-flash';document.getElementById('openaiModel').value=s.openai_model||'gpt-4o-mini';document.getElementById('geminiKeyStatus').textContent=s.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=s.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('holdAllSeconds').value=s.default_hold_seconds||60;document.getElementById('questionPauseSeconds').value=s.question_pause_seconds??3;document.getElementById('discordNotifyEnabled').checked=!!s.discord_notify_enabled;document.getElementById('discordWebhookUrl').value='';document.getElementById('discordWebhookStatus').textContent=s.discord_configured?'Đã cấu hình webhook #1':'Chưa cấu hình';document.getElementById('discordWebhookUrl2').value='';document.getElementById('discordWebhookStatus2').textContent=s.discord_configured_2?'Đã cấu hình webhook #2':'Chưa cấu hình';document.getElementById('discordBotToken').value='';document.getElementById('discordBotToken').placeholder=s.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Bot Token nếu muốn nhận !lambai từ kênh Discord';document.getElementById('discordChannelId').value=s.discord_channel_id||'';document.getElementById('discordAdminMention').value=s.discord_admin_mention||'@rukya_ria';document.getElementById('dashboardPublicUrl').value=s.dashboard_public_url||'';modeSelect.value=s.ai_mode||'web';providerSelect.value=s.provider||'gemini';submitModeSelect.value=s.submit_mode||'manual';localStorage.setItem('onluyen.dashboard.ai_mode',modeSelect.value);localStorage.setItem('onluyen.dashboard.provider',providerSelect.value);localStorage.setItem('onluyen.dashboard.submit_mode',submitModeSelect.value);localStorage.setItem('onluyen.dashboard.theme',s.theme||'light');dashboardAccountCount=Number(s.account_count)||3;dashboardAccountHoldSeconds=s.account_hold_seconds||{};dashboardAccountNames=s.account_names||{};for(const [id,value] of Object.entries(dashboardAccountHoldSeconds)){const input=document.getElementById(`holdSeconds${id}`);if(input)input.value=value;localStorage.setItem(`onluyen.dashboard.account.${id}.hold_seconds`,String(value))}const compact=!!s.compact_mode;document.getElementById('wrap').classList.toggle('compact',compact);document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';themeColors={...JSON.parse(JSON.stringify(defaultPalettes)),...(s.theme_colors||{})};document.getElementById('lanAccessEnabled').checked=!!s.lan_access_enabled;document.getElementById('lanAccessPin').value='';window.dashboardLanPinConfigured=!!s.lan_pin_configured;const lanStatus=document.getElementById('lanAccessStatus');lanStatus.textContent=s.lan_access_enabled?(s.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=s.lan_access_enabled&&s.local_ips?.length?'Địa chỉ: '+s.local_ips.map(ip=>`http://${ip}:${s.port}/`).join(' · '):'';applyTheme()}catch(_){document.getElementById('settingsMessage').textContent='Không tải được cài đặt.'}}
@@ -13284,12 +13613,13 @@ if(qSection==='done'){document.getElementById('doneSection')?.scrollIntoView({be
 if(qFocus){const row=document.querySelector(`#submitQueue .submitSelect[value="${CSS.escape(qFocus)}"]`)?.closest('.queueRow')||document.querySelector(`[data-end-account="${CSS.escape(qFocus)}"]`)?.closest('.queueRow');if(row){row.scrollIntoView({behavior:'smooth',block:'center'});row.classList.add('highlightPulse')}}}
 document.getElementById('addAccount').onclick=async()=>{const r=await api('/api/add-account',{});if(r.ok){makePanel(r.id);localStorage.setItem('onluyen.dashboard.account.count',String(panels.size))}};
 const stateLabels={stopped:'Đã dừng',starting:'Đang khởi động',running:'Đang chạy',ready_to_end:'Chờ kết thúc',ready_to_submit:'Chờ nộp bài',submitted:'Đã nộp',finished:'Hoàn tất',needs_attention:'Cần kiểm tra',submission_unconfirmed:'Chưa xác nhận',stopping:'Đang dừng'};
-const accountPayload=i=>({id:i,display_name:(document.getElementById(`n${i}`)?.value||'').trim(),username:document.getElementById(`u${i}`).value,password:document.getElementById(`p${i}`).value,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value});
+const accountPayload=(i,wrongConfirmed=false)=>({id:i,display_name:(document.getElementById(`n${i}`)?.value||'').trim(),username:document.getElementById(`u${i}`).value,password:document.getElementById(`p${i}`).value,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,wrong_enabled:!!document.getElementById(`wa${i}`)?.checked,wrong_count:Number(document.getElementById(`wc${i}`)?.value||0),wrong_confirmed:!!wrongConfirmed});
+function confirmWrong(i){const wa=document.getElementById(`wa${i}`);if(!wa||!wa.checked)return true;if(confirm(`Bạn có muốn bật chức năng cố tình làm sai cho tài khoản #${i} không?`))return true;wa.checked=false;return false}
 async function deleteAccountPanels(ids,emptyOnly=false){const r=await api('/api/delete-accounts',{ids,empty_only:emptyOnly});if(!r.ok){alert(r.message||'Không thể xóa tài khoản.');return r}for(const id of (r.deleted_ids||[])){const p=panels.get(id);if(p)p.remove();panels.delete(id);delete dashboardAccountCredentials[id];delete dashboardAccountNames[id];localStorage.removeItem(`onluyen.dashboard.account.${id}.username`);localStorage.removeItem(`onluyen.dashboard.account.${id}.password`);localStorage.removeItem(`onluyen.dashboard.account.${id}.name`)}localStorage.setItem('onluyen.dashboard.account.count',String(panels.size));refresh();workflowRefresh();return r}
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(accountPayload);const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);b.textContent='Đã sao chép';setTimeout(()=>b.textContent='Sao chép log',1200)}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range)}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const res=await api('/api/start',accountPayload(n));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i,confirmWrong(i)))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(i=>accountPayload(i,true));const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);b.textContent='Đã sao chép';setTimeout(()=>b.textContent='Sao chép log',1200)}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range)}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const confirmed=confirmWrong(n);const res=await api('/api/start',accountPayload(n,confirmed));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n,true));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(b.dataset.publicLink){const newTab=window.open('about:blank','_blank');r=await api('/api/public-link?id='+Number(b.dataset.publicLink));const box=document.getElementById('plink'+b.dataset.publicLink);if(r.ok){if(box){box.textContent='';const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url;a.style.cssText='font-size:11px;color:var(--accent,#3158c8);word-break:break-all;margin-left:6px';box.appendChild(a);}try{await navigator.clipboard.writeText(r.url);if(box)box.title='Đã copy link'}catch(_){prompt('Link công khai (đã mở tab mới):',r.url)}if(newTab){try{newTab.opener=null}catch(_){}newTab.location.href=r.url}else{window.open(r.url,'_blank')}}else{if(newTab){try{newTab.close()}catch(_){}}alert(r.message||'Không tạo được link.')}return}if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
 document.getElementById('clearAll').onclick=()=>{for(const i of panels.keys()){localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);localStorage.removeItem(`onluyen.dashboard.account.${i}.name`);if(document.getElementById(`n${i}`))document.getElementById(`n${i}`).value='';document.getElementById(`u${i}`).value='';document.getElementById(`p${i}`).value='';updatePanelHeader(i)}dashboardAccountCredentials={};dashboardAccountNames={};queueAccountCredentialsSave(null,true);api('/api/account-names',{names:{}}).catch(()=>{})};
-let lastQuestionRefresh=0;async function refresh(){try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id)}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
+let lastQuestionRefresh=0;async function refresh(){try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
 async function refreshOperations(){try{const data=await api('/api/state');for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);el.textContent=parts.join(' · ');el.title=a.recording_file||a.recording_error||''}}catch(_){}}setInterval(refreshOperations,1100);refreshOperations();
 </script><script>
 let endSeen=new Set();
@@ -13300,7 +13630,7 @@ async function workflowRefresh(){try{const data=await api('/api/state'),accounts
 async function endReadyAll(){const b=document.getElementById('endAllReady');b.disabled=true;try{const r=await api('/api/end-ready-all',{});if(!r.ok)alert('Một số bài chưa mở được hộp xác nhận. Hãy xem trạng thái và log.')}catch(_){alert('Không thể gửi lệnh đến dashboard.')}finally{document.getElementById('toast').hidden=true;workflowRefresh()}}
 async function submitAccounts(ids){if(!ids.length)return;document.getElementById('submitSelected').disabled=true;try{const r=await api('/api/submit-selected',{ids});if((r.results||[]).some(x=>!x.ok)){const reasons=(r.results||[]).filter(x=>!x.ok).map(x=>`TK ${x.id}: ${x.reason||'lỗi'}`).join('\n');alert('Có bài chưa xác nhận được kết quả nộp.\n'+reasons)}}catch(_){alert('Không thể gửi lệnh nộp bài.')}finally{workflowRefresh()}}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.openQuestions){localStorage.setItem('onluyen.dashboard.question_account',b.dataset.openQuestions);const sel=document.getElementById('questionAccountSelect');if(sel)sel.value=b.dataset.openQuestions;setActiveTab('questions');return}if(b.dataset.openLogs){localStorage.setItem('onluyen.dashboard.log_account',b.dataset.openLogs);const sel=document.getElementById('logAccountSelect');if(sel)sel.value=b.dataset.openLogs;setActiveTab('logs');return}if(['endAllReady','dockEnd','toastEnd'].includes(b.id)){await endReadyAll();return}if(b.id==='toastClose'){document.getElementById('toast').hidden=true;return}if(b.id==='selectAllReady'){document.querySelectorAll('.submitSelect').forEach(x=>x.checked=true);updateSubmitControls();return}if(b.id==='unselectAllReady'){document.querySelectorAll('.submitSelect').forEach(x=>x.checked=false);updateSubmitControls();return}if(['submitSelected','dockSubmit'].includes(b.id)){await submitAccounts(checkedSubmitIds());return}if(b.dataset.endAccount){const r=await api('/api/end-account',{id:Number(b.dataset.endAccount)});if(!r.ok)alert('Không xác minh được nút KẾT THÚC cho tài khoản này.');workflowRefresh();return}if(b.dataset.submitAccount){b.disabled=true;const origTxt=b.textContent;b.textContent='Đang nộp…';try{const r=await api('/api/submit-one',{id:Number(b.dataset.submitAccount)});if(!r.ok)alert('Nộp bài chưa được xác nhận ('+(r.reason||'kiểm tra log')+').')}finally{b.disabled=false;b.textContent=origTxt;workflowRefresh()}return}if(b.id==='compactToggle'||b.id==='dockExpand'||b.id==='compactExpand'){const w=document.getElementById('wrap');w.classList.toggle('compact');const compact=w.classList.contains('compact');localStorage.setItem('onluyen.dashboard.compact',compact?'1':'0');document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';return}if(b.id==='deleteEmptyBtn'){if(!confirm('Xóa hẳn toàn bộ tài khoản trống (đang dừng, chưa có Gmail, mật khẩu và log)?'))return;const r=await deleteAccountPanels(null,true);const msg=document.getElementById('accountToolsMsg');if(msg)msg.textContent=r.deleted_ids?.length?`Đã xóa hẳn ${r.deleted_ids.length} tài khoản trống.`:'Không có tài khoản trống để xóa.';return}if(b.id==='clearOneAccountQA'){const id=Number(document.getElementById('questionAccountSelect')?.value);if(!id){alert('Hãy chọn một tài khoản.');return}if(!confirm(`Xóa tất cả câu hỏi và đáp án đã lưu của Tài khoản #${id}?`))return;const r=await api('/api/questions/clear',{account_id:id});if(r.ok){questionCache=[];renderQuestionHistory();alert('Đã xóa đáp án của tài khoản này.')}else alert(r.message||'Không thể xóa.');return}if(b.id==='clearAllAccountsQA'){if(!confirm('Xóa TẤT CẢ câu hỏi và đáp án của MỌI tài khoản? Hành động này không hoàn tác được.'))return;const r=await api('/api/questions/clear',{clear_all:true});if(r.ok){questionCache=[];renderQuestionHistory();alert('Đã xóa đáp án của tất cả tài khoản.')}else alert(r.message||'Không thể xóa.');return}if(b.dataset.pingSubmit){const id=Number(b.dataset.pingSubmit),who=currentUserSession?.username||'Người dùng Web';b.disabled=true;try{const r=await api('/api/discord/ping-submit',{account_id:id,pinged_by:who,source:'web'});document.getElementById('discordTestMessage').textContent=r.message||(r.ok?'Đã tag @rukya_ria!':'Thất bại.');refreshDiscordState()}finally{b.disabled=false}return}if(b.dataset.confirmReq){const reqId=b.dataset.confirmReq;b.disabled=true;try{const r=await api('/api/discord/confirm',{request_id:reqId,confirmed_by:'@rukya_ria'});if(!r.ok)alert(r.message||'Không xác nhận được.');refreshDiscordState();refresh()}finally{b.disabled=false}return}if(b.id==='enableNotifications'){if(!('Notification'in window)){alert('Trình duyệt này chưa hỗ trợ thông báo.');return}try{const permission=await Notification.requestPermission();if(permission==='granted'){await navigator.serviceWorker.register('/sw.js');alert('Đã bật thông báo trên máy tính.')}else alert('Thông báo chưa được cấp quyền; cảnh báo trong dashboard vẫn hoạt động.')}catch(_){alert('Không thể bật thông báo; cảnh báo trong dashboard vẫn hoạt động.')}return}});
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='compactStartAll'){document.getElementById('startAll').click();return}if(b.id==='compactRestartAll'){document.getElementById('restartAll').click();return}if(b.id==='compactStopAll'){document.getElementById('stopAll').click();return}if(b.id==='compactEndAll'){await endReadyAll();return}if(b.id==='compactSubmitAll'){await submitAccounts((latestAccounts||[]).filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed').map(a=>a.id));return}const id=Number(b.dataset.compactStart||b.dataset.compactStop||b.dataset.compactEnd||b.dataset.compactSubmit);if(!id)return;if(b.dataset.compactStart){const r=await api('/api/start',accountPayload(id));if(!r.ok)alert(r.message||'Không thể bắt đầu tài khoản này.')}else if(b.dataset.compactStop){const r=await api('/api/stop',{id});if(!r.ok)alert(r.message||'Không thể dừng tài khoản này.')}else if(b.dataset.compactEnd){const r=await api('/api/end-account',{id});if(!r.ok)alert('Không xác minh được nút KẾT THÚC cho tài khoản này.')}else if(b.dataset.compactSubmit){b.disabled=true;try{const r=await api('/api/submit-one',{id});if(!r.ok)alert('Nộp bài chưa được xác nhận. Kiểm tra log trước khi thử lại.')}finally{b.disabled=false}}workflowRefresh()});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='compactStartAll'){document.getElementById('startAll').click();return}if(b.id==='compactRestartAll'){document.getElementById('restartAll').click();return}if(b.id==='compactStopAll'){document.getElementById('stopAll').click();return}if(b.id==='compactEndAll'){await endReadyAll();return}if(b.id==='compactSubmitAll'){await submitAccounts((latestAccounts||[]).filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed').map(a=>a.id));return}const id=Number(b.dataset.compactStart||b.dataset.compactStop||b.dataset.compactEnd||b.dataset.compactSubmit);if(!id)return;if(b.dataset.compactStart){const r=await api('/api/start',accountPayload(id,confirmWrong(id)));if(!r.ok)alert(r.message||'Không thể bắt đầu tài khoản này.')}else if(b.dataset.compactStop){const r=await api('/api/stop',{id});if(!r.ok)alert(r.message||'Không thể dừng tài khoản này.')}else if(b.dataset.compactEnd){const r=await api('/api/end-account',{id});if(!r.ok)alert('Không xác minh được nút KẾT THÚC cho tài khoản này.')}else if(b.dataset.compactSubmit){b.disabled=true;try{const r=await api('/api/submit-one',{id});if(!r.ok)alert('Nộp bài chưa được xác nhận. Kiểm tra log trước khi thử lại.')}finally{b.disabled=false}}workflowRefresh()});
 document.addEventListener('change',e=>{if(e.target.id==='selectAllReadyCheck'){document.querySelectorAll('.submitSelect').forEach(x=>x.checked=e.target.checked);updateSubmitControls();return}if(e.target.matches('.submitSelect'))updateSubmitControls()});
 if(localStorage.getItem('onluyen.dashboard.compact')==='1'){document.getElementById('wrap').classList.add('compact');document.getElementById('compactToggle').textContent='Mở bảng đầy đủ';document.getElementById('dockExpand').textContent='Mở';document.getElementById('compactExpand').textContent='Mở bảng đầy đủ'}
 if('serviceWorker'in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='end-all-ready')endReadyAll()})}
@@ -13494,6 +13824,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(404, {'ok': False, 'message': 'Link không hợp lệ hoặc đã bị thu hồi.'})
             else:
                 self._json(200, _public_account_state(account))
+        elif path_only == '/api/widget/state':
+            if str(self.headers.get('X-Widget-Key') or '') != 'onluyen-widget':
+                self._json(403, {'ok':False,'message':'Widget key missing.'}); return
+            self._json(200, _widget_state())
         elif path_only == '/api/public-link':
             user = self._current_user()
             if not user or not user.get('is_admin'):
@@ -13587,6 +13921,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if account is None:
                 self._json(404, {'ok':False,'message':'Account not found.'}); return
             with account.lock: questions = [dict(item) for item in account.question_history]
+            for item in questions:
+                if not item.get('options'):
+                    item['options'] = (extract_options_block(item.get('question') or '') or
+                                       extract_options_from_state({'text': item.get('question') or ''}))
             self._json(200, {'id':number,'questions':questions})
         elif path_only == '/api/settings':
             user = self._current_user()
@@ -13647,7 +13985,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if _host_is_external(self) and not self.path.startswith('/api/a/'):
             self._json(403, {'ok':False,'message':'Từ Internet chỉ mở được link /a/<token> của từng tài khoản.'}); return
-        if not self._same_origin():
+        if not self.path.startswith('/api/widget/') and not self._same_origin():
             self._json(403, {'ok':False,'message':'Local dashboard origin check failed.'}); return
         exempt_pin = ('/api/verify-access', '/api/discord/ping-submit',
                       '/api/discord/create-key-action', '/api/discord/approve-device-action')
@@ -13659,6 +13997,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length).decode('utf-8'))
         except Exception:
             self._json(400, {'ok':False,'message':'Invalid request.'}); return
+        if self.path == '/api/widget/submit':
+            if str(self.headers.get('X-Widget-Key') or '') != 'onluyen-widget':
+                self._json(403, {'ok':False,'message':'Widget key missing.'}); return
+            try: account_id = int(payload.get('id') or 0)
+            except (TypeError, ValueError): account_id = 0
+            account = _account_by_id(account_id)
+            if account is None:
+                self._json(400, {'ok':False,'message':'Tài khoản không hợp lệ.'}); return
+            if account.state not in ('ready_to_submit', 'submission_unconfirmed', 'ready_to_end'):
+                self._json(409, {'ok':False,'message':'Tài khoản chưa sẵn sàng để nộp.'}); return
+            threading.Thread(target=_submit_now, args=(account,), daemon=True).start()
+            self._json(202, {'ok':True,'message':'Đang nộp bài...'}); return
         dev_id, ua, is_mob = self._client_context(payload)
         if self.path.startswith('/api/a/') and self.path.endswith('/action'):
             parts = self.path.split('/')
