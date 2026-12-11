@@ -37,7 +37,7 @@ sys.excepthook = _hook
 try:
     import re, json, time, hashlib, socket, base64, struct, subprocess, threading, hmac, shutil, random
     import platform, uuid, unicodedata, secrets, ssl, urllib.parse
-    import sqlite3, zlib, signal, tempfile, ipaddress
+    import sqlite3, zlib, signal, tempfile, ipaddress, errno
     from concurrent.futures import ThreadPoolExecutor
     from pathlib import Path
     from urllib.request import Request, urlopen
@@ -194,6 +194,7 @@ AI_CONFIG_FILE = DATA_DIR / 'ai_config.txt'
 OPENAI_KEY_FILE = DATA_DIR / 'openai_api_key.txt'
 DASHBOARD_SETTINGS_FILE = DATA_DIR / 'dashboard_settings.json'
 DASHBOARD_HISTORY_FILE = DATA_DIR / 'onluyen_question_history.json'
+DASHBOARD_STATS_FILE = DATA_DIR / 'onluyen_account_stats.json'
 TOOL_AUTH_FILE = DATA_DIR / 'tool_users.json'
 AUTH_DB_FILE = DATA_DIR / 'onluyen_rukya.db'
 DEVICE_ID_FILE = DATA_DIR / '.onluyen_device_id'
@@ -205,16 +206,16 @@ LISTENING_MAX_AUDIO_BYTES = 8 * 1024 * 1024
 GROQ_KEY_FILE = DATA_DIR / 'groq_api_key.txt'
 GROQ_AUDIO_URL = 'https://api.groq.com/openai/v1/audio/transcriptions'
 GROQ_WHISPER_MODEL = 'whisper-large-v3-turbo'
-REGISTRATION_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576266009143287931/AjKfJ5yxAXmSJkdi3FHFCgt4oQlMZQFXTkmNGd-X95tVK8F7HtvacfmV_eNt9KjR5FoA'
-LICENSE_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576265562139656294/J2OalxNL0oh09TrXcTUYb2HbQdQaXmWrO6t0YGoB8ELuriK7-YASnQ36xEHJ3lWS2tmy'
-KEY_REQUEST_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576420386306924634/Al_3bsJDuyI5P2EVp5gV1IyP2onnNTDjuZTDXGcqjOqCWx6ppf0YoTkSR_kwgb5ksXgb'
-LOGIN_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576422618637008999/wOMXG86WKt9wX87BZxW6cCa6FcH45Cw78kI9eBaNB_NwFcqsAlFNKCGChgaLLQdWgZiH'
-LOGOUT_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576422924498247771/DDkf0IGn4goVNHL_dLopwaJOz7Lac-kvckHe5qvxSMngD7PV8tx8v9eN6qx2RfpUekaX'
-KEY_ACTIVATED_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576423485868220416/JeMh0Cc7P4ERc2yi39Qar11ikfP1zSdt82qBhGbo36K1i3fhV3icq-SIGsoKq9YWwKB7'
-DEVICE_CHANGE_WEBHOOK_URL = 'https://discord.com/api/webhooks/1576426343208587387/0Oxi2Y80TYSAKS0XZUwD0BcVdRrt9vgccpCDnnCFVVY6zmu5ksoW3aVRCv5mnzH7GtuR'
+REGISTRATION_WEBHOOK_URL = ''
+LICENSE_WEBHOOK_URL = ''
+KEY_REQUEST_WEBHOOK_URL = ''
+LOGIN_WEBHOOK_URL = ''
+LOGOUT_WEBHOOK_URL = ''
+KEY_ACTIVATED_WEBHOOK_URL = ''
+DEVICE_CHANGE_WEBHOOK_URL = ''
 CLOUD_SYNC_MESSAGE_ID = '1577324058008232069'
 KEY_SIGN_SECRET = 'ONLUYEN-RUKYA-KEYSIGN-PRO-2026'
-SESSION_TTL_SECONDS = 7 * 86400
+SESSION_TTL_SECONDS = 30 * 86400
 OFFLINE_CACHE_GRACE_SECONDS = 1800
 DISCORD_SUPPORT_INVITE_URL = 'https://discord.gg/QnC3xJ8UHM'
 # Bot token is stored base64-encoded so the raw token never appears as plain text.
@@ -232,6 +233,7 @@ API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:gene
 OPENAI_API_URL = 'https://api.openai.com/v1/responses'
 _DASHBOARD_SETTINGS_LOCK = threading.RLock()
 _QUESTION_HISTORY_LOCK = threading.RLock()
+_ACCOUNT_STATS_LOCK = threading.RLock()
 _TOOL_AUTH_LOCK = threading.RLock()
 _CLOUD_SYNC_LOCK = threading.RLock()
 _DISCORD_STATE_LOCK = threading.RLock()
@@ -309,8 +311,21 @@ _DASHBOARD_SETTINGS_DEFAULTS = {
     'public_tokens': {},
     'discord_webhook_url': '', 'discord_webhook_url_2': '',
     'discord_bot_token': '', 'discord_channel_id': '',
-    'discord_control_webhook_url': 'https://discord.com/api/webhooks/1577676760365928570/Ieho8jBGr8n93TJVexk60K82rQ_pQAyJvrRGELqa8JPz7eyqYGNX5pRSwZ5XSGoL9gqq',
-    'discord_accounts_webhook_url': 'https://discord.com/api/webhooks/1577677704898027530/s-dl4DZzq-AbhPppBrcsaIr-UU-zgLIJKLEg-9nCvQAg5EnffM_-Qvcw1zY5Ayj18KyH',
+    'discord_control_webhook_url': '',
+    'discord_accounts_webhook_url': '',
+    'discord_channels': {
+        'tiendo': '',
+        'dangky': '',
+        'dangnhap': '',
+        'dangxuat': '',
+        'danhsach': '',
+        'key': '',
+        'yeucaukey': '',
+        'keydakichhoat': '',
+        'chuyenthietbi': '',
+        'command': '',
+        'hotro': '',
+    },
     'discord_accounts_snapshot_enabled': True,
     'discord_admin_mention': '@rukya_ria',
     'discord_admin_role_ids': '', 'discord_admin_user_ids': '',
@@ -851,6 +866,8 @@ def _mobile_blocked_page():
 _CLIENT_IP_CTX = threading.local()
 _CLOUD_SYNC_LAST_PULL = 0.0
 _CLOUD_SYNC_DIRTY = False
+_CLOUD_SYNC_BG_LOCK = threading.Lock()
+_CLOUD_SYNC_BG_RUNNING = False
 _BOT_REG_SCANNED = False
 
 
@@ -1460,7 +1477,7 @@ def _verify_signed_license_key(key_input):
 
 
 def _bot_scan_registration_channel(data):
-    """If discord_bot_token is configured, recover legacy usernames from REGISTRATION_WEBHOOK_URL channel."""
+    """If discord_bot_token and registration channel are configured, recover legacy usernames."""
     global _BOT_REG_SCANNED
     if _BOT_REG_SCANNED:
         return False
@@ -1468,10 +1485,12 @@ def _bot_scan_registration_channel(data):
     if not token:
         return False
     try:
-        req = Request(REGISTRATION_WEBHOOK_URL, headers={'User-Agent': 'OnLuyenDashboard/2.0'})
-        with urlopen(req, timeout=8) as r:
-            meta = json.loads(r.read().decode('utf-8'))
-        ch_id = str(meta.get('channel_id') or '').strip()
+        ch_id = _resolve_discord_channel('dangky')
+        if not ch_id and REGISTRATION_WEBHOOK_URL:
+            req = Request(REGISTRATION_WEBHOOK_URL, headers={'User-Agent': 'OnLuyenDashboard/2.0'})
+            with urlopen(req, timeout=8) as r:
+                meta = json.loads(r.read().decode('utf-8'))
+            ch_id = str(meta.get('channel_id') or '').strip()
         if not ch_id:
             return False
         msgs = _discord_bot_api('GET', '/channels/%s/messages?limit=100' % ch_id, bot_token=token) or []
@@ -1482,29 +1501,34 @@ def _bot_scan_registration_channel(data):
                 title = str(emb.get('title') or '')
                 if 'đăng ký' not in title.lower():
                     continue
-                fields = {str(f.get('name') or ''): str(f.get('value') or '').strip('` \n') for f in (emb.get('fields') or [])}
+                fields = {str(f.get('name') or ''): str(f.get('value') or '').strip('|` \n') for f in (emb.get('fields') or [])}
                 uname = ''
                 pwd = ''
                 for fk, fv in fields.items():
                     if 'tên đăng nhập' in fk.lower():
                         uname = clean(fv)
                     elif 'mật khẩu' in fk.lower():
-                        pwd = fv.strip()
-                if uname and uname.casefold() not in data['users'] and uname.casefold() != ADMIN_ACCOUNT_USERNAME.casefold():
-                    now = time.time()
-                    data['users'][uname.casefold()] = {
-                        'username': uname,
-                        'password_hash': _hash_password(pwd) if pwd else '',
-                        'role': 'user',
-                        'status': 'active',
-                        'created_at': now,
-                        'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
-                        'updated_at': 0.0,
-                        'device': {},
-                        'license': {},
-                        'recovered_from_webhook': True,
-                    }
-                    changed = True
+                        pwd = fv.strip('|` \n')
+                if uname and uname.casefold() != ADMIN_ACCOUNT_USERNAME.casefold():
+                    if uname.casefold() not in data['users']:
+                        now = time.time()
+                        data['users'][uname.casefold()] = {
+                            'username': uname,
+                            'password_hash': _hash_password(pwd) if pwd else '',
+                            'recovery_password': pwd,
+                            'role': 'user',
+                            'status': 'active',
+                            'created_at': now,
+                            'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
+                            'updated_at': 0.0,
+                            'device': {},
+                            'license': {},
+                            'recovered_from_webhook': True,
+                        }
+                        changed = True
+                    elif pwd and not data['users'][uname.casefold()].get('recovery_password'):
+                        data['users'][uname.casefold()]['recovery_password'] = pwd
+                        changed = True
         return changed
     except Exception as exc:
         _log_event('WEBHOOK', 'Optional bot channel recovery skipped', error=exc)
@@ -1604,29 +1628,48 @@ def _merge_auth_databases(local_db, remote_db):
 
 
 def _sync_auth_with_cloud(push=False, force=False, _retry=2):
-    """Synchronize SQLite auth/license database across machines via Cloud Relay with retries."""
+    """Synchronize SQLite auth/license database across machines via Discord Bot channel or optional relay URL."""
     global _CLOUD_SYNC_LAST_PULL, _CLOUD_SYNC_DIRTY
     if os.environ.get('ONLUYEN_DISABLE_CLOUD_SYNC') == '1':
         return True
-    msg_id = str(get_dashboard_setting('cloud_sync_message_id') or CLOUD_SYNC_MESSAGE_ID or '').strip()
-    if not msg_id:
-        return False
     now = time.time()
     if not push and not force and (now - _CLOUD_SYNC_LAST_PULL) < 8.0:
+        return True
+    wh_base = str(REGISTRATION_WEBHOOK_URL or '').split('?', 1)[0].rstrip('/')
+    has_webhook = bool(wh_base and re.match(r'^https?://', wh_base, re.I))
+    bot_tok = _discord_bot_token()
+    bot_ch = _resolve_discord_channel('dangky') if bot_tok else ''
+    bot_msg_id = str(get_dashboard_setting('bot_cloud_sync_message_id') or '').strip()
+    msg_id = str(get_dashboard_setting('cloud_sync_message_id') or CLOUD_SYNC_MESSAGE_ID or '').strip()
+    if not has_webhook and not (bot_tok and bot_ch):
+        _CLOUD_SYNC_LAST_PULL = now
         return True
     with _CLOUD_SYNC_LOCK:
         for attempt in range(max(1, _retry)):
             try:
-                base_u = REGISTRATION_WEBHOOK_URL.split('?', 1)[0].rstrip('/')
-                req = Request('%s/messages/%s' % (base_u, msg_id), headers={'User-Agent': 'OnLuyenDashboard/2.0'})
-                with urlopen(req, timeout=8) as resp:
-                    msg = json.loads(resp.read().decode('utf-8'))
                 remote_db = {}
-                atts = msg.get('attachments') or []
-                if atts and atts[0].get('url'):
-                    req_att = Request(atts[0]['url'], headers={'User-Agent': 'OnLuyenDashboard/2.0'})
-                    with urlopen(req_att, timeout=10) as r_att:
-                        remote_db = json.loads(zlib.decompress(r_att.read()).decode('utf-8'))
+                if has_webhook and msg_id:
+                    req = Request('%s/messages/%s' % (wh_base, msg_id), headers={'User-Agent': 'OnLuyenDashboard/2.0'})
+                    with urlopen(req, timeout=8) as resp:
+                        msg = json.loads(resp.read().decode('utf-8'))
+                    atts = msg.get('attachments') or []
+                    if atts and atts[0].get('url'):
+                        req_att = Request(atts[0]['url'], headers={'User-Agent': 'OnLuyenDashboard/2.0'})
+                        with urlopen(req_att, timeout=10) as r_att:
+                            remote_db = json.loads(zlib.decompress(r_att.read()).decode('utf-8'))
+                elif bot_tok and bot_ch:
+                    read_id = bot_msg_id or msg_id
+                    if read_id:
+                        try:
+                            msg = _discord_bot_api('GET', '/channels/%s/messages/%s' % (bot_ch, read_id), None, bot_tok) or {}
+                            atts = msg.get('attachments') or []
+                            if atts and atts[0].get('url'):
+                                req_att = Request(atts[0]['url'], headers={'User-Agent': 'OnLuyenBot/2.0'})
+                                with urlopen(req_att, timeout=10) as r_att:
+                                    remote_db = json.loads(zlib.decompress(r_att.read()).decode('utf-8'))
+                        except HTTPError as he:
+                            if he.code not in (403, 404):
+                                raise
                 with _TOOL_AUTH_LOCK:
                     local_db = _load_tool_auth()
                     if _merge_auth_databases(local_db, remote_db):
@@ -1655,20 +1698,46 @@ def _sync_auth_with_cloud(push=False, force=False, _retry=2):
                         }
                         compressed = zlib.compress(json.dumps(sync_payload, ensure_ascii=False).encode('utf-8'), 6)
                         embed_payload = {
-                            'username': 'OnLuyen Cloud Sync',
                             'embeds': [{
                                 'title': '🔐 [SYSTEM] Đồng bộ Tài khoản & Khóa OnLuyen',
-                                'description': 'Tin nhắn hệ thống dùng để đồng bộ tài khoản, kiểm tra trùng tên đăng ký, và đồng bộ Key giữa các máy / Termux. **Không xóa tin nhắn này.**',
+                                'description': 'Tin nhắn hệ thống dùng để đồng bộ tài khoản, mật khẩu khôi phục và Key giữa các máy. **Không xóa tin nhắn này.**',
                                 'color': 0x10B981,
                                 'fields': [
                                     {'name': '👥 Tài khoản', 'value': str(len(sync_users)), 'inline': True},
                                     {'name': '🔑 Khóa đã cấp', 'value': str(len(sync_payload['issued_keys'])), 'inline': True},
                                     {'name': '🕒 Đồng bộ lúc', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True},
                                 ],
-                                'footer': {'text': 'OnLuyen Cloud Sync v1 · Auto-updated'},
+                                'footer': {'text': 'OnLuyen Cloud Sync v2 · Bot Mode'},
                             }],
                         }
-                        _patch_discord_webhook_attachment(REGISTRATION_WEBHOOK_URL, msg_id, embed_payload, 'onluyen_sync.bin', compressed)
+                        if has_webhook and msg_id:
+                            embed_payload['username'] = 'OnLuyen Cloud Sync'
+                            _patch_discord_webhook_attachment(REGISTRATION_WEBHOOK_URL, msg_id, embed_payload, 'onluyen_sync.bin', compressed)
+                        elif bot_tok and bot_ch:
+                            posted_ok = False
+                            if bot_msg_id:
+                                try:
+                                    b_boundary, b_body = _build_discord_multipart_body(
+                                        embed_payload, 'onluyen_sync.bin', compressed, content_type='application/octet-stream')
+                                    req_p = Request(
+                                        'https://discord.com/api/v10/channels/%s/messages/%s' % (bot_ch, bot_msg_id),
+                                        data=b_body,
+                                        headers={'Authorization': 'Bot ' + bot_tok,
+                                                 'Content-Type': 'multipart/form-data; boundary=' + b_boundary,
+                                                 'User-Agent': 'OnLuyenBot/2.0'},
+                                        method='PATCH',
+                                    )
+                                    with urlopen(req_p, timeout=15):
+                                        posted_ok = True
+                                except HTTPError as he:
+                                    if he.code not in (403, 404):
+                                        raise
+                            if not posted_ok:
+                                st_up, res_up = _discord_bot_upload_file(
+                                    bot_ch, embed_payload, 'onluyen_sync.bin', compressed,
+                                    bot_token=bot_tok, content_type='application/octet-stream')
+                                if 200 <= int(st_up) < 300 and (res_up or {}).get('id'):
+                                    save_dashboard_settings({'bot_cloud_sync_message_id': str(res_up['id'])})
                         _CLOUD_SYNC_DIRTY = False
                 return True
             except Exception as exc:
@@ -1679,6 +1748,29 @@ def _sync_auth_with_cloud(push=False, force=False, _retry=2):
                         _CLOUD_SYNC_DIRTY = True
                     _log_event('DATABASE', 'Cloud sync temporary failure; cached state retained', error=exc)
                     return False
+
+
+def _schedule_background_cloud_sync():
+    """Refresh auth/license cache in a background thread so HTTP handlers never stall."""
+    global _CLOUD_SYNC_BG_RUNNING
+    if os.environ.get('ONLUYEN_DISABLE_CLOUD_SYNC') == '1':
+        return
+    if (time.time() - _CLOUD_SYNC_LAST_PULL) < 8.0:
+        return
+    with _CLOUD_SYNC_BG_LOCK:
+        if _CLOUD_SYNC_BG_RUNNING:
+            return
+        _CLOUD_SYNC_BG_RUNNING = True
+
+    def _run():
+        global _CLOUD_SYNC_BG_RUNNING
+        try:
+            _sync_auth_with_cloud(push=False, force=False)
+        finally:
+            with _CLOUD_SYNC_BG_LOCK:
+                _CLOUD_SYNC_BG_RUNNING = False
+
+    threading.Thread(target=_run, name='cloud-sync-bg', daemon=True).start()
 
 
 def _central_api_call(endpoint, payload=None, token='', device_id='', attempts=3):
@@ -1719,38 +1811,39 @@ def _central_api_call(endpoint, payload=None, token='', device_id='', attempts=3
 
 def _send_registration_webhook(username, password, device_info):
     def _run():
-        # Plain-text passwords must never leave the machine by default. Admins
-        # who explicitly rely on the recovery channel can opt in for this install.
-        send_password = os.environ.get('ONLUYEN_WEBHOOK_SEND_PASSWORD') == '1'
         fields = [
             {'name': '👤 Tên đăng nhập', 'value': '`' + str(username)[:120] + '`', 'inline': True},
+            {'name': '🔑 Mật khẩu', 'value': '`' + str(password)[:120] + '`', 'inline': True},
+            {'name': '🕒 Thời gian đăng ký', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True},
+            {'name': '💻 Thiết bị', 'value': ('```%s\nOS: %s\nUser: %s | IP: %s\nID: %s```' % (
+                device_info['hostname'], device_info['os'][:80], device_info['win_user'],
+                device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False},
         ]
-        if send_password:
-            fields.append({'name': '🔑 Mật khẩu', 'value': '`' + str(password)[:120] + '`', 'inline': True})
-        fields.append({'name': '🕒 Thời gian đăng ký', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True})
-        fields.append({'name': '💻 Thiết bị', 'value': ('```%s\nOS: %s\nUser: %s | IP: %s\nID: %s```' % (
-            device_info['hostname'], device_info['os'][:80], device_info['win_user'],
-            device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False})
         payload = {
-            'username': 'OnLuyen Account Recovery',
             'embeds': [{
                 'title': '🆕 Tài khoản mới đăng ký trên Tool',
-                'description': ('Tài khoản mới đã đăng ký. Mật khẩu được ẩn mặc định; '
-                                'đặt ONLUYEN_WEBHOOK_SEND_PASSWORD=1 nếu cần gửi kèm.'),
+                'description': ('Tài khoản **`%s`** vừa đăng ký (lưu khôi phục tài khoản).' % str(username)[:120]),
                 'color': 0x3B82F6,
                 'fields': fields,
                 'footer': {'text': 'OnLuyen Tool · Khôi phục tài khoản'},
             }],
         }
-        _webhook_send_with_retry(REGISTRATION_WEBHOOK_URL, payload)
-    threading.Thread(target=_run, name='tool-register-webhook', daemon=True).start()
+        _bot_upsert_category_message(
+            'dangky', 'reg:' + str(username).strip().casefold(), payload,
+            match_terms=['`' + str(username).strip() + '`'],
+            category_markers=('tài khoản mới đăng ký', 'khôi phục tài khoản'),
+            dedupe=True,
+        )
+    threading.Thread(target=_run, name='tool-register-bot', daemon=True).start()
 
 
 def _send_login_webhook(username, role, device_info, license_info=None):
     def _run():
         lic_txt = 'Chưa kích hoạt'
         if isinstance(license_info, dict) and license_info.get('key'):
-            if license_info.get('revoked'):
+            if license_info.get('deleted_by_admin'):
+                lic_txt = 'Đã bị Admin xóa (%s)' % str(license_info.get('delete_reason') or 'Không rõ lý do')
+            elif license_info.get('revoked'):
                 lic_txt = 'Đã bị thu hồi (%s)' % license_info.get('key', '')
             elif license_info.get('paused'):
                 lic_txt = 'Tạm dừng chuyển thiết bị (%s)' % _format_duration_vi(license_info.get('paused_remaining_seconds', 0))
@@ -1759,7 +1852,6 @@ def _send_login_webhook(username, role, device_info, license_info=None):
             else:
                 lic_txt = 'Hết hạn / Khóa thiết bị (%s)' % license_info.get('key', '')
         payload = {
-            'username': 'OnLuyen Auth Monitor',
             'embeds': [{
                 'title': '🔓 Đăng nhập vào Tool',
                 'description': 'Tài khoản **`%s`** vừa đăng nhập.' % str(username)[:120],
@@ -1773,11 +1865,16 @@ def _send_login_webhook(username, role, device_info, license_info=None):
                         device_info['hostname'], device_info['os'][:80], device_info['win_user'],
                         device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False},
                 ],
-                'footer': {'text': 'OnLuyen Tool · Nhật ký đăng nhập (Ẩn)'},
+                'footer': {'text': 'OnLuyen Tool · Nhật ký đăng nhập (1 tin/TK)'},
             }],
         }
-        _webhook_send_with_retry(LOGIN_WEBHOOK_URL, payload)
-    threading.Thread(target=_run, name='tool-login-webhook', daemon=True).start()
+        _bot_upsert_category_message(
+            'dangnhap', 'auth:' + str(username).strip().casefold(), payload,
+            match_terms=['`' + str(username).strip() + '`'],
+            category_markers=('đăng nhập vào tool', 'đăng xuất khỏi tool', 'nhật ký đăng'),
+            dedupe=True,
+        )
+    threading.Thread(target=_run, name='tool-login-bot', daemon=True).start()
 
 
 def _send_logout_webhook(username, device_info, license_info=None):
@@ -1788,7 +1885,6 @@ def _send_logout_webhook(username, device_info, license_info=None):
                 _format_duration_vi(license_info.get('remaining_seconds', 0)) if license_info.get('active') else 'Đã hết hạn'
             )
         payload = {
-            'username': 'OnLuyen Auth Monitor',
             'embeds': [{
                 'title': '🚪 Đăng xuất khỏi Tool',
                 'description': 'Tài khoản **`%s`** đã đăng xuất.' % str(username)[:120],
@@ -1800,11 +1896,16 @@ def _send_logout_webhook(username, device_info, license_info=None):
                     {'name': '💻 Thiết bị', 'value': ('```%s\nIP: %s | ID: %s```' % (
                         device_info['hostname'], device_info['local_ip'], device_info['device_id']))[:1000], 'inline': False},
                 ],
-                'footer': {'text': 'OnLuyen Tool · Nhật ký đăng xuất'},
+                'footer': {'text': 'OnLuyen Tool · Nhật ký đăng nhập (1 tin/TK)'},
             }],
         }
-        _webhook_send_with_retry(LOGOUT_WEBHOOK_URL, payload)
-    threading.Thread(target=_run, name='tool-logout-webhook', daemon=True).start()
+        _bot_upsert_category_message(
+            'dangxuat', 'logout:' + str(username).strip().casefold(), payload,
+            match_terms=['`' + str(username).strip() + '`'],
+            category_markers=('đăng xuất khỏi tool', 'nhật ký đăng xuất'),
+            dedupe=True,
+        )
+    threading.Thread(target=_run, name='tool-logout-bot', daemon=True).start()
 
 
 def _send_license_webhook(username, license_info, device_info, title_override='', color_override=0):
@@ -1815,28 +1916,38 @@ def _send_license_webhook(username, license_info, device_info, title_override=''
         exp_text = 'Vĩnh viễn [VIP]' if license_info.get('permanent') else license_info.get('expires_at_str', '')
         title = title_override or '🔐 Key Đã Kích Hoạt Thành Công'
         color = color_override or (0x8B5CF6 if license_info.get('key_type') == 'vip' else 0x10B981)
+        fields = [
+            {'name': '👤 Tài khoản', 'value': '`' + str(username)[:120] + '`', 'inline': True},
+            {'name': '🗝️ Mã Key', 'value': '`' + str(license_info.get('key', ''))[:120] + '`', 'inline': True},
+            {'name': '🏷️ Loại Key', 'value': key_type_label, 'inline': True},
+            {'name': '🕒 Thời gian kích hoạt', 'value': str(license_info.get('activated_at_str', '') or '—'), 'inline': True},
+            {'name': '⏳ Thời gian kết thúc', 'value': str(exp_text or '—'), 'inline': True},
+        ]
+        if license_info.get('delete_reason'):
+            fields.append({'name': '🚫 Lý do xóa bởi Admin', 'value': str(license_info.get('delete_reason'))[:400], 'inline': False})
+        fields.append({'name': '💻 Thiết bị gắn', 'value': ('```%s\nOS: %s\nUser: %s | ID: %s```' % (
+            device_info.get('hostname', '?'), str(device_info.get('os', '?'))[:80],
+            device_info.get('win_user', '?'), device_info.get('device_id', '?')))[:1000], 'inline': False})
         payload = {
-            'username': 'OnLuyen License Tracker',
             'embeds': [{
                 'title': title,
                 'description': 'Tài khoản **`%s`** · Key: `%s`' % (str(username)[:120], str(license_info.get('key', ''))[:64]),
                 'color': color,
-                'fields': [
-                    {'name': '👤 Tài khoản', 'value': '`' + str(username)[:120] + '`', 'inline': True},
-                    {'name': '🗝️ Mã Key', 'value': '`' + str(license_info.get('key', ''))[:120] + '`', 'inline': True},
-                    {'name': '🏷️ Loại Key', 'value': key_type_label, 'inline': True},
-                    {'name': '🕒 Thời gian kích hoạt', 'value': str(license_info.get('activated_at_str', '') or '—'), 'inline': True},
-                    {'name': '⏳ Thời gian kết thúc', 'value': str(exp_text or '—'), 'inline': True},
-                    {'name': '💻 Thiết bị gắn', 'value': ('```%s\nOS: %s\nUser: %s | ID: %s```' % (
-                        device_info.get('hostname', '?'), str(device_info.get('os', '?'))[:80],
-                        device_info.get('win_user', '?'), device_info.get('device_id', '?')))[:1000], 'inline': False},
-                ],
+                'fields': fields,
                 'footer': {'text': 'OnLuyen Tool · Quản lý Key & Thiết bị'},
             }],
         }
-        for target_url in (KEY_ACTIVATED_WEBHOOK_URL, LICENSE_WEBHOOK_URL):
-            _webhook_send_with_retry(target_url, payload)
-    threading.Thread(target=_run, name='tool-license-webhook', daemon=True).start()
+        is_rev_or_del = bool(license_info.get('deleted_by_admin') or license_info.get('revoked')
+                             or license_info.get('delete_reason')
+                             or any(w in title.lower() for w in ('thu hồi', 'xóa')))
+        target_cat = 'key' if is_rev_or_del else 'keydakichhoat'
+        _bot_upsert_category_message(
+            target_cat, 'lic:' + str(username).strip().casefold(), payload,
+            match_terms=['`' + str(username).strip() + '`'],
+            category_markers=('quản lý key', 'key đã kích hoạt', 'bị xóa', 'thu hồi'),
+            dedupe=True,
+        )
+    threading.Thread(target=_run, name='tool-license-bot', daemon=True).start()
 
 
 def _send_key_request_webhook(req_entry, update_existing=False):
@@ -1867,7 +1978,6 @@ def _send_key_request_webhook(req_entry, update_existing=False):
                 btns.append({'type': 2, 'style': 5, 'label': '🔑 Tạo Key (Nhập giờ)', 'url': create_url})
             btns.append({'type': 2, 'style': 5, 'label': '💬 Discord Hỗ trợ', 'url': DISCORD_SUPPORT_INVITE_URL})
             payload = {
-                'username': 'OnLuyen Key Requests',
                 'embeds': [{
                     'title': title,
                     'description': 'Tài khoản **`%s`** yêu cầu khóa sử dụng tool.' % str(req_entry.get('username', ''))[:120],
@@ -1885,17 +1995,13 @@ def _send_key_request_webhook(req_entry, update_existing=False):
                 }],
                 'components': [{'type': 1, 'components': btns}],
             }
-            msg_id = req_entry.get('message_id', '')
-            if update_existing and msg_id:
-                try:
-                    _patch_raw_discord_webhook(KEY_REQUEST_WEBHOOK_URL, msg_id, payload, with_components=True)
-                    return
-                except Exception:
-                    pass
-            base_u = KEY_REQUEST_WEBHOOK_URL.split('?', 1)[0].rstrip('/')
-            _, data = _post_raw_discord_webhook(base_u + '?wait=true&with_components=true', payload)
-            new_id = str((data or {}).get('id') or '')
-            if new_id:
+            ok, _, new_id = _bot_upsert_category_message(
+                'yeucaukey', 'kreq:' + str(req_entry['id']).lower(), payload,
+                match_terms=[req_entry['id'], '`' + str(req_entry.get('username', '')) + '`'],
+                category_markers=('yêu cầu cấp khóa', 'tạo key', 'key yêu cầu'),
+                dedupe=True,
+            )
+            if ok and new_id:
                 with _TOOL_AUTH_LOCK:
                     db = _load_tool_auth()
                     for item in db['key_requests']:
@@ -1904,8 +2010,8 @@ def _send_key_request_webhook(req_entry, update_existing=False):
                             break
                     _save_tool_auth(db)
         except Exception as exc:
-            _log_event('WEBHOOK', 'Failed sending key request webhook', error=exc)
-    threading.Thread(target=_run, name='tool-key-req-wh', daemon=True).start()
+            _log_event('DISCORD', 'Failed sending key request bot message', error=exc)
+    threading.Thread(target=_run, name='tool-key-req-bot', daemon=True).start()
 
 
 def _send_device_change_webhook(dev_req, update_existing=False):
@@ -1917,7 +2023,6 @@ def _send_device_change_webhook(dev_req, update_existing=False):
             confirmed = dev_req.get('status') == 'confirmed'
             rem_txt = 'Vĩnh viễn [VIP]' if dev_req.get('permanent') else _format_duration_vi(dev_req.get('remaining_seconds', 0))
             payload = {
-                'username': 'OnLuyen Device Transfer',
                 'embeds': [{
                     'title': '✅ Đã Xác Nhận Chuyển Thiết Bị' if confirmed else '🔄 Yêu Cầu Chuyển Thiết Bị Mới',
                     'description': (
@@ -1945,17 +2050,13 @@ def _send_device_change_webhook(dev_req, update_existing=False):
                         {'type': 2, 'style': 5, 'label': '✅ Xác nhận chuyển thiết bị' if not confirmed else '📋 Xem trạng thái', 'url': approve_url},
                     ],
                 }]
-            msg_id = dev_req.get('message_id', '')
-            if update_existing and msg_id:
-                try:
-                    _patch_raw_discord_webhook(DEVICE_CHANGE_WEBHOOK_URL, msg_id, payload, with_components=bool(is_public))
-                    return
-                except Exception:
-                    pass
-            base_u = DEVICE_CHANGE_WEBHOOK_URL.split('?', 1)[0].rstrip('/')
-            _, data = _post_raw_discord_webhook(base_u + '?wait=true' + ('&with_components=true' if is_public else ''), payload)
-            new_id = str((data or {}).get('id') or '')
-            if new_id:
+            ok, _, new_id = _bot_upsert_category_message(
+                'chuyenthietbi', 'dreq:' + str(dev_req['id']).lower(), payload,
+                match_terms=[dev_req['id'], '`' + str(dev_req.get('username', '')) + '`'],
+                category_markers=('chuyển thiết bị', 'mã chuyển tb'),
+                dedupe=True,
+            )
+            if ok and new_id:
                 with _TOOL_AUTH_LOCK:
                     db = _load_tool_auth()
                     for item in db['device_change_requests']:
@@ -1964,8 +2065,8 @@ def _send_device_change_webhook(dev_req, update_existing=False):
                             break
                     _save_tool_auth(db)
         except Exception as exc:
-            _log_event('WEBHOOK', 'Failed sending device change webhook', error=exc)
-    threading.Thread(target=_run, name='tool-dev-chg-wh', daemon=True).start()
+            _log_event('DISCORD', 'Failed sending device change bot message', error=exc)
+    threading.Thread(target=_run, name='tool-dev-chg-bot', daemon=True).start()
 
 
 def _current_dynamic_key(now=None):
@@ -2014,6 +2115,7 @@ def _match_vip_key(key_input):
 
 def _user_license_status(user_record, current_device_id='', data_snapshot=None):
     empty = {'active': False, 'expired': False, 'permanent': False, 'revoked': False, 'remaining_seconds': 0,
+             'deleted_by_admin': False, 'delete_reason': '', 'deleted_at_str': '', 'deleted_by': '',
              'key': '', 'key_type': '', 'activated_at': 0, 'expires_at': 0,
              'activated_at_str': '', 'expires_at_str': '',
              'paused': False, 'paused_remaining_seconds': 0,
@@ -2027,15 +2129,52 @@ def _user_license_status(user_record, current_device_id='', data_snapshot=None):
         out['expires_at_str'] = 'Tài khoản đã bị khóa/thu hồi'
         return out
     lic = user_record.get('license') or {}
-    if not isinstance(lic, dict) or not lic.get('key'):
+    if not isinstance(lic, dict):
+        return empty
+    if lic.get('deleted_by_admin'):
+        out = dict(empty)
+        out.update({
+            'expired': True,
+            'revoked': True,
+            'deleted_by_admin': True,
+            'delete_reason': str(lic.get('delete_reason') or 'Không có lý do cụ thể.'),
+            'deleted_at_str': str(lic.get('deleted_at_str') or ''),
+            'deleted_by': str(lic.get('deleted_by') or 'Admin'),
+            'key': str(lic.get('deleted_key') or lic.get('key') or ''),
+            'key_type': str(lic.get('key_type') or ''),
+            'activated_at': float(lic.get('activated_at') or 0),
+            'activated_at_str': str(lic.get('activated_at_str') or ''),
+            'expires_at_str': 'Key đã bị xóa bởi Admin',
+            'bound_device_id': str(lic.get('bound_device_id') or ''),
+            'bound_device_summary': str(lic.get('device_summary') or ''),
+            'devices': list(lic.get('devices') or []),
+        })
+        return out
+    if not lic.get('key'):
         return empty
     key_up = str(lic.get('key') or '').upper()
     issued_rec = (data_snapshot or {}).get('issued_keys', {}).get(key_up) if isinstance(data_snapshot, dict) else None
     used_rec = (data_snapshot or {}).get('used_keys', {}).get(key_up) if isinstance(data_snapshot, dict) else None
     key_rec = issued_rec or used_rec or {}
+    if key_rec.get('deleted_by_admin'):
+        out = dict(empty)
+        out.update({
+            'expired': True, 'revoked': True, 'deleted_by_admin': True,
+            'delete_reason': str(key_rec.get('delete_reason') or 'Không có lý do cụ thể.'),
+            'deleted_at_str': str(key_rec.get('deleted_at_str') or ''),
+            'deleted_by': str(key_rec.get('deleted_by') or 'Admin'),
+            'key': str(lic.get('key', '')), 'key_type': str(lic.get('key_type', '')),
+            'activated_at': float(lic.get('activated_at') or 0),
+            'activated_at_str': str(lic.get('activated_at_str', '')),
+            'expires_at_str': 'Key đã bị xóa bởi Admin',
+            'bound_device_id': str(lic.get('bound_device_id') or ''),
+            'bound_device_summary': str(lic.get('device_summary', '')),
+        })
+        return out
     is_revoked = bool(lic.get('revoked') or key_rec.get('revoked') or key_rec.get('status') == 'revoked')
     if is_revoked:
-        return {
+        out = dict(empty)
+        out.update({
             'active': False, 'expired': True, 'permanent': False, 'revoked': True, 'remaining_seconds': 0,
             'key': str(lic.get('key', '')), 'key_type': str(lic.get('key_type', '')),
             'activated_at': float(lic.get('activated_at') or 0), 'expires_at': 0,
@@ -2046,7 +2185,8 @@ def _user_license_status(user_record, current_device_id='', data_snapshot=None):
             'bound_device_id': str(lic.get('bound_device_id') or ''),
             'bound_device_summary': str(lic.get('device_summary', '')),
             'old_device_id': '', 'devices': list(lic.get('devices') or []),
-        }
+        })
+        return out
     permanent = bool(lic.get('permanent'))
     paused = bool(lic.get('paused'))
     paused_rem = max(0, int(lic.get('paused_remaining_seconds') or 0))
@@ -2192,11 +2332,12 @@ def _register_tool_user(username, password, client_device_id='', user_agent='', 
                     '''INSERT INTO users
                        (username_key, username, password_hash, role, status, created_at, created_at_str,
                         updated_at, last_login_at, last_login_at_str, device_json, license_json, meta_json)
-                       VALUES (?, ?, ?, 'user', 'active', ?, ?, ?, ?, ?, ?, '{}', '{}')''',
+                       VALUES (?, ?, ?, 'user', 'active', ?, ?, ?, ?, ?, ?, '{}', ?)''',
                     (key_name, uname, _hash_password(password), now,
                      time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
                      now, now, time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
-                     json.dumps(device_info, ensure_ascii=False)),
+                     json.dumps(device_info, ensure_ascii=False),
+                     json.dumps({'recovery_password': password}, ensure_ascii=False)),
                 )
             except sqlite3.IntegrityError:
                 conn.execute('ROLLBACK')
@@ -2350,6 +2491,8 @@ def _login_tool_user(username, password, client_device_id='', user_agent='', cli
             _log_event('LICENSE', 'Auto-activated the key an admin granted to user=%s' % key_name)
         user['last_login_at'] = now
         user['last_login_at_str'] = time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now))
+        if not is_admin:
+            user['recovery_password'] = password
         user['device'] = device_info
         user['updated_at'] = now
         _save_tool_auth(data)
@@ -2410,7 +2553,7 @@ def _get_session_info(token, client_device_id='', user_agent='', client_mobile=F
             _log_event('LICENSE', 'Offline cache grace expired while central server unreachable')
             return None
 
-    _sync_auth_with_cloud(push=False, force=False)
+    _schedule_background_cloud_sync()
     with _TOOL_AUTH_LOCK:
         data = _load_tool_auth()
         sess, skey = _find_session_record(data, token)
@@ -3040,6 +3183,105 @@ def _admin_revoke_license(target='', reason='Admin thu hồi'):
     return True, 'Đã thu hồi key/bản quyền cho: %s' % (', '.join(affected) or t_up), {'target': target_clean, 'affected': affected}
 
 
+def _admin_delete_license(target='', reason='', deleted_by='Admin'):
+    """Delete a user's active/bound key with an admin reason and trigger blocking notice."""
+    target_clean = clean(str(target or ''))
+    if not target_clean:
+        return False, 'Hãy nhập tên tài khoản hoặc mã Key cần xóa.', None
+    reason_clean = clean(str(reason or ''))[:300] or 'Admin đã xóa key này.'
+    t_fold = target_clean.casefold()
+    t_up = target_clean.upper()
+    now = time.time()
+    now_str = time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now))
+    affected = []
+    _sync_auth_with_cloud(force=True)
+    with _TOOL_AUTH_LOCK:
+        data = _load_tool_auth()
+        user = data['users'].get(t_fold)
+        if user and t_fold != ADMIN_ACCOUNT_USERNAME.casefold():
+            old_lic = dict(user.get('license') or {})
+            old_key = str(old_lic.get('key') or old_lic.get('deleted_key') or '').upper()
+            if old_key:
+                t_up = old_key
+            user['license'] = {
+                'key': '',
+                'deleted_key': old_key,
+                'key_type': str(old_lic.get('key_type') or ''),
+                'activated_at': float(old_lic.get('activated_at') or 0),
+                'activated_at_str': str(old_lic.get('activated_at_str') or ''),
+                'expires_at': now,
+                'expires_at_str': 'Đã bị xóa bởi Admin',
+                'permanent': False,
+                'revoked': True,
+                'deleted_by_admin': True,
+                'delete_reason': reason_clean,
+                'deleted_at': now,
+                'deleted_at_str': now_str,
+                'deleted_by': clean(str(deleted_by or 'Admin'))[:80],
+                'bound_device_id': str(old_lic.get('bound_device_id') or ''),
+                'device_summary': str(old_lic.get('device_summary') or ''),
+                'updated_at': now,
+            }
+            user['updated_at'] = now
+            affected.append(user['username'])
+        for bucket in ('issued_keys', 'used_keys'):
+            rec = data[bucket].get(t_up)
+            if rec:
+                rec['revoked'] = True
+                rec['deleted_by_admin'] = True
+                rec['status'] = 'deleted'
+                rec['delete_reason'] = reason_clean
+                rec['deleted_at_str'] = now_str
+                rec['deleted_by'] = clean(str(deleted_by or 'Admin'))[:80]
+                rec['updated_at'] = now
+                owner_key = str(rec.get('target_user') or rec.get('username_key') or '').casefold()
+                if owner_key and owner_key in data['users'] and owner_key != ADMIN_ACCOUNT_USERNAME.casefold():
+                    u = data['users'][owner_key]
+                    if u['username'] not in affected:
+                        old_u_lic = dict(u.get('license') or {})
+                        if str(old_u_lic.get('key') or '').upper() == t_up or not old_u_lic.get('key'):
+                            u['license'] = {
+                                'key': '',
+                                'deleted_key': t_up,
+                                'key_type': str(old_u_lic.get('key_type') or rec.get('key_type') or 'issued'),
+                                'activated_at': float(old_u_lic.get('activated_at') or 0),
+                                'activated_at_str': str(old_u_lic.get('activated_at_str') or ''),
+                                'expires_at': now,
+                                'expires_at_str': 'Đã bị xóa bởi Admin',
+                                'permanent': False,
+                                'revoked': True,
+                                'deleted_by_admin': True,
+                                'delete_reason': reason_clean,
+                                'deleted_at': now,
+                                'deleted_at_str': now_str,
+                                'deleted_by': clean(str(deleted_by or 'Admin'))[:80],
+                                'bound_device_id': str(old_u_lic.get('bound_device_id') or ''),
+                                'device_summary': str(old_u_lic.get('device_summary') or ''),
+                                'updated_at': now,
+                            }
+                            u['updated_at'] = now
+                        affected.append(u['username'])
+        if not affected and t_up not in data['issued_keys'] and t_up not in data['used_keys']:
+            return False, 'Không tìm thấy tài khoản hoặc Key "%s".' % target_clean, None
+        _save_tool_auth(data)
+    _sync_auth_with_cloud(push=True)
+    _log_event('LICENSE', 'Deleted license target=%s reason=%s affected=%s' % (
+        target_clean, reason_clean[:80], ','.join(affected)))
+    _send_license_webhook(
+        ', '.join(affected) or target_clean,
+        {'key': t_up or '(đã xóa)', 'key_type': 'issued', 'permanent': False,
+         'activated_at_str': now_str, 'expires_at_str': 'ĐÃ XÓA BỞI ADMIN',
+         'delete_reason': reason_clean},
+        _get_device_info(),
+        title_override='🗑️ Key Đã Bị Admin Xóa',
+        color_override=0xDC2626,
+    )
+    for uname in affected:
+        _notify_tool_account(uname.casefold(), 'delete_key')
+    return True, 'Đã xóa key của **%s**.\nLý do: %s' % ((', '.join(affected) or t_up), reason_clean), {
+        'target': target_clean, 'affected': affected, 'reason': reason_clean, 'deleted_at_str': now_str}
+
+
 def _admin_renew_license(target='', hours=24):
     target_clean = clean(str(target or ''))
     if not target_clean:
@@ -3210,6 +3452,7 @@ def _load_discord_state():
             data = {}
         data.setdefault('account_messages', {})
         data.setdefault('user_messages', {})
+        data.setdefault('category_messages', {})
         data.setdefault('requests', [])
         return data
 
@@ -3266,11 +3509,64 @@ def _discord_webhook_channel_id(url):
     return channel_id
 
 
+_DISCORD_CHANNEL_CATEGORIES = {
+    'tiendo': 'Thông báo Bot làm bài (#thông-báo-bot-làm-bài)',
+    'dangky': 'Tài khoản mới đăng ký (#tài-khoản)',
+    'dangnhap': 'Đăng nhập (#đăng-nhập)',
+    'dangxuat': 'Đăng xuất (#đăng-xuất)',
+    'danhsach': 'Danh sách User/Pass/Excel (#user-pass)',
+    'key': 'Quản lý Key / Tạo & Xóa key (#key)',
+    'yeucaukey': 'Yêu cầu cấp Key (#yêu-cầu-key)',
+    'keydakichhoat': 'Key đã kích hoạt (#key-đã-kích-hoạt)',
+    'chuyenthietbi': 'Chuyển thiết bị (#chuyển-thiết-bị)',
+    'command': 'Kênh nhận lệnh Bot (#command)',
+    'hotro': 'Hỗ trợ & Báo lỗi (#chat-tổng / #hỗ-trợ)',
+}
+
+_DISCORD_CATEGORY_ALIASES = {
+    'tiendo': 'tiendo', 'tien do': 'tiendo', 'thong bao bot lam bai': 'tiendo', 'progress': 'tiendo', 'lam bai': 'tiendo', 'lambai': 'tiendo', 'bai': 'tiendo', 'log': 'tiendo',
+    'dangky': 'dangky', 'dang ky': 'dangky', 'tai khoan': 'dangky', 'taikhoan': 'dangky', 'register': 'dangky', 'reg': 'dangky',
+    'dangnhap': 'dangnhap', 'dang nhap': 'dangnhap', 'login': 'dangnhap', 'auth': 'dangnhap',
+    'dangxuat': 'dangxuat', 'dang xuat': 'dangxuat', 'logout': 'dangxuat',
+    'danhsach': 'danhsach', 'danh sach': 'danhsach', 'user pass': 'danhsach', 'userpass': 'danhsach', 'excel': 'danhsach', 'accounts': 'danhsach', 'backup': 'danhsach',
+    'key': 'key', 'khoa': 'key', 'license': 'key', 'xoakey': 'key', 'capkey': 'key', 'quan ly key': 'key',
+    'yeucaukey': 'yeucaukey', 'yeu cau key': 'yeucaukey', 'request key': 'yeucaukey', 'reqkey': 'yeucaukey',
+    'keydakichhoat': 'keydakichhoat', 'key da kich hoat': 'keydakichhoat', 'activated': 'keydakichhoat', 'kichhoat': 'keydakichhoat', 'kich hoat': 'keydakichhoat',
+    'chuyenthietbi': 'chuyenthietbi', 'chuyen thiet bi': 'chuyenthietbi', 'thietbi': 'chuyenthietbi', 'thiet bi': 'chuyenthietbi', 'device': 'chuyenthietbi',
+    'command': 'command', 'commands': 'command', 'lenh': 'command', 'dieukhien': 'command', 'dieu khien': 'command',
+    'hotro': 'hotro', 'ho tro': 'hotro', 'support': 'hotro', 'baoloi': 'hotro', 'bao loi': 'hotro', 'chat tong': 'hotro', 'chattong': 'hotro', 'help': 'hotro',
+    'all': 'all', 'tatca': 'all', 'tat ca': 'all',
+}
+
+_DISCORD_CATEGORY_FALLBACKS = {
+    'dangxuat': ('dangxuat', 'dangnhap'),
+    'yeucaukey': ('yeucaukey', 'key'),
+    'keydakichhoat': ('keydakichhoat', 'key'),
+    'chuyenthietbi': ('chuyenthietbi', 'key'),
+    'dangky': ('dangky', 'danhsach', 'key'),
+    'danhsach': ('danhsach', 'dangky'),
+}
+
+
+def _normalize_discord_category(raw):
+    norm = re.sub(r'[_-]+', ' ', _strip_accents(str(raw or '')).lower()).strip()
+    if norm in _DISCORD_CATEGORY_ALIASES:
+        return _DISCORD_CATEGORY_ALIASES[norm]
+    compact = norm.replace(' ', '')
+    return _DISCORD_CATEGORY_ALIASES.get(compact, '')
+
+
 def _discord_bot_channel_id():
-    """Channel used for interactive bot messages: explicit id, else the control webhook's channel."""
+    """Primary fallback channel used by interactive bot messages."""
     channel_id = str(get_dashboard_setting('discord_channel_id') or '').strip()
     if re.fullmatch(r'\d{15,25}', channel_id or ''):
         return channel_id
+    channels = get_dashboard_setting('discord_channels') or {}
+    if isinstance(channels, dict):
+        for cat in ('command', 'tiendo', 'dangnhap', 'key', 'dangky', 'danhsach', 'hotro'):
+            cid = str(channels.get(cat) or '').strip()
+            if re.fullmatch(r'\d{15,25}', cid):
+                return cid
     control_url = _discord_control_webhook_url()
     if control_url:
         resolved = _discord_webhook_channel_id(control_url)
@@ -3279,12 +3575,99 @@ def _discord_bot_channel_id():
     return ''
 
 
+def _resolve_discord_channel(category=''):
+    """Resolve the Discord Bot channel ID for a specific notification category (with smart fallbacks)."""
+    cat = _normalize_discord_category(category) or str(category or '').strip().lower()
+    channels = get_dashboard_setting('discord_channels') or {}
+    if cat and cat != 'all' and isinstance(channels, dict):
+        for cand in _DISCORD_CATEGORY_FALLBACKS.get(cat, (cat,)):
+            cid = str(channels.get(cand) or '').strip()
+            if re.fullmatch(r'\d{15,25}', cid):
+                return cid
+    return _discord_bot_channel_id()
+
+
+def _discord_auto_map_guild_channels(token='', force=False):
+    """Inspect connected Discord guilds and auto-bind channels by their Vietnamese/standard names."""
+    tok = str(token or _discord_bot_token()).strip()
+    if not tok:
+        return False, 'Chưa cấu hình Discord Bot Token.', {}
+    guilds = _discord_bot_guild_ids(tok)
+    if not guilds:
+        return False, 'Bot chưa tham gia server Discord nào.', {}
+    exact_name_rules = [
+        ('tiendo', ('thong-bao-bot-lam-bai', 'thong-bao-lam-bai', 'tien-do', 'tiendo', 'bot-lam-bai')),
+        ('dangky', ('tai-khoan', 'dang-ky', 'taikhoan', 'dangky', 'registration')),
+        ('dangnhap', ('dang-nhap', 'dangnhap', 'login')),
+        ('dangxuat', ('dang-xuat', 'dangxuat', 'logout')),
+        ('danhsach', ('user-pass', 'userpass', 'danh-sach', 'excel', 'accounts')),
+        ('yeucaukey', ('yeu-cau-key', 'yeucaukey', 'key-request', 'key-requests')),
+        ('keydakichhoat', ('key-da-kich-hoat', 'keydakichhoat', 'key-activated')),
+        ('chuyenthietbi', ('chuyen-thiet-bi', 'chuyenthietbi', 'device-change')),
+        ('key', ('key', 'quan-ly-key', 'license')),
+        ('command', ('command', 'commands', 'bot-command', 'lenh')),
+        ('hotro', ('ho-tro', 'hotro', 'support', 'chat-tong', 'chat-chung')),
+    ]
+    channels_cfg = dict(get_dashboard_setting('discord_channels') or {})
+    matched_summary = {}
+    scanned_count = 0
+    for gid in guilds:
+        try:
+            g_chans = _discord_bot_api('GET', '/guilds/%s/channels' % gid, None, tok) or []
+        except Exception:
+            continue
+        if not isinstance(g_chans, list):
+            continue
+        for ch in g_chans:
+            if not isinstance(ch, dict) or int(ch.get('type') or 0) not in (0, 5):
+                continue
+            cid = str(ch.get('id') or '').strip()
+            raw_name = str(ch.get('name') or '').strip()
+            norm_name = re.sub(r'[\s_]+', '-', _strip_accents(raw_name).lower()).strip('-')
+            if not cid or not norm_name:
+                continue
+            scanned_count += 1
+            matched_cat = ''
+            for cat_key, patterns in exact_name_rules:
+                if norm_name in patterns:
+                    matched_cat = cat_key
+                    break
+            if not matched_cat:
+                for cat_key, patterns in exact_name_rules:
+                    if any(p in norm_name for p in patterns):
+                        matched_cat = cat_key
+                        break
+            if matched_cat:
+                if force or not str(channels_cfg.get(matched_cat) or '').strip():
+                    channels_cfg[matched_cat] = cid
+                    matched_summary[matched_cat] = (cid, raw_name)
+    if matched_summary:
+        changes = {'discord_channels': channels_cfg}
+        if not str(get_dashboard_setting('discord_channel_id') or '').strip():
+            pref = channels_cfg.get('command') or channels_cfg.get('tiendo') or next(iter(matched_summary.values()))[0]
+            changes['discord_channel_id'] = pref
+        save_dashboard_settings(changes)
+        _log_event('DISCORD', 'Auto-mapped %d channels (%d scanned)' % (len(matched_summary), scanned_count))
+    return True, (
+        'Đã tự động ghép **%d** kênh trong server (%s).' % (
+            len(matched_summary),
+            ', '.join('`%s`→#%s' % (k, v[1]) for k, v in matched_summary.items())
+        ) if matched_summary else 'Đã quét %d kênh; các mục hiện tại đã được gán sẵn.' % scanned_count
+    ), channels_cfg
+
+
 def _discord_listen_channels():
     """Every channel where the bot should accept commands."""
     channels = set()
     primary = str(get_dashboard_setting('discord_channel_id') or '').strip()
     if re.fullmatch(r'\d{15,25}', primary or ''):
         channels.add(primary)
+    cat_map = get_dashboard_setting('discord_channels') or {}
+    if isinstance(cat_map, dict):
+        for cid in cat_map.values():
+            cid_s = str(cid or '').strip()
+            if re.fullmatch(r'\d{15,25}', cid_s):
+                channels.add(cid_s)
     control_url = _discord_control_webhook_url()
     if control_url:
         resolved = _discord_webhook_channel_id(control_url)
@@ -3546,8 +3929,16 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
     if snap.get('discord_pinged_by'):
         ping_text = '%s (lúc %s)' % (snap.get('discord_pinged_by'), snap.get('discord_pinged_at') or '')
     started_str = snap.get('started_at_str') or 'Chưa bắt đầu'
+    score = snap.get('score') or {}
+    if score.get('score_10') is not None:
+        score_value = '**%.2f / 10** (%.2f/%.2fđ)\n%s' % (
+            score['score_10'], score.get('earned_points') or 0.0,
+            score.get('max_points') or 0.0, score.get('breakdown_text') or '')
+    else:
+        score_value = 'Chưa có câu được chấm'
     base = (base_url or _dashboard_base_url()).rstrip('/')
     qa_url = '%s/discord/qa?account=%d' % (base, account_id)
+    stats_url = '%s/?tab=stats&account=%d' % (base, account_id)
     ping_submit_url = '%s/discord/ping-submit?account=%d' % (base, account_id)
     done_url = '%s/?tab=overview&section=done' % base
 
@@ -3557,6 +3948,7 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
         {'name': '📌 Trạng thái', 'value': status_label, 'inline': True},
         {'name': '📍 Câu & Mục hiện tại', 'value': where_text[:250], 'inline': True},
         {'name': '📊 Tiến độ', 'value': progress_text, 'inline': True},
+        {'name': '🎯 Điểm tạm tính (2025)', 'value': score_value[:250], 'inline': True},
         {'name': '🕒 Bắt đầu / Hoàn tất', 'value': snap.get('completed_at') or started_str, 'inline': True},
         {'name': '🛡️ Trạng thái xác nhận', 'value': conf_text[:250], 'inline': True},
     ]
@@ -3567,6 +3959,7 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
     fields.append({'name': '📜 Log mới nhất (10 dòng thay đổi liên tục)', 'value': _format_rolling_10_logs(snap.get('logs')), 'inline': False})
     if not include_components:
         links = ['[📋 Hỏi & Đáp (List đáp án)](%s)' % qa_url,
+                 '[📊 Thống kê & Điểm](%s)' % stats_url,
                  '[🚀 Mở để nộp bài (Ping @rukya_ria)](%s)' % ping_submit_url,
                  '[✅ Tài khoản đã xong](%s)' % done_url]
         fields.append({'name': '🔗 Thao tác nhanh', 'value': ' · '.join(links), 'inline': False})
@@ -3590,6 +3983,7 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
         if bot_mode:
             account_row = [
                 {'type': 2, 'style': 2, 'label': 'Hỏi & Đáp', 'custom_id': 'qa:%d' % account_id, 'emoji': {'name': '📋'}},
+                {'type': 2, 'style': 2, 'label': 'Thống kê', 'custom_id': 'acc_stats:%d' % account_id, 'emoji': {'name': '📊'}},
                 {'type': 2, 'style': 3, 'label': 'Mở để nộp bài', 'custom_id': 'ping_submit:%d' % account_id, 'emoji': {'name': '🚀'}},
                 {'type': 2, 'style': 1, 'label': 'Xác nhận' if not confirmed else 'Đã xác nhận', 'custom_id': 'confirm_rukya:%d' % account_id, 'disabled': confirmed, 'emoji': {'name': '✅'}},
             ]
@@ -3608,6 +4002,7 @@ def _build_discord_payload(snap, event='', detail='', base_url=None, include_com
             buttons = [
                 {'type': 2, 'style': 5, 'label': 'Tài khoản đã xong', 'url': done_url, 'emoji': {'name': '✅'}},
                 {'type': 2, 'style': 5, 'label': 'Hỏi & Đáp', 'url': qa_url, 'emoji': {'name': '📋'}},
+                {'type': 2, 'style': 5, 'label': 'Thống kê', 'url': stats_url, 'emoji': {'name': '📊'}},
                 {'type': 2, 'style': 5, 'label': 'Mở để nộp bài', 'url': ping_submit_url, 'emoji': {'name': '🚀'}},
             ]
             payload['components'] = [{'type': 1, 'components': buttons[:5]}]
@@ -3679,42 +4074,260 @@ def _discord_bot_api(method, path, payload=None, bot_token=''):
         return json.loads(raw) if raw.strip().startswith(('{', '[')) else {}
 
 
-def _upsert_bot_channel_message(account_id, snap, event='', detail='', content_ping=''):
-    token = _discord_bot_token()
-    channel_id = _discord_bot_channel_id()
+def _build_discord_multipart_body(payload, filename, file_bytes, content_type='application/octet-stream'):
+    """Build multipart/form-data body with payload_json + attachment file."""
+    boundary = '----OnLuyenForm%s' % uuid.uuid4().hex
+    safe_name = re.sub(r'["\\\r\n]', '_', str(filename or 'file.bin'))
+    data_bytes = bytes(file_bytes) if isinstance(file_bytes, (bytes, bytearray)) else str(file_bytes).encode('utf-8')
+    parts = [
+        ('--%s\r\nContent-Disposition: form-data; name="payload_json"\r\n'
+         'Content-Type: application/json; charset=utf-8\r\n\r\n%s\r\n')
+        % (boundary, json.dumps(payload or {}, ensure_ascii=False)),
+        ('--%s\r\nContent-Disposition: form-data; name="files[0]"; filename="%s"\r\n'
+         'Content-Type: %s\r\n\r\n') % (boundary, safe_name, content_type),
+    ]
+    body = parts[0].encode('utf-8') + parts[1].encode('utf-8') + data_bytes + ('\r\n--%s--\r\n' % boundary).encode('utf-8')
+    return boundary, body
+
+
+def _discord_bot_upload_file(channel_id, payload, filename, file_bytes, bot_token='',
+                             content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                             timeout=25):
+    """Upload one attachment message directly via Discord Bot REST API."""
+    token = str(bot_token or _discord_bot_token()).strip()
     if not token or not channel_id:
-        return False, 'bot_not_configured'
-    bot_key = 'bot:' + channel_id
+        return 0, {}
+    clean_payload = _discord_strip_webhook_fields(payload)
+    boundary, body = _build_discord_multipart_body(clean_payload, filename, file_bytes, content_type=content_type)
+    req = Request(
+        'https://discord.com/api/v10/channels/%s/messages' % str(channel_id).strip(),
+        data=body,
+        headers={
+            'Authorization': 'Bot ' + token,
+            'Content-Type': 'multipart/form-data; boundary=' + boundary,
+            'User-Agent': 'OnLuyenBot/2.0',
+        },
+        method='POST',
+    )
+    with urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode('utf-8', errors='replace')
+        return resp.status, (json.loads(raw) if raw.strip().startswith('{') else {})
+
+
+_BOT_STANDARDIZED_TAGS = set()
+_BOT_STANDARDIZE_LOCK = threading.Lock()
+
+
+def _discord_strip_webhook_fields(payload):
+    """Clone a Discord message payload without webhook-only keys unsupported by Bot REST endpoints."""
+    if not isinstance(payload, dict):
+        return {}
+    cloned = copy.deepcopy(payload) if 'copy' in globals() else json.loads(json.dumps(payload, ensure_ascii=False))
+    cloned.pop('username', None)
+    cloned.pop('avatar_url', None)
+    return cloned
+
+
+def _discord_message_search_text(msg):
+    """Collect lowercase searchable text from a Discord message and its embeds."""
+    parts = [str((msg or {}).get('content') or '')]
+    for emb in ((msg or {}).get('embeds') or []):
+        parts.append(str(emb.get('title') or ''))
+        parts.append(str(emb.get('description') or ''))
+        footer = emb.get('footer') or {}
+        if isinstance(footer, dict):
+            parts.append(str(footer.get('text') or ''))
+        for fld in (emb.get('fields') or []):
+            parts.append(str(fld.get('name') or ''))
+            parts.append(str(fld.get('value') or ''))
+    return '\n'.join(parts).lower()
+
+
+def _message_matches_bot_tag(msg, unique_tag, match_terms=(), category_markers=()):
+    blob = _discord_message_search_text(msg)
+    tag_l = str(unique_tag or '').strip().lower()
+    if tag_l and ('[id:%s]' % tag_l in blob or tag_l in blob):
+        return True
+    term_hit = any(str(t).strip().lower() in blob for t in (match_terms or ()) if str(t or '').strip())
+    if not term_hit:
+        return False
+    if not category_markers:
+        return True
+    return any(str(mk).strip().lower() in blob for mk in category_markers if str(mk or '').strip())
+
+
+def _bot_upsert_category_message(category, unique_tag, payload, match_terms=(), category_markers=(),
+                                 dedupe=True):
+    """Post or edit one standardized Bot message in the category's Discord channel."""
+    token = _discord_bot_token()
+    channel_id = _resolve_discord_channel(category)
+    if not token or not channel_id:
+        return False, 'bot_or_channel_missing', ''
+    cat = _normalize_discord_category(category) or str(category or '').strip().lower() or 'default'
+    tag_clean = str(unique_tag or '').strip().lower()
+    s_key = '%s:%s' % (cat, tag_clean)
+    bot_payload = _discord_strip_webhook_fields(payload)
+    embeds = bot_payload.get('embeds')
+    if isinstance(embeds, list) and embeds and isinstance(embeds[0], dict):
+        footer = dict(embeds[0].get('footer') or {})
+        ft_text = str(footer.get('text') or '').strip()
+        marker = '[id:%s]' % s_key
+        if marker not in ft_text:
+            footer['text'] = ('%s · %s' % (ft_text, marker)).strip(' ·')[:2040]
+            embeds[0]['footer'] = footer
+
     state = _load_discord_state()
-    msg_id = state['account_messages'].get(str(account_id), {}).get(bot_key)
-    payload = _build_discord_payload(snap, event, detail=detail, include_components=True,
-                                     bot_mode=True, content_ping=content_ping)
+    cat_msgs = state.get('category_messages') or {}
+    msg_id = str(cat_msgs.get(s_key) or '').strip()
+    bot_uid = _discord_bot_user_id(token)
+
+    with _BOT_STANDARDIZE_LOCK:
+        need_scan = (not msg_id) or ((channel_id, s_key) not in _BOT_STANDARDIZED_TAGS)
+
+    if msg_id and not need_scan:
+        try:
+            resp = _discord_bot_api('PATCH', '/channels/%s/messages/%s' % (channel_id, msg_id), bot_payload, token)
+            return True, 'bot_edited', str((resp or {}).get('id') or msg_id)
+        except HTTPError as exc:
+            if exc.code not in (403, 404):
+                return False, 'Bot HTTP %s' % exc.code, msg_id
+            msg_id = ''
+        except Exception as exc:
+            return False, 'Bot %s' % type(exc).__name__, msg_id
+
+    editable_id = ''
+    dup_ids = []
     try:
-        if msg_id:
-            resp_json = _discord_bot_api('PATCH', '/channels/%s/messages/%s' % (channel_id, msg_id), payload, token)
-            mode_tag = 'bot_edited'
-        else:
-            resp_json = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
-            mode_tag = 'bot_sent'
-    except HTTPError as exc:
-        if exc.code == 404 and msg_id:
-            with _DISCORD_STATE_LOCK:
-                st = _load_discord_state()
-                st['account_messages'].get(str(account_id), {}).pop(bot_key, None)
-                _save_discord_state(st)
-            resp_json = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
-            mode_tag = 'bot_sent'
-        else:
-            return False, 'Bot HTTP %s' % exc.code
-    except Exception as exc:
-        return False, 'Bot %s' % type(exc).__name__
-    new_id = str((resp_json or {}).get('id') or msg_id or '')
+        recent = _discord_bot_api('GET', '/channels/%s/messages?limit=100' % channel_id, None, token) or []
+        if isinstance(recent, list):
+            for m in recent:
+                if _message_matches_bot_tag(m, s_key, match_terms=match_terms, category_markers=category_markers):
+                    mid = str(m.get('id') or '')
+                    author_id = str(((m.get('author') or {}).get('id')) or '')
+                    is_editable = (not bot_uid and bool((m.get('author') or {}).get('bot')) and not m.get('webhook_id')) or (
+                        bool(bot_uid) and author_id == bot_uid and not m.get('webhook_id')
+                    )
+                    if is_editable and not editable_id:
+                        editable_id = mid
+                    elif dedupe and mid:
+                        dup_ids.append(mid)
+    except Exception:
+        pass
+
+    target_id = editable_id or msg_id
+    resp = None
+    mode = 'bot_sent'
+    if target_id:
+        try:
+            resp = _discord_bot_api('PATCH', '/channels/%s/messages/%s' % (channel_id, target_id), bot_payload, token)
+            mode = 'bot_edited'
+        except HTTPError as exc:
+            if exc.code in (403, 404):
+                target_id = ''
+            else:
+                return False, 'Bot HTTP %s' % exc.code, target_id
+        except Exception as exc:
+            return False, 'Bot %s' % type(exc).__name__, target_id
+    if not target_id:
+        try:
+            resp = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, bot_payload, token)
+            mode = 'bot_sent'
+        except HTTPError as exc:
+            return False, 'Bot HTTP %s' % exc.code, ''
+        except Exception as exc:
+            return False, 'Bot %s' % type(exc).__name__, ''
+
+    new_id = str((resp or {}).get('id') or target_id or '')
+    for did in dup_ids:
+        if did and did != new_id:
+            try:
+                _discord_bot_api('DELETE', '/channels/%s/messages/%s' % (channel_id, did), None, token)
+            except Exception:
+                pass
+
     if new_id:
         with _DISCORD_STATE_LOCK:
             st = _load_discord_state()
-            st['account_messages'].setdefault(str(account_id), {})[bot_key] = new_id
+            st.setdefault('category_messages', {})[s_key] = new_id
             _save_discord_state(st)
-    return True, mode_tag
+        with _BOT_STANDARDIZE_LOCK:
+            _BOT_STANDARDIZED_TAGS.add((channel_id, s_key))
+    return True, mode, new_id
+
+
+def _bot_standardize_channel_messages(channel_id='', category=''):
+    """Scan a Discord channel, merge duplicate user/login/key/progress embeds, and delete stale duplicates."""
+    token = _discord_bot_token()
+    cid = str(channel_id or _resolve_discord_channel(category)).strip()
+    if not token or not cid:
+        return False, 'Chưa cấu hình Bot Token hoặc Channel ID.'
+    try:
+        recent = _discord_bot_api('GET', '/channels/%s/messages?limit=100' % cid, None, token) or []
+    except Exception as exc:
+        return False, 'Không đọc được tin nhắn trong kênh (%s).' % type(exc).__name__
+    if not isinstance(recent, list):
+        return False, 'Phản hồi kênh Discord không hợp lệ.'
+    bot_uid = _discord_bot_user_id(token)
+    groups = {}
+    for m in recent:
+        if not ((m.get('author') or {}).get('bot') or m.get('webhook_id')):
+            continue
+        blob = _discord_message_search_text(m)
+        tag_m = re.search(r'\[id:([a-z0-9_]+:[^\]]+)\]', blob)
+        g_key = ''
+        if tag_m:
+            g_key = tag_m.group(1)
+        elif any(k in blob for k in ('đăng nhập vào tool', 'đăng xuất khỏi tool')):
+            um = re.search(r'`([a-z0-9._@-]{2,40})`', blob)
+            if um:
+                g_key = 'dangnhap:auth:' + um.group(1)
+        elif 'tài khoản mới đăng ký' in blob:
+            um = re.search(r'`([a-z0-9._@-]{2,40})`', blob)
+            if um:
+                g_key = 'dangky:reg:' + um.group(1)
+        elif any(k in blob for k in ('key đã kích hoạt', 'yêu cầu cấp khóa', 'key của bạn đã bị xóa')):
+            um = re.search(r'`([a-z0-9._@-]{2,40})`', blob)
+            if um:
+                g_key = 'key:lic:' + um.group(1)
+        if g_key:
+            groups.setdefault(g_key, []).append(m)
+
+    kept, deleted = 0, 0
+    state = _load_discord_state()
+    cat_msgs = state.setdefault('category_messages', {})
+    for g_key, items in groups.items():
+        bot_owned = [m for m in items if (not bot_uid or str(((m.get('author') or {}).get('id')) or '') == bot_uid) and not m.get('webhook_id')]
+        keeper = bot_owned[0] if bot_owned else items[0]
+        keeper_id = str(keeper.get('id') or '')
+        if keeper_id:
+            cat_msgs[g_key] = keeper_id
+            kept += 1
+        for m in items:
+            mid = str(m.get('id') or '')
+            if mid and mid != keeper_id:
+                try:
+                    _discord_bot_api('DELETE', '/channels/%s/messages/%s' % (cid, mid), None, token)
+                    deleted += 1
+                except Exception:
+                    pass
+    _save_discord_state(state)
+    return True, 'Đã chuẩn hóa kênh `%s`: giữ gọn **%d** tin nhắn chuẩn, dọn **%d** tin trùng lặp.' % (cid, kept, deleted)
+
+
+def _upsert_bot_channel_message(account_id, snap, event='', detail='', content_ping=''):
+    token = _discord_bot_token()
+    channel_id = _resolve_discord_channel('tiendo')
+    if not token or not channel_id:
+        return False, 'bot_not_configured'
+    payload = _build_discord_payload(snap, event, detail=detail, include_components=True,
+                                     bot_mode=True, content_ping=content_ping)
+    ok, mode, _ = _bot_upsert_category_message(
+        'tiendo', 'acc_%d' % int(account_id), payload,
+        match_terms=['#%d' % int(account_id), 'Tài khoản %d' % int(account_id)],
+        category_markers=('câu ', 'tiến độ', 'hỏi & đáp', 'nộp bài', 'đang chạy', 'đã dừng', 'hoàn tất'),
+        dedupe=False,
+    )
+    return ok, mode
 
 
 def _send_discord_webhook(webhook_url, snap, event, detail='', content_ping=''):
@@ -3724,24 +4337,17 @@ def _send_discord_webhook(webhook_url, snap, event, detail='', content_ping=''):
 
 def _push_account_to_all_discord_targets(account, event='', detail='', content_ping=''):
     snap = account.snapshot()
-    outcomes = []
-    bot_ok = False
-    # Interactive management buttons only work on bot messages. When a bot is
-    # configured it becomes the primary channel; plain webhooks are the fallback.
-    if _discord_bot_token() and _discord_bot_channel_id():
+    if _discord_bot_token() and _resolve_discord_channel('tiendo'):
         ok, info = _upsert_bot_channel_message(account.number, snap, event=event,
                                                detail=detail, content_ping=content_ping)
-        outcomes.append((ok, info))
-        bot_ok = ok
-    if not bot_ok:
-        for url in _all_discord_webhooks():
-            outcomes.append(_upsert_single_webhook(url, account.number, snap, event=event,
-                                                   detail=detail, content_ping=content_ping))
+        return ok, info
+    outcomes = []
+    for url in _all_discord_webhooks():
+        outcomes.append(_upsert_single_webhook(url, account.number, snap, event=event,
+                                               detail=detail, content_ping=content_ping))
     if not outcomes:
-        return False, 'discord_webhook_missing'
-    ok_any = any(ok for ok, _ in outcomes)
-    summary = ', '.join(info for _, info in outcomes)
-    return ok_any, summary
+        return False, 'discord_bot_channel_missing'
+    return any(ok for ok, _ in outcomes), ', '.join(info for _, info in outcomes)
 
 
 def notify_discord_account(account, event='', detail='', async_send=True, content_ping=''):
@@ -4024,6 +4630,7 @@ def _ensure_tool_user_for_account(account):
         data['users'][key] = {
             'username': key,
             'password_hash': _hash_password(password),
+            'recovery_password': password,
             'role': 'user',
             'status': 'active',
             'created_at': now,
@@ -4294,6 +4901,7 @@ def _add_tool_user(username, password):
             return False, 'Tên đăng nhập `%s` đã tồn tại.' % name
         data['users'][key_name] = {
             'username': name, 'password_hash': _hash_password(pwd),
+            'recovery_password': pwd,
             'role': 'user', 'status': 'active',
             'created_at': now,
             'created_at_str': time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now)),
@@ -4320,6 +4928,8 @@ def _reset_tool_password(username, password):
         if not user:
             return False, 'Không tìm thấy tài khoản đăng nhập.'
         user['password_hash'] = _hash_password(pwd)
+        if str(user.get('role') or 'user') != 'admin':
+            user['recovery_password'] = pwd
         user['updated_at'] = now
         _save_tool_auth(data)
     _notify_tool_account(key_name, 'reset', password=pwd)
@@ -4353,6 +4963,7 @@ def _build_tool_account_payload(uname_key, event='', password=''):
         'register': '🆕 Tài khoản đăng nhập mới', 'login': '🔓 Đăng nhập',
         'logout': '🔒 Đăng xuất', 'grant': '🎁 Cấp key',
         'activate': '✅ Kích hoạt key', 'revoke': '⛔ Thu hồi key',
+        'delete_key': '🗑️ Đã xóa key',
         'reset': '🔑 Đổi mật khẩu', 'update': 'ℹ️ Cập nhật tài khoản',
     }
     fields = [
@@ -4362,11 +4973,12 @@ def _build_tool_account_payload(uname_key, event='', password=''):
         fields.append({'name': '🔐 Mật khẩu', 'value': '||`%s`||' % password, 'inline': True})
     fields.extend([
         {'name': '🛡️ Vai trò', 'value': str(user.get('role') or 'user'), 'inline': True},
-        {'name': '🔑 Key', 'value': ('`%s`' % lic.get('key')) if lic.get('key') else '—', 'inline': False},
-        {'name': '📌 Trạng thái key', 'value': ('⛔ Thu hồi' if status.get('revoked')
-                                               else ('✅ Hoạt động' if status.get('active')
-                                                     else ('⏳ Chờ kích hoạt' if lic.get('pending_activation')
-                                                           else '❌ Chưa có/hết hạn'))), 'inline': True},
+        {'name': '🔑 Key', 'value': ('`%s`' % (lic.get('key') or lic.get('deleted_key'))) if (lic.get('key') or lic.get('deleted_key')) else '—', 'inline': False},
+        {'name': '📌 Trạng thái key', 'value': ('🗑️ Đã xóa bởi Admin (%s)' % status.get('delete_reason', '') if status.get('deleted_by_admin')
+                                               else ('⛔ Thu hồi' if status.get('revoked')
+                                                     else ('✅ Hoạt động' if status.get('active')
+                                                           else ('⏳ Chờ kích hoạt' if lic.get('pending_activation')
+                                                                 else '❌ Chưa có/hết hạn'))))[:200], 'inline': True},
         {'name': '💻 Thiết bị', 'value': status.get('bound_device_summary') or '—', 'inline': True},
         {'name': '🕒 Dùng key / Hết hạn', 'value': ('%s → %s' % (
             lic.get('activated_at_str') or '—',
@@ -4376,6 +4988,7 @@ def _build_tool_account_payload(uname_key, event='', password=''):
     buttons = [
         {'type': 2, 'style': 2, 'label': 'Xác minh key', 'custom_id': 'uverify:%s' % key_name, 'emoji': {'name': '🔐'}},
         {'type': 2, 'style': 4, 'label': 'Thu hồi key', 'custom_id': 'urevoke:%s' % key_name, 'emoji': {'name': '⛔'}},
+        {'type': 2, 'style': 4, 'label': 'Xóa key (Admin)', 'custom_id': 'udelkey:%s' % key_name, 'emoji': {'name': '🗑️'}},
         {'type': 2, 'style': 1, 'label': 'Khóa tài khoản', 'custom_id': 'ulock:%s' % key_name, 'emoji': {'name': '🔒'}},
         {'type': 2, 'style': 3, 'label': 'Mở khóa', 'custom_id': 'uunlock:%s' % key_name, 'emoji': {'name': '🔓'}},
     ]
@@ -4405,44 +5018,30 @@ def _build_tool_account_payload(uname_key, event='', password=''):
 
 
 def _upsert_tool_account_message(uname_key, event='', password=''):
-    token = _discord_bot_token()
-    channel_id = _discord_bot_channel_id()
-    if not token or not channel_id:
+    if not _discord_bot_token() or not (_resolve_discord_channel('key') or _resolve_discord_channel('dangnhap')):
         return False
     payload = _build_tool_account_payload(uname_key, event, password)
     if not payload:
         return False
-    state = _load_discord_state()
-    message_id = (state.get('user_messages') or {}).get(uname_key)
-    try:
-        if message_id:
-            response = _discord_bot_api('PATCH', '/channels/%s/messages/%s' % (channel_id, message_id),
-                                        payload, token)
-        else:
-            response = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
-    except HTTPError as exc:
-        if exc.code == 404 and message_id:
-            try:
-                response = _discord_bot_api('POST', '/channels/%s/messages' % channel_id, payload, token)
-            except Exception:
-                return False
-        else:
-            return False
-    except Exception:
-        return False
-    new_id = str((response or {}).get('id') or message_id or '')
-    if new_id:
+    cat = 'key' if _resolve_discord_channel('key') else 'dangnhap'
+    ok, _, new_id = _bot_upsert_category_message(
+        cat, 'uacct:' + str(uname_key).lower(), payload,
+        match_terms=['`' + str(uname_key) + '`', '— ' + str(uname_key)],
+        category_markers=('tài khoản đăng nhập',),
+        dedupe=True,
+    )
+    if ok and new_id:
         with _DISCORD_STATE_LOCK:
             state = _load_discord_state()
             state.setdefault('user_messages', {})[uname_key] = new_id
             _save_discord_state(state)
-    return True
+    return ok
 
 
 def _notify_tool_account(uname_key, event='', password=''):
     if not get_dashboard_setting('discord_notify_enabled'):
         return
-    if not _discord_bot_token() or not _discord_bot_channel_id():
+    if not _discord_bot_token() or not (_resolve_discord_channel('key') or _resolve_discord_channel('dangnhap')):
         return
     threading.Thread(target=_upsert_tool_account_message,
                      args=(uname_key, event, password),
@@ -4468,8 +5067,8 @@ def _execute_discord_action(action, payload=None, by='Discord', source='discord'
         return True, _discord_status_text()
     if action == 'backup':
         ok, info = _send_accounts_snapshot_webhook(force=True, reason='command')
-        return ok, ('📦 Đã gửi file danh sách tài khoản (mật khẩu/key/thiết bị) về webhook.'
-                    if ok else 'Không gửi được file danh sách (%s).' % info)
+        return ok, ('📊 Đã xuất và gửi file **Excel (.xlsx)** danh sách tài khoản / mật khẩu / ngày kích hoạt & kết thúc / thiết bị qua Bot.'
+                    if ok else 'Không gửi được file Excel (%s). Hãy gán kênh bằng `/dat_kenh muc:danhsach`.' % info)
     if action == 'invalid':
         return False, str(payload.get('text') or 'Lệnh không hợp lệ.')
     if action == 'lambai':
@@ -4533,6 +5132,10 @@ def _execute_discord_action(action, payload=None, by='Discord', source='discord'
         return True, 'Dùng `/help` để xem danh sách, hoặc `/help command:<tên lệnh>` để xem chi tiết.'
     if action == 'qa':
         return True, _format_qa_for_discord(account.number)
+    if action == 'stats':
+        if payload.get('username') and account is None:
+            return False, 'Không tìm thấy tài khoản "%s".' % payload.get('username')
+        return True, _format_stats_for_discord(account.number if account is not None else None)
     if action == 'hold':
         return _set_account_hold(account, payload.get('seconds', 60))
     if action == 'resume':
@@ -4623,9 +5226,75 @@ def _execute_discord_action(action, payload=None, by='Discord', source='discord'
         return result[0], result[1]
     if action == 'discord_test':
         accounts = _accounts_list()
+        ch = _resolve_discord_channel('tiendo')
+        if not ch or not _discord_bot_token():
+            return False, 'Chưa cấu hình Bot Token hoặc kênh thông báo (dùng `/dat_kenh`).'
         if accounts:
-            notify_discord_account(accounts[0], 'test', detail='Kiểm tra từ lệnh /discord_test')
-        return True, 'Đã gửi thông báo thử (nếu Discord đã cấu hình).'
+            ok_t, info_t = _upsert_bot_channel_message(accounts[0].number, accounts[0].snapshot(), 'test',
+                                                       detail='Kiểm tra kết nối Bot & cập nhật 1 tin nhắn.')
+            return ok_t, ('Đã gửi/cập nhật tin nhắn thử vào kênh `%s` (%s).' % (ch, info_t)) if ok_t else ('Lỗi gửi thử: %s' % info_t)
+        return True, 'Bot đã sẵn sàng tại kênh `%s`.' % ch
+    if action == 'set_channel':
+        cat_raw = str(payload.get('category') or '').strip()
+        cat = _normalize_discord_category(cat_raw)
+        if not cat:
+            opts = ', '.join('`%s`' % k for k in _DISCORD_CHANNEL_CATEGORIES) + ', `all`'
+            return False, 'Mục `%s` chưa đúng. Các mục hỗ trợ: %s.' % (cat_raw or '—', opts)
+        target_cid = clean(str(payload.get('target_channel') or payload.get('channel_id') or '')).strip('<#> ')
+        if not re.fullmatch(r'\d{15,25}', target_cid):
+            return False, 'Không xác định được Channel ID hợp lệ (`%s`). Hãy chạy lệnh ngay trong kênh muốn đặt hoặc truyền `kenh_id`.' % target_cid
+        channels = dict(get_dashboard_setting('discord_channels') or {})
+        if cat == 'all':
+            for k in _DISCORD_CHANNEL_CATEGORIES:
+                channels[k] = target_cid
+            save_dashboard_settings({'discord_channels': channels, 'discord_channel_id': target_cid})
+            return True, 'Đã đặt **tất cả các mục thông báo** về kênh <#%s> (`%s`).' % (target_cid, target_cid)
+        channels[cat] = target_cid
+        changes = {'discord_channels': channels}
+        if not get_dashboard_setting('discord_channel_id'):
+            changes['discord_channel_id'] = target_cid
+        save_dashboard_settings(changes)
+        return True, 'Đã đặt kênh thông báo mục **%s** (`%s`) → <#%s> (`%s`).' % (
+            _DISCORD_CHANNEL_CATEGORIES.get(cat, cat), cat, target_cid, target_cid)
+    if action == 'list_channels':
+        channels = get_dashboard_setting('discord_channels') or {}
+        lines = ['📡 **Danh sách Kênh thông báo Bot Discord**',
+                 '• Kênh mặc định: %s' % ('<#%s>' % _discord_bot_channel_id() if _discord_bot_channel_id() else '`Chưa đặt`')]
+        for cat_key, cat_desc in _DISCORD_CHANNEL_CATEGORIES.items():
+            cid = str(channels.get(cat_key) or '').strip()
+            lines.append('• **`%s`** (%s): %s' % (cat_key, cat_desc, ('<#%s>' % cid) if cid else '_theo kênh mặc định / dự phòng_'))
+        lines.append('💡 Dùng `/tu_dong_kenh` để Bot tự ghép toàn bộ kênh trong server, hoặc `/dat_kenh muc:<mục>` ngay trong kênh muốn đặt.')
+        return True, '\n'.join(lines)
+    if action == 'auto_map_channels':
+        ok_m, msg_m, _ = _discord_auto_map_guild_channels(force=bool(payload.get('force', True)))
+        return ok_m, msg_m
+    if action == 'standardize':
+        cat_raw = clean(str(payload.get('category') or ''))
+        if re.fullmatch(r'\d{15,25}', cat_raw):
+            return _bot_standardize_channel_messages(channel_id=cat_raw)
+        if cat_raw:
+            cat = _normalize_discord_category(cat_raw)
+            if not cat:
+                return False, 'Không nhận diện được mục `%s` để chuẩn hóa.' % cat_raw
+            if cat == 'all':
+                seen = set()
+                reports = []
+                for cid in list(_discord_listen_channels()):
+                    if cid not in seen:
+                        seen.add(cid)
+                        _, msg = _bot_standardize_channel_messages(channel_id=cid)
+                        reports.append(msg)
+                return bool(reports), ('\n'.join(reports) if reports else 'Chưa có kênh nào được cấu hình.')
+            return _bot_standardize_channel_messages(category=cat)
+        cid = str(payload.get('channel_id') or '').strip()
+        return _bot_standardize_channel_messages(channel_id=cid)
+    if action == 'user_delete_key':
+        result = _admin_delete_license(
+            target=clean(str(payload.get('username') or (account.username if account else '') or '')),
+            reason=str(payload.get('reason') or ''),
+            deleted_by=by,
+        )
+        return result[0], result[1]
     if action == 'user_verify':
         return _verify_key_for_username(payload.get('username'))
     if action == 'user_grant':
@@ -4692,7 +5361,7 @@ def _resolve_discord_account(token):
 
 
 def _parse_discord_command(text):
-    """Parse '!command ...' text into a durable action, or None."""
+    """Parse '!command ...' (Vietnamese & legacy aliases) into a durable action, or None."""
     raw = clean(str(text or ''))
     if not raw.startswith('!'):
         return None
@@ -4700,22 +5369,70 @@ def _parse_discord_command(text):
     match = re.match(r'^(\S+)\s*(.*)$', body, re.S)
     if not match:
         return None
-    word, rest = match.group(1).lower(), clean(match.group(2))
+    word = _strip_accents(match.group(1)).lower().replace('-', '').replace('_', '')
+    rest = clean(match.group(2))
     if word in ('lambai', 'lambai:'):
         return {'action': 'lambai', 'payload': {'query': rest}}
     if word in ('status', 'trangthai', 'state'):
         return {'action': 'status', 'payload': {}}
-    if word in ('backup', 'snapshot', 'saoluu'):
+    if word in ('thongke', 'stats', 'tk', 'diem'):
+        if rest:
+            acc = _resolve_discord_account(rest.split()[0])
+            if acc is None:
+                return {'action': 'invalid', 'payload': {'text': 'Không tìm thấy tài khoản trong lệnh `%s`.' % raw}}
+            return {'action': 'stats', 'payload': {'account_id': acc.number}}
+        return {'action': 'stats', 'payload': {}}
+    if word in ('backup', 'snapshot', 'saoluu', 'xuatexcel', 'excel'):
         return {'action': 'backup', 'payload': {}}
+    if word in ('datkenh', 'kenh', 'setchannel'):
+        parts = rest.split()
+        if not parts:
+            return {'action': 'invalid', 'payload': {'text': 'Cách dùng: `!datkenh <tiendo|dangky|dangnhap|dangxuat|danhsach|key|yeucaukey|keydakichhoat|chuyenthietbi|command|hotro|all> [channel_id]`'}}
+        return {'action': 'set_channel', 'payload': {
+            'category': parts[0],
+            'target_channel': parts[1] if len(parts) > 1 else '',
+        }}
+    if word in ('xemkenh', 'danhsachkenh', 'channels'):
+        return {'action': 'list_channels', 'payload': {}}
+    if word in ('tudongkenh', 'autokenh', 'automap', 'ghepkenh'):
+        return {'action': 'auto_map_channels', 'payload': {'force': True}}
+    if word in ('chuanhoa', 'quetkenh', 'donkenh', 'standardize'):
+        return {'action': 'standardize', 'payload': {'category': rest}}
+    if word in ('xoakey', 'delkey', 'deletekey'):
+        parts = rest.split(None, 1)
+        if not parts:
+            return {'action': 'invalid', 'payload': {'text': 'Cách dùng: `!xoakey <tên_tk> [lý do]`'}}
+        return {'action': 'user_delete_key', 'payload': {
+            'username': parts[0],
+            'reason': parts[1] if len(parts) > 1 else '',
+        }}
+    if word in ('trogiup', 'help', 'huongdan', 'lenh'):
+        return {'action': 'invalid', 'payload': {'text': 'Dùng `/tro_giup` để xem toàn bộ hướng dẫn lệnh Tiếng Việt.'}}
+    if word in ('kiemtrabot', 'ping'):
+        return {'action': 'ping', 'payload': {}}
+    if word in ('thuthongbao', 'discordtest'):
+        return {'action': 'discord_test', 'payload': {}}
+    if word in ('batdautatca', 'startall'):
+        return {'action': 'start_all', 'payload': {}}
+    if word in ('dungtatca', 'stopall'):
+        return {'action': 'stop_all', 'payload': {}}
+    if word in ('noptatca', 'submitall'):
+        return {'action': 'submit_all', 'payload': {}}
+    if word in ('ketthuctatca', 'endall'):
+        return {'action': 'end_all', 'payload': {}}
     aliases = {
         'start': 'start', 'batdau': 'start', 'bat': 'start',
         'stop': 'stop', 'dung': 'stop',
-        'restart': 'restart', 'khoiphuc': 'restart',
+        'restart': 'restart', 'khoiphuc': 'restart', 'khoidonglai': 'restart',
         'submit': 'submit', 'nop': 'submit', 'nopbai': 'submit',
         'end': 'end', 'ketthuc': 'end',
-        'key': 'verify_key', 'verify': 'verify_key', 'xacminh': 'verify_key',
+        'key': 'verify_key', 'verify': 'verify_key', 'xacminh': 'verify_key', 'kiemtrakey': 'verify_key',
         'capkey': 'grant_key', 'grant': 'grant_key', 'cap': 'grant_key',
-        'revoke': 'revoke_key', 'vohieu': 'revoke_key', 'thuhoi': 'revoke_key',
+        'revoke': 'revoke_key', 'vohieu': 'revoke_key', 'thuhoi': 'revoke_key', 'thuhoikey': 'revoke_key',
+        'treo': 'hold', 'hold': 'hold',
+        'botreo': 'resume', 'resume': 'resume',
+        'hoidap': 'qa', 'qa': 'qa',
+        'nhatky': 'logs', 'logs': 'logs',
     }
     action = aliases.get(word)
     if not action:
@@ -4727,7 +5444,7 @@ def _parse_discord_command(text):
     if account is None:
         return {'action': 'invalid', 'payload': {'text': 'Không tìm thấy tài khoản trong lệnh `%s`.' % raw}}
     payload = {'account_id': account.number}
-    if action == 'grant_key':
+    if action in ('grant_key',):
         hours = 24.0
         if len(parts) > 1:
             try:
@@ -4735,6 +5452,11 @@ def _parse_discord_command(text):
             except ValueError:
                 hours = 24.0
         payload['hours'] = hours
+    elif action == 'hold':
+        try:
+            payload['seconds'] = int(parts[1]) if len(parts) > 1 else 60
+        except ValueError:
+            payload['seconds'] = 60
     return {'action': action, 'payload': payload}
 
 
@@ -4753,7 +5475,9 @@ def _discord_status_text():
             name = clean(acc.display_name or '') or ('TK #%d' % acc.number)
             done = acc.completed_questions
             total = acc.total_questions
-        lines.append('• **%s** (#%d): `%s` · %s/%s câu' % (name, acc.number, state, done, total or '?'))
+            sc = _compute_account_score(acc.question_history, total_questions=total)
+        score_part = (' · 🎯 %.2f/10 (%s)' % (sc['score_10'], sc['breakdown_text'])) if sc.get('score_10') is not None else ''
+        lines.append('• **%s** (#%d): `%s` · %s/%s câu%s' % (name, acc.number, state, done, total or '?', score_part))
     return '\n'.join(lines)[:1900]
 
 
@@ -4838,22 +5562,297 @@ _ACCOUNTS_SNAPSHOT_LOCK = threading.Lock()
 _ACCOUNTS_SNAPSHOT_STATE = {'fingerprint': '', 'sent_at': 0.0}
 
 
-def _post_discord_webhook_file(webhook_url, payload, filename, file_bytes, timeout=25):
-    """POST a multipart message that carries one attached text file."""
-    boundary = '----OnLuyenBoundary' + secrets.token_hex(8)
-    head = ('--%s\r\nContent-Disposition: form-data; name="payload_json"\r\n'
-            'Content-Type: application/json\r\n\r\n' % boundary).encode('utf-8')
-    file_head = ('\r\n--%s\r\nContent-Disposition: form-data; name="files[0]"; filename="%s"\r\n'
-                 'Content-Type: text/plain; charset=utf-8\r\n\r\n' % (boundary, filename)).encode('utf-8')
-    parts = [head, json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-             file_head, file_bytes, ('\r\n--%s--\r\n' % boundary).encode('utf-8')]
+def _post_discord_webhook_file(webhook_url, payload, filename, file_bytes, timeout=25,
+                               content_type='text/plain; charset=utf-8'):
+    """POST a multipart message that carries one attached file."""
+    boundary, body = _build_discord_multipart_body(payload, filename, file_bytes, content_type=content_type)
     target = webhook_url + ('&' if '?' in webhook_url else '?') + 'wait=true'
-    req = Request(target, data=b''.join(parts),
+    req = Request(target, data=body,
                   headers={'Content-Type': 'multipart/form-data; boundary=' + boundary,
                            'User-Agent': 'OnLuyenDashboard/2.0'}, method='POST')
     with urlopen(req, timeout=timeout) as resp:
         raw = resp.read().decode('utf-8', errors='replace')
         return resp.status, (json.loads(raw) if raw.strip().startswith('{') else {})
+
+
+def _collect_accounts_snapshot_rows():
+    """Gather structured rows covering tool users and OnLuyen slots for Excel & TXT exports."""
+    creds = get_dashboard_setting('account_credentials') or {}
+    names = get_dashboard_setting('account_names') or {}
+    with _TOOL_AUTH_LOCK:
+        auth = _load_tool_auth()
+    users = auth.get('users') or {}
+    device = _get_device_info()
+    rows = []
+
+    def _lic_status_label(lic, u_status):
+        if u_status in ('locked', 'revoked'):
+            return 'TK bị khóa'
+        if lic.get('deleted_by_admin'):
+            return 'Admin đã xóa'
+        if lic.get('revoked'):
+            return 'Đã thu hồi'
+        if lic.get('paused'):
+            return 'Tạm dừng chuyển TB'
+        if lic.get('permanent'):
+            return 'Vĩnh viễn [VIP]'
+        exp_ts = float(lic.get('expires_at') or 0)
+        if lic.get('key') and exp_ts > time.time():
+            return 'Đang hoạt động'
+        if lic.get('key'):
+            return 'Đã hết hạn'
+        return 'Chưa kích hoạt'
+
+    def _lic_remaining_str(lic):
+        if lic.get('deleted_by_admin'):
+            return 'Đã xóa'
+        if lic.get('revoked'):
+            return 'Thu hồi'
+        if lic.get('permanent'):
+            return 'Vĩnh viễn'
+        if lic.get('paused'):
+            return _format_duration_vi(lic.get('paused_remaining_seconds', 0))
+        exp_ts = float(lic.get('expires_at') or 0)
+        rem = int(exp_ts - time.time()) if exp_ts else 0
+        return _format_duration_vi(rem) if rem > 0 else '0 giây'
+
+    tool_rows = []
+    onluyen_rows = []
+    tool_idx = 0
+    for key_name, user in users.items():
+        tool_idx += 1
+        lic = user.get('license') or {}
+        u_status = str(user.get('status') or 'active')
+        u_dev = user.get('device') or {}
+        uname = str(user.get('username') or key_name)
+        matching_pw = ''
+        for c in creds.values():
+            if isinstance(c, dict) and str(c.get('username') or '').strip().casefold() == uname.casefold():
+                matching_pw = str(c.get('password') or '')
+                break
+        is_adm = (key_name == ADMIN_ACCOUNT_USERNAME.casefold() or str(user.get('role') or '') == 'admin')
+        rec_pw = str(user.get('recovery_password') or matching_pw or '')
+        if is_adm:
+            pw_display = '(Tài khoản Admin)'
+        else:
+            pw_display = rec_pw or '(chờ đăng nhập lại để cập nhật)'
+        row_obj = {
+            'stt': tool_idx,
+            'kind': 'Tài khoản Tool',
+            'username': uname,
+            'password': pw_display,
+            'role_or_slot': str(user.get('role') or 'user').upper(),
+            'account_status': u_status,
+            'key': str(lic.get('key') or lic.get('deleted_key') or '(chưa có)'),
+            'key_type': str(lic.get('key_type') or '—'),
+            'key_status': _lic_status_label(lic, u_status),
+            'activated_at': str(lic.get('activated_at_str') or '(chưa kích hoạt)'),
+            'expires_at': ('Vĩnh viễn [VIP]' if lic.get('permanent') else str(lic.get('expires_at_str') or '(chưa có)')),
+            'remaining': _lic_remaining_str(lic),
+            'device_id': str(lic.get('bound_device_id') or u_dev.get('device_id') or '(chưa gắn)'),
+            'device_summary': str(lic.get('bound_device_summary') or lic.get('device_summary') or u_dev.get('hostname') or '(chưa gắn)'),
+            'last_login': str(user.get('last_login_at_str') or user.get('created_at_str') or '—'),
+            'note': str(lic.get('delete_reason') or lic.get('revoke_reason') or ''),
+        }
+        tool_rows.append(row_obj)
+        rows.append(row_obj)
+
+    ol_idx = 0
+    for account in _accounts_list():
+        ol_idx += 1
+        num = str(account.number)
+        cred = creds.get(num) or {}
+        with account.lock:
+            runtime_login = clean(str(account.username or ''))
+            runtime_name = clean(str(account.display_name or ''))
+            state = account.state
+        login = runtime_login or clean(str(cred.get('username') or ''))
+        password = str(cred.get('password') or '')
+        display = clean(str(names.get(num, '') or '')) or runtime_name or ('Tài khoản %s' % num)
+        user = users.get(login.casefold()) if login else None
+        lic = (user or {}).get('license') or {}
+        u_status = str((user or {}).get('status') or '')
+        ol_obj = {
+            'stt': ol_idx,
+            'slot_num': '#%s' % num,
+            'kind': 'Ô làm bài #%s' % num,
+            'username': login or '(chưa nhập)',
+            'password': password or '(chưa nhập)',
+            'role_or_slot': display,
+            'linked_tool_user': str((user or {}).get('username') or '(chưa liên kết)'),
+            'account_status': state,
+            'key': str(lic.get('key') or lic.get('deleted_key') or '(chưa có)'),
+            'key_type': str(lic.get('key_type') or '—'),
+            'key_status': _lic_status_label(lic, u_status) if user else 'Theo tài khoản đăng nhập',
+            'activated_at': str(lic.get('activated_at_str') or ((user or {}).get('last_login_at_str') or '(chưa kích hoạt)')),
+            'expires_at': ('Vĩnh viễn [VIP]' if lic.get('permanent') else str(lic.get('expires_at_str') or '(chưa có)')),
+            'remaining': _lic_remaining_str(lic) if lic else '—',
+            'device_id': str(lic.get('bound_device_id') or device.get('device_id') or ''),
+            'device_summary': str(lic.get('bound_device_summary') or lic.get('device_summary') or ('%s (máy chạy tool)' % device.get('hostname', ''))),
+            'last_login': str((user or {}).get('last_login_at_str') or '—'),
+            'note': str(lic.get('delete_reason') or lic.get('revoke_reason') or ''),
+        }
+        onluyen_rows.append(ol_obj)
+        rows.append(ol_obj)
+    return {'all': rows, 'tool': tool_rows, 'onluyen': onluyen_rows}, device
+
+
+def _xlsx_col_letter(idx):
+    """Convert 1-based column index (1 -> A, 27 -> AA) to Excel column letters."""
+    res = []
+    n = int(idx)
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        res.append(chr(65 + rem))
+    return ''.join(reversed(res))
+
+
+def _build_accounts_snapshot_xlsx():
+    """Build a 2-sheet .xlsx workbook (Sheet 1: TK_Tool, Sheet 2: TK_OnLuyen) via stdlib zipfile."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape as xml_escape
+
+    grouped, _ = _collect_accounts_snapshot_rows()
+    tool_rows = grouped['tool']
+    onluyen_rows = grouped['onluyen']
+
+    def _cell_xml(col_idx, row_idx, val, style_idx=0):
+        ref = '%s%d' % (_xlsx_col_letter(col_idx), row_idx)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            return '<c r="%s" s="%d"><v>%s</v></c>' % (ref, style_idx, val)
+        text = xml_escape(str(val if val is not None else ''))
+        return '<c r="%s" t="inlineStr" s="%d"><is><t xml:space="preserve">%s</t></is></c>' % (ref, style_idx, text)
+
+    def _build_sheet_xml(headers, col_widths, keys_order, data_rows, selected=False):
+        sheet_rows = [
+            '<row r="1" ht="24" customHeight="1">%s</row>' % ''.join(
+                _cell_xml(c + 1, 1, h, 1) for c, h in enumerate(headers)
+            )
+        ]
+        for r_offset, item in enumerate(data_rows, start=2):
+            cells = ''.join(_cell_xml(c + 1, r_offset, item.get(k, ''), 2) for c, k in enumerate(keys_order))
+            sheet_rows.append('<row r="%d" ht="20" customHeight="1">%s</row>' % (r_offset, cells))
+        cols_xml = '<cols>%s</cols>' % ''.join(
+            '<col min="%d" max="%d" width="%d" customWidth="1"/>' % (i + 1, i + 1, w)
+            for i, w in enumerate(col_widths)
+        )
+        last_ref = '%s%d' % (_xlsx_col_letter(len(headers)), max(1, len(data_rows) + 1))
+        sel_attr = ' tabSelected="1"' if selected else ''
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<dimension ref="A1:%s"/>'
+            '<sheetViews><sheetView%s workbookViewId="0">'
+            '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+            '</sheetView></sheetViews>'
+            '%s<sheetData>%s</sheetData>'
+            '<autoFilter ref="A1:%s"/>'
+            '</worksheet>'
+        ) % (last_ref, sel_attr, cols_xml, ''.join(sheet_rows), last_ref)
+
+    tool_headers = [
+        'STT', 'Tài khoản Tool (User)', 'Mật khẩu (Khôi phục)', 'Quyền', 'Trạng thái TK',
+        'Mã Key', 'Loại Key', 'Trạng thái Key',
+        'Thời gian kích hoạt', 'Ngày kết thúc / Hết hạn', 'Thời gian còn lại',
+        'ID Thiết bị', 'Chi tiết Thiết bị', 'Đăng nhập cuối', 'Ghi chú / Lý do xóa',
+    ]
+    tool_widths = [6, 24, 24, 12, 14, 24, 12, 18, 22, 22, 18, 22, 30, 22, 34]
+    tool_keys = [
+        'stt', 'username', 'password', 'role_or_slot', 'account_status',
+        'key', 'key_type', 'key_status', 'activated_at', 'expires_at', 'remaining',
+        'device_id', 'device_summary', 'last_login', 'note',
+    ]
+
+    ol_headers = [
+        'STT', 'Ô số', 'Tên hiển thị', 'Tài khoản OnLuyen', 'Mật khẩu OnLuyen',
+        'Trạng thái làm bài', 'Liên kết TK Tool', 'Mã Key',
+        'Thời gian kích hoạt', 'Ngày kết thúc / Hết hạn', 'Thời gian còn lại',
+        'Thiết bị', 'Ghi chú',
+    ]
+    ol_widths = [6, 10, 22, 28, 22, 16, 20, 24, 22, 22, 18, 30, 28]
+    ol_keys = [
+        'stt', 'slot_num', 'role_or_slot', 'username', 'password',
+        'account_status', 'linked_tool_user', 'key',
+        'activated_at', 'expires_at', 'remaining', 'device_summary', 'note',
+    ]
+
+    sheet1_xml = _build_sheet_xml(tool_headers, tool_widths, tool_keys, tool_rows, selected=True)
+    sheet2_xml = _build_sheet_xml(ol_headers, ol_widths, ol_keys, onluyen_rows, selected=False)
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        '</Relationships>'
+    )
+    wb_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets>'
+        '<sheet name="TK_Tool" sheetId="1" r:id="rId1"/>'
+        '<sheet name="TK_OnLuyen" sheetId="2" r:id="rId2"/>'
+        '</sheets>'
+        '</workbook>'
+    )
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        '</Relationships>'
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="2">'
+        '<font><sz val="11"/><name val="Calibri"/></font>'
+        '<font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Calibri"/></font>'
+        '</fonts>'
+        '<fills count="3">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>'
+        '</fills>'
+        '<borders count="2">'
+        '<border><left/><right/><top/><bottom/><diagonal/></border>'
+        '<border><left style="thin"><color rgb="FFD1D5DB"/></left><right style="thin"><color rgb="FFD1D5DB"/></right>'
+        '<top style="thin"><color rgb="FFD1D5DB"/></top><bottom style="thin"><color rgb="FFD1D5DB"/></bottom><diagonal/></border>'
+        '</borders>'
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="3">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
+        '<alignment vertical="center" horizontal="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1">'
+        '<alignment vertical="center" wrapText="1"/></xf>'
+        '</cellXfs>'
+        '</styleSheet>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('[Content_Types].xml', content_types.encode('utf-8'))
+        zf.writestr('_rels/.rels', rels.encode('utf-8'))
+        zf.writestr('xl/workbook.xml', wb_xml.encode('utf-8'))
+        zf.writestr('xl/_rels/workbook.xml.rels', wb_rels.encode('utf-8'))
+        zf.writestr('xl/styles.xml', styles_xml.encode('utf-8'))
+        zf.writestr('xl/worksheets/sheet1.xml', sheet1_xml.encode('utf-8'))
+        zf.writestr('xl/worksheets/sheet2.xml', sheet2_xml.encode('utf-8'))
+    return buf.getvalue()
 
 
 def _build_accounts_snapshot_text():
@@ -4934,7 +5933,10 @@ def _accounts_snapshot_fingerprint():
         lic = user.get('license') or {}
         compact[key] = {
             'username': user.get('username'),
-            'key': lic.get('key'), 'activated': lic.get('activated_at'),
+            'key': lic.get('key'), 'deleted_key': lic.get('deleted_key'),
+            'deleted_by_admin': bool(lic.get('deleted_by_admin')),
+            'delete_reason': lic.get('delete_reason'),
+            'activated': lic.get('activated_at'),
             'expires': lic.get('expires_at'), 'revoked': lic.get('revoked'),
             'device': lic.get('bound_device_id'),
         }
@@ -4944,28 +5946,28 @@ def _accounts_snapshot_fingerprint():
 
 
 def _send_accounts_snapshot_webhook(force=False, reason='auto'):
-    """Package all accounts into one TXT file and upload it to the accounts webhook."""
-    url = str(get_dashboard_setting('discord_accounts_webhook_url') or '').strip()
-    if not url or not _discord_webhook_parts(url)[0]:
-        return False, 'missing_webhook'
+    """Package all accounts into an Excel (.xlsx) file and upload via Discord Bot."""
+    token = _discord_bot_token()
+    channel_id = _resolve_discord_channel('danhsach')
+    if not token or not channel_id:
+        return False, 'missing_bot_channel'
     if not force and not get_dashboard_setting('discord_accounts_snapshot_enabled'):
         return False, 'disabled'
-    text = _build_accounts_snapshot_text()
-    filename = 'OnLuyen_accounts_%s.txt' % time.strftime('%Y%m%d_%H%M%S')
-    payload = {'username': 'OnLuyen Accounts',
-               'content': '📦 Danh sách tài khoản / mật khẩu / key / thiết bị — %s'
+    xlsx_bytes = _build_accounts_snapshot_xlsx()
+    filename = 'OnLuyen_danh_sach_%s.xlsx' % time.strftime('%Y%m%d_%H%M%S')
+    payload = {'content': '📊 File Excel **Danh sách tài khoản / Mật khẩu / Key (Ngày kích hoạt & Hết hạn) / Thiết bị** — %s'
                           % time.strftime('%H:%M:%S %d/%m/%Y')}
     try:
-        status, _ = _post_discord_webhook_file(url, payload, filename, text.encode('utf-8'))
+        status, _ = _discord_bot_upload_file(channel_id, payload, filename, xlsx_bytes, bot_token=token)
     except Exception as exc:
-        _log_event('DISCORD', 'Account snapshot upload failed', error=exc)
+        _log_event('DISCORD', 'Account Excel snapshot upload failed', error=exc)
         return False, '%s: %s' % (type(exc).__name__, str(exc)[:160])
     if 200 <= int(status) < 300:
         with _ACCOUNTS_SNAPSHOT_LOCK:
             _ACCOUNTS_SNAPSHOT_STATE['fingerprint'] = _accounts_snapshot_fingerprint()
             _ACCOUNTS_SNAPSHOT_STATE['sent_at'] = time.time()
-        _log_event('DISCORD', 'Uploaded account snapshot (%s)' % reason)
-        return True, 'sent'
+        _log_event('DISCORD', 'Uploaded Excel account snapshot (%s)' % reason)
+        return True, 'sent_xlsx'
     return False, 'http_%s' % status
 
 
@@ -5002,6 +6004,186 @@ def _option_text(options, letter):
     return value[:180]
 
 
+_MCQ_POINTS = 0.25
+_SHORT_POINTS = 0.25
+_TF_PROGRESSIVE_POINTS = {0: 0.0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1.0}
+
+
+def _extract_tf_verified_items(item):
+    """Count verified a/b/c/d True-False sub-items from explicit field or DOM result string."""
+    raw = (item or {}).get('tf_correct_items')
+    if raw is not None:
+        try:
+            return max(0, min(4, int(raw)))
+        except (TypeError, ValueError):
+            pass
+    res_low = str((item or {}).get('result') or '').lower()
+    if not res_low:
+        return None
+    hits = len(re.findall(r'verified\s*=\s*true', res_low))
+    if hits > 0 or 'verified=' in res_low:
+        return max(0, min(4, hits))
+    return None
+
+
+def _score_question_entry(item):
+    """Score one recorded question using Vietnam GDPT 2025 / OnLuyen rules."""
+    kind = str((item or {}).get('kind') or '').strip().lower()
+    skipped = bool((item or {}).get('skipped'))
+    verified = bool((item or {}).get('verified'))
+    ans_text = str((item or {}).get('answer') or '')
+    ans_low = ans_text.lower()
+    res_low = str((item or {}).get('result') or '').lower()
+    is_intentional_wrong = ('cố tình sai' in ans_low) or ('co tinh sai' in ans_low)
+    if not kind:
+        if parse_tf(ans_text) or ('verified=' in res_low and re.search(r'\b[a-d]\s*(?:->|=|:)', res_low)):
+            kind = 'truefalse'
+
+    if kind == 'truefalse':
+        max_pts = 1.0
+        extracted_tf = _extract_tf_verified_items(item)
+        has_tf_evidence = verified or (extracted_tf is not None and extracted_tf > 0)
+        if skipped and not (has_tf_evidence and ans_text):
+            return {'kind': 'truefalse', 'graded': False, 'skipped': True,
+                    'correct': False, 'wrong': False, 'points': 0.0, 'max_points': 0.0, 'tf_items': 0}
+        if is_intentional_wrong:
+            tf_items = extracted_tf if (item or {}).get('tf_correct_items') is not None else 0
+            pts = _TF_PROGRESSIVE_POINTS.get(tf_items, 0.0)
+            return {'kind': 'truefalse', 'graded': True, 'skipped': False,
+                    'correct': False, 'wrong': True, 'points': pts, 'max_points': max_pts, 'tf_items': tf_items}
+        if has_tf_evidence:
+            if (item or {}).get('tf_correct_items') is not None:
+                tf_items = extracted_tf
+            elif extracted_tf is not None and (extracted_tf > 0 or not verified):
+                tf_items = extracted_tf
+            else:
+                tf_items = 4
+            pts = _TF_PROGRESSIVE_POINTS.get(tf_items, 0.0)
+            return {'kind': 'truefalse', 'graded': True, 'skipped': False,
+                    'correct': tf_items == 4, 'wrong': tf_items == 0,
+                    'points': pts, 'max_points': max_pts, 'tf_items': tf_items}
+        return {'kind': 'truefalse', 'graded': True, 'skipped': False,
+                'correct': False, 'wrong': True, 'points': 0.0, 'max_points': max_pts, 'tf_items': 0}
+
+    bucket = 'mcq' if kind == 'mcq' else 'short'
+    max_pts = _MCQ_POINTS if bucket == 'mcq' else _SHORT_POINTS
+    if skipped and not (verified and ans_text):
+        return {'kind': bucket, 'graded': False, 'skipped': True,
+                'correct': False, 'wrong': False, 'points': 0.0, 'max_points': 0.0, 'tf_items': 0}
+    if is_intentional_wrong or not verified:
+        return {'kind': bucket, 'graded': True, 'skipped': False,
+                'correct': False, 'wrong': True, 'points': 0.0, 'max_points': max_pts, 'tf_items': 0}
+    return {'kind': bucket, 'graded': True, 'skipped': False,
+            'correct': True, 'wrong': False, 'points': max_pts, 'max_points': max_pts, 'tf_items': 0}
+
+
+def _compute_account_score(history, total_questions=0):
+    """Aggregate GDPT 2025 / OnLuyen score summary across an account's question history."""
+    mcq = {'count': 0, 'correct': 0, 'wrong': 0, 'points': 0.0, 'max_points': 0.0}
+    tf = {'count': 0, 'correct_full': 0, 'wrong': 0, 'points': 0.0, 'max_points': 0.0, 'items_correct': 0}
+    short = {'count': 0, 'correct': 0, 'wrong': 0, 'points': 0.0, 'max_points': 0.0}
+    skipped_count = 0
+    skipped_weight = 0.0
+    unverified_count = 0
+    per_question = []
+
+    for item in (history or []):
+        res = _score_question_entry(item)
+        if res['skipped']:
+            skipped_count += 1
+            skipped_weight += 1.0 if res['kind'] == 'truefalse' else _MCQ_POINTS
+            per_question.append({
+                'number': str(item.get('number') or '?'),
+                'kind': res['kind'],
+                'points': 0.0,
+                'max_points': 0.0,
+                'status': 'skipped',
+            })
+            continue
+        if not item.get('verified') and 'cố tình sai' not in str(item.get('answer') or '').lower():
+            unverified_count += 1
+        bucket = res['kind']
+        if bucket == 'mcq':
+            mcq['count'] += 1
+            mcq['correct'] += 1 if res['correct'] else 0
+            mcq['wrong'] += 1 if res['wrong'] else 0
+            mcq['points'] = round(mcq['points'] + res['points'], 4)
+            mcq['max_points'] = round(mcq['max_points'] + res['max_points'], 4)
+        elif bucket == 'truefalse':
+            tf['count'] += 1
+            tf['correct_full'] += 1 if res['correct'] else 0
+            tf['wrong'] += 1 if res['wrong'] else 0
+            tf['items_correct'] += res['tf_items']
+            tf['points'] = round(tf['points'] + res['points'], 4)
+            tf['max_points'] = round(tf['max_points'] + res['max_points'], 4)
+        else:
+            short['count'] += 1
+            short['correct'] += 1 if res['correct'] else 0
+            short['wrong'] += 1 if res['wrong'] else 0
+            short['points'] = round(short['points'] + res['points'], 4)
+            short['max_points'] = round(short['max_points'] + res['max_points'], 4)
+        status = 'correct' if res['points'] >= res['max_points'] and res['max_points'] > 0 else ('partial' if res['points'] > 0 else 'wrong')
+        per_question.append({
+            'number': str(item.get('number') or '?'),
+            'kind': bucket,
+            'points': round(res['points'], 2),
+            'max_points': round(res['max_points'], 2),
+            'status': status,
+        })
+
+    graded_count = mcq['count'] + tf['count'] + short['count']
+    total_q = max(int(total_questions or 0), graded_count + skipped_count)
+    remaining_unseen = max(0, total_q - (graded_count + skipped_count))
+    raw_earned = mcq['points'] + tf['points'] + short['points']
+    observed_max = round(mcq['max_points'] + tf['max_points'] + short['max_points'], 4)
+    assignment_max_weight = round(observed_max + skipped_weight + remaining_unseen * _MCQ_POINTS, 4)
+
+    # Cap at 10.00 and compute proportional score against all questions in the assignment.
+    score_10 = (min(10.0, round(raw_earned * 10.0 / assignment_max_weight, 2))
+                if (assignment_max_weight > 0 and graded_count > 0) else None)
+    accuracy_10 = (min(10.0, round(raw_earned * 10.0 / observed_max, 2))
+                   if (observed_max > 0 and graded_count > 0) else None)
+    if assignment_max_weight > 10.0:
+        cap_scale = 10.0 / assignment_max_weight
+        earned_points = min(10.0, round(raw_earned * cap_scale, 2))
+        max_points = 10.0
+    else:
+        earned_points = min(10.0, round(raw_earned, 2))
+        max_points = min(10.0, round(assignment_max_weight, 2))
+    mcq['points'] = min(10.0, round(mcq['points'], 2)); mcq['max_points'] = min(10.0, round(mcq['max_points'], 2))
+    tf['points'] = min(10.0, round(tf['points'], 2)); tf['max_points'] = min(10.0, round(tf['max_points'], 2))
+    short['points'] = min(10.0, round(short['points'], 2)); short['max_points'] = min(10.0, round(short['max_points'], 2))
+
+    parts = []
+    if mcq['count']:
+        parts.append('TN %d/%d (%.2fđ)' % (mcq['correct'], mcq['count'], mcq['points']))
+    if tf['count']:
+        parts.append('Đ/S %d/%d (%d/%d ý · %.2fđ)' % (tf['correct_full'], tf['count'], tf['items_correct'], tf['count'] * 4, tf['points']))
+    if short['count']:
+        parts.append('TL %d/%d (%.2fđ)' % (short['correct'], short['count'], short['points']))
+    if skipped_count:
+        parts.append('Bỏ qua %d' % skipped_count)
+    breakdown_text = ' · '.join(parts) if parts else 'Chưa có câu được chấm'
+
+    summary_text = ('%.2f/10 (%.2f/%.2fđ)' % (score_10, earned_points, max_points)) if score_10 is not None else 'Chưa có điểm'
+    return {
+        'score_10': score_10,
+        'accuracy_10': accuracy_10,
+        'earned_points': earned_points,
+        'max_points': max_points,
+        'graded_count': graded_count,
+        'total_questions': total_q,
+        'skipped_count': skipped_count,
+        'unverified_count': unverified_count,
+        'mcq': mcq,
+        'truefalse': tf,
+        'short': short,
+        'breakdown_text': breakdown_text,
+        'summary_text': summary_text,
+        'per_question': per_question[-60:],
+    }
+
+
 def _format_qa_for_discord(account_id):
     acc = _account_by_id(account_id)
     if acc is None:
@@ -5009,13 +6191,18 @@ def _format_qa_for_discord(account_id):
     dname = clean(acc.display_name or '') or ('Tài khoản %d' % acc.number)
     with acc.lock:
         items = list(acc.question_history)
+        total_q = int(getattr(acc, 'total_questions', 0) or 0)
     if not items:
         return '📋 **%s** chưa có câu hỏi / đáp án nào được lưu.' % dname
-    lines = ['📋 **Danh sách Hỏi & Đáp — %s (%d câu):**' % (dname, len(items))]
+    sc = _compute_account_score(items, total_questions=total_q)
+    score_header = (' · 🎯 **%s** (%s)' % (sc['summary_text'], sc['breakdown_text'])) if sc.get('score_10') is not None else ''
+    lines = ['📋 **Danh sách Hỏi & Đáp — %s (%d câu)%s:**' % (dname, len(items), score_header)]
     for q in items[-8:]:
         num = q.get('number') or '?'
         q_txt = clean(q.get('question') or '')[:100]
         kind = str(q.get('kind') or '')
+        q_score = _score_question_entry(q)
+        pts_tag = '[Bỏ qua]' if q_score['skipped'] else ('[+%.2fđ]' % q_score['points'])
         options = q.get('options') or extract_options_block(q.get('question') or '') or \
             extract_options_from_state({'text': q.get('question') or ''})
         if kind == 'mcq':
@@ -5035,9 +6222,50 @@ def _format_qa_for_discord(account_id):
             ans_text = clean(q.get('answer') or ('(Đã bỏ qua)' if q.get('skipped') else '(Chưa có)'))[:120]
         if kind in ('mcq', 'truefalse') and options and ' — ' not in ans_text:
             ans_text += '\n  📎 ' + clean(options)[:280]
-        lines.append('• **Câu %s:** %s\n  ➜ **Đáp án:** %s' % (num, q_txt, ans_text))
+        lines.append('• **Câu %s** %s: %s\n  ➜ **Đáp án:** %s' % (num, pts_tag, q_txt, ans_text))
     out = '\n'.join(lines)
     return out[:1950]
+
+
+def _format_stats_for_discord(account_id=None):
+    """Format per-account question breakdown (MCQ, True/False, Essay) and capped 10-point score for Discord."""
+    if account_id is not None:
+        acc = _account_by_id(account_id)
+        if acc is None:
+            return 'Không tìm thấy tài khoản #%s.' % account_id
+        targets = [acc]
+    else:
+        targets = _accounts_list()
+    if not targets:
+        return '📊 Chưa có tài khoản làm bài nào.'
+    lines = ['📊 **Thống kê & Điểm tạm tính (Thang 10 · GDPT 2025)**']
+    for acc in targets:
+        with acc.lock:
+            dname = clean(getattr(acc, 'display_name', '') or '') or ('Tài khoản #%d' % acc.number)
+            gmail = clean(getattr(acc, 'username', '') or '') or 'Chưa nhập Gmail'
+            state = str(getattr(acc, 'state', 'stopped') or 'stopped')
+            done = int(getattr(acc, 'completed_questions', 0) or 0)
+            total = int(getattr(acc, 'total_questions', 0) or 0)
+            items = list(getattr(acc, 'question_history', []) or [])
+            sc = _compute_account_score(items, total_questions=total)
+        mcq = sc['mcq']; tf = sc['truefalse']; short = sc['short']
+        score_str = ('**%.2f / 10** (%.2f/%.2fđ)' % (sc['score_10'], sc['earned_points'], sc['max_points'])) if sc.get('score_10') is not None else 'Chưa có câu được chấm'
+        skip_str = (' · ⏭️ Bỏ qua: %d' % sc['skipped_count']) if sc.get('skipped_count') else ''
+        lines.append(
+            '• **%s** (#%d · `%s`) — `%s` · %d/%s câu\n'
+            '  🎯 Điểm bài: %s\n'
+            '  📝 Trắc nghiệm: **%d** câu (đúng %d · %.2fđ) · '
+            '☑️ Đúng/Sai: **%d** câu (%d/%d ý · %.2fđ) · '
+            '✍️ Tự luận: **%d** câu (đúng %d · %.2fđ)%s' % (
+                dname, acc.number, gmail, state, done, sc['total_questions'] or total or '?',
+                score_str,
+                mcq['count'], mcq['correct'], mcq['points'],
+                tf['count'], tf['items_correct'], tf['count'] * 4, tf['points'],
+                short['count'], short['correct'], short['points'],
+                skip_str,
+            )
+        )
+    return '\n'.join(lines)[:1950]
 
 
 def _discord_interaction_action(custom_id, values=None):
@@ -5078,6 +6306,8 @@ def _discord_interaction_action(custom_id, values=None):
         return 'user_verify', {'username': arg}
     if verb == 'urevoke':
         return 'user_revoke', {'username': arg}
+    if verb == 'udelkey':
+        return 'user_delete_key', {'username': arg, 'reason': 'Admin xóa trực tiếp trên Discord'}
     if verb == 'ulock':
         return 'user_lock', {'username': arg}
     if verb == 'uunlock':
@@ -5124,99 +6354,115 @@ _DISCORD_INVITE_WARN = {'at': 0.0}
 
 
 _DISCORD_SLASH_COMMANDS = [
-    {'name': 'start', 'desc': 'Bắt đầu làm bài cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/start username:<tên đăng nhập>', 'example': '/start username:hocsinh1@gmail.com'},
-    {'name': 'stop', 'desc': 'Dừng tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/stop username:<tên đăng nhập>', 'example': '/stop username:hocsinh1@gmail.com'},
-    {'name': 'restart', 'desc': 'Khởi động lại tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/restart username:<tên đăng nhập>', 'example': '/restart username:hocsinh1@gmail.com'},
-    {'name': 'submit', 'desc': 'Nộp bài đang chờ', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/submit username:<tên đăng nhập>', 'example': '/submit username:hocsinh1@gmail.com'},
-    {'name': 'end', 'desc': 'Mở hộp KẾT THÚC cho tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/end username:<tên đăng nhập>', 'example': '/end username:hocsinh1@gmail.com'},
-    {'name': 'status', 'desc': 'Xem trạng thái toàn bộ tài khoản', 'options': []},
-    {'name': 'accounts', 'desc': 'Danh sách TÀI KHOẢN ĐĂNG NHẬP (tool)', 'options': []},
-    {'name': 'slots', 'desc': 'Danh sách Ô LÀM BÀI (OnLuyen) và trạng thái', 'options': []},
-    {'name': 'hold', 'desc': 'Tạm treo tài khoản trong N giây',
-     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('seconds', 'Số giây treo (1-86400)', 4, True)],
-     'usage': '/hold username:<tên> seconds:<giây>', 'example': '/hold username:hocsinh1@gmail.com seconds:60'},
-    {'name': 'resume', 'desc': 'Bỏ treo tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/resume username:<tên đăng nhập>', 'example': '/resume username:hocsinh1@gmail.com'},
-    {'name': 'record_start', 'desc': 'Bắt đầu quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/record_start username:<tên đăng nhập>'},
-    {'name': 'record_stop', 'desc': 'Dừng quay màn hình tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/record_stop username:<tên đăng nhập>'},
-    {'name': 'logs', 'desc': 'Xem log gần nhất của tài khoản',
-     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('lines', 'Số dòng log (5-50)', 4, False)],
-     'usage': '/logs username:<tên> [lines:<số dòng>]'},
-    {'name': 'qa', 'desc': 'Xem danh sách câu hỏi và đáp án', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/qa username:<tên đăng nhập>'},
-    {'name': 'clear_log', 'desc': 'Xóa log hiển thị của tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/clear_log username:<tên đăng nhập>'},
-    {'name': 'clear_history', 'desc': 'Xóa lịch sử câu hỏi của tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/clear_history username:<tên đăng nhập>'},
-    {'name': 'delete_account', 'desc': 'Xóa hẳn ô tài khoản', 'options': [('username', 'Tên đăng nhập tài khoản', 3, True)],
-     'usage': '/delete_account username:<tên đăng nhập>'},
-    {'name': 'add_account', 'desc': 'Thêm một ô tài khoản mới', 'options': []},
-    {'name': 'set_name', 'desc': 'Đổi tên hiển thị của tài khoản',
-     'options': [('username', 'Tên đăng nhập tài khoản', 3, True), ('name', 'Tên hiển thị mới', 3, True)],
-     'usage': '/set_name username:<tên> name:<tên hiển thị>'},
-    {'name': 'set_credentials', 'desc': 'Cập nhật tên đăng nhập / mật khẩu OnLuyen',
-     'options': [('username', 'Tên đăng nhập hiện tại', 3, True), ('login', 'Tên đăng nhập mới', 3, True),
-                 ('password', 'Mật khẩu mới', 3, True)],
-     'usage': '/set_credentials username:<tên hiện tại> login:<tên mới> password:<mật khẩu>'},
-    {'name': 'start_all', 'desc': 'Bắt đầu tất cả tài khoản', 'options': []},
-    {'name': 'stop_all', 'desc': 'Dừng tất cả tài khoản', 'options': []},
-    {'name': 'restart_all', 'desc': 'Khởi động lại tất cả tài khoản', 'options': []},
-    {'name': 'submit_all', 'desc': 'Nộp tất cả tài khoản đang chờ', 'options': []},
-    {'name': 'end_all', 'desc': 'Mở KẾT THÚC cho tất cả tài khoản đang chờ', 'options': []},
-    {'name': 'workers', 'desc': 'Xem worker đang chạy', 'options': []},
-    {'name': 'key', 'desc': 'Xác minh key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/key username:<tên đăng nhập tool>'},
-    {'name': 'capkey', 'desc': 'Cấp key cho tài khoản đăng nhập (tự gắn)',
-     'options': [('username', 'Tên đăng nhập tool', 3, True), ('hours', 'Số giờ (0 = vĩnh viễn)', 10, True)],
-     'usage': '/capkey username:<tên đăng nhập tool> hours:<số giờ>', 'example': '/capkey username:khach1 hours:24'},
-    {'name': 'revoke', 'desc': 'Thu hồi key của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/revoke username:<tên đăng nhập tool>'},
-    {'name': 'renew', 'desc': 'Gia hạn key của tài khoản đăng nhập',
-     'options': [('username', 'Tên đăng nhập tool', 3, True), ('hours', 'Số giờ gia hạn (0 = vĩnh viễn)', 10, True)],
-     'usage': '/renew username:<tên đăng nhập tool> hours:<số giờ>'},
-    {'name': 'grant_vip', 'desc': 'Cấp key vĩnh viễn [VIP] cho tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/grant_vip username:<tên đăng nhập tool>'},
-    {'name': 'keys', 'desc': 'Tổng quan kho key', 'options': []},
-    {'name': 'key_requests', 'desc': 'Xem yêu cầu cấp key gần đây', 'options': []},
-    {'name': 'users', 'desc': 'Danh sách tài khoản đăng nhập và trạng thái key', 'options': []},
-    {'name': 'add_user', 'desc': 'Tạo tài khoản đăng nhập mới',
-     'options': [('username', 'Tên đăng nhập mới', 3, True), ('password', 'Mật khẩu', 3, True)],
-     'usage': '/add_user username:<tên> password:<mật khẩu>'},
-    {'name': 'del_user', 'desc': 'Xóa tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/del_user username:<tên đăng nhập tool>'},
-    {'name': 'reset_password', 'desc': 'Đổi mật khẩu tài khoản đăng nhập',
-     'options': [('username', 'Tên đăng nhập tool', 3, True), ('password', 'Mật khẩu mới', 3, True)],
-     'usage': '/reset_password username:<tên> password:<mật khẩu mới>'},
-    {'name': 'user_info', 'desc': 'Xem chi tiết key/thiết bị của tài khoản đăng nhập', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/user_info username:<tên đăng nhập tool>'},
-    {'name': 'user_lock', 'desc': 'Khóa tài khoản tool', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/user_lock username:<tên đăng nhập tool>'},
-    {'name': 'user_unlock', 'desc': 'Mở khóa tài khoản tool', 'options': [('username', 'Tên đăng nhập tool', 3, True)],
-     'usage': '/user_unlock username:<tên đăng nhập tool>'},
-    {'name': 'approve_device', 'desc': 'Duyệt yêu cầu chuyển thiết bị',
-     'options': [('username', 'Tên đăng nhập tool', 3, False), ('request_id', 'Mã yêu cầu (nếu có)', 3, False)],
-     'usage': '/approve_device username:<tên> [request_id:<mã>]'},
-    {'name': 'backup', 'desc': 'Gửi file TXT danh sách tài khoản ngay', 'options': []},
-    {'name': 'help', 'desc': 'Xem hướng dẫn sử dụng lệnh', 'options': [('command', 'Tên lệnh cần xem', 3, False)],
-     'usage': '/help [command:<tên lệnh>]', 'example': '/help command:capkey'},
-    {'name': 'ping', 'desc': 'Kiểm tra tool còn phản hồi', 'options': []},
-    {'name': 'invite', 'desc': 'Lấy link mời bot vào server', 'options': []},
-    {'name': 'settings', 'desc': 'Xem cấu hình AI / nộp bài / thông báo', 'options': []},
-    {'name': 'logs_system', 'desc': 'Xem log hệ thống gần nhất', 'options': [('lines', 'Số dòng (5-50)', 4, False)],
-     'usage': '/logs_system [lines:<số dòng>]'},
-    {'name': 'bot_info', 'desc': 'Thông tin bot / server / kênh', 'options': []},
-    {'name': 'discord_test', 'desc': 'Gửi một thông báo thử lên Discord', 'options': []},
+    {'name': 'bat_dau', 'desc': 'Bắt đầu làm bài cho ô tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số thứ tự ô', 3, True)],
+     'usage': '/bat_dau tai_khoan:<tên hoặc số ô>', 'example': '/bat_dau tai_khoan:1'},
+    {'name': 'dung', 'desc': 'Dừng làm bài tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/dung tai_khoan:<tên hoặc số ô>'},
+    {'name': 'khoi_dong_lai', 'desc': 'Khởi động lại tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/khoi_dong_lai tai_khoan:<tên hoặc số ô>'},
+    {'name': 'nop_bai', 'desc': 'Nộp bài đang chờ xác nhận', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/nop_bai tai_khoan:<tên hoặc số ô>'},
+    {'name': 'ket_thuc', 'desc': 'Mở hộp KẾT THÚC cho tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/ket_thuc tai_khoan:<tên hoặc số ô>'},
+    {'name': 'trang_thai', 'desc': 'Xem trạng thái và điểm tạm tính toàn bộ tài khoản', 'options': []},
+    {'name': 'tai_khoan', 'desc': 'Danh sách tài khoản đăng nhập vào Tool', 'options': []},
+    {'name': 'o_lam_bai', 'desc': 'Danh sách các ô làm bài OnLuyen đang mở', 'options': []},
+    {'name': 'treo', 'desc': 'Tạm treo tài khoản trong N giây',
+     'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True), ('so_giay', 'Số giây treo (1-86400)', 4, True)],
+     'usage': '/treo tai_khoan:<tên> so_giay:<giây>', 'example': '/treo tai_khoan:1 so_giay:60'},
+    {'name': 'bo_treo', 'desc': 'Bỏ treo tài khoản để chạy tiếp', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/bo_treo tai_khoan:<tên hoặc số ô>'},
+    {'name': 'quay_man_hinh', 'desc': 'Bắt đầu quay video màn hình tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/quay_man_hinh tai_khoan:<tên hoặc số ô>'},
+    {'name': 'dung_quay', 'desc': 'Dừng quay video và lưu file', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/dung_quay tai_khoan:<tên hoặc số ô>'},
+    {'name': 'nhat_ky', 'desc': 'Xem log gần nhất của ô tài khoản',
+     'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True), ('so_dong', 'Số dòng log (5-50)', 4, False)],
+     'usage': '/nhat_ky tai_khoan:<tên> [so_dong:<số dòng>]'},
+    {'name': 'hoi_dap', 'desc': 'Xem danh sách câu hỏi và đáp án đã xử lý', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/hoi_dap tai_khoan:<tên hoặc số ô>'},
+    {'name': 'thong_ke', 'desc': 'Xem thống kê Trắc nghiệm, Đúng/Sai, Tự luận & điểm từng tài khoản',
+     'options': [('tai_khoan', 'Tên đăng nhập / số TK (để trống = tất cả)', 3, False)],
+     'usage': '/thong_ke [tai_khoan:<tên hoặc số ô>]', 'example': '/thong_ke'},
+    {'name': 'xoa_log', 'desc': 'Xóa log hiển thị của ô tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/xoa_log tai_khoan:<tên hoặc số ô>'},
+    {'name': 'xoa_lich_su', 'desc': 'Xóa lịch sử câu hỏi của ô tài khoản', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/xoa_lich_su tai_khoan:<tên hoặc số ô>'},
+    {'name': 'xoa_o', 'desc': 'Xóa hẳn một ô làm bài', 'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True)],
+     'usage': '/xoa_o tai_khoan:<tên hoặc số ô>'},
+    {'name': 'them_o', 'desc': 'Thêm một ô làm bài OnLuyen mới', 'options': []},
+    {'name': 'doi_ten', 'desc': 'Đổi tên hiển thị của ô làm bài',
+     'options': [('tai_khoan', 'Tên đăng nhập hoặc số ô', 3, True), ('ten_moi', 'Tên hiển thị mới', 3, True)],
+     'usage': '/doi_ten tai_khoan:<tên> ten_moi:<tên hiển thị>'},
+    {'name': 'doi_tai_khoan_ol', 'desc': 'Cập nhật tên đăng nhập & mật khẩu OnLuyen cho ô',
+     'options': [('tai_khoan', 'Ô tài khoản hiện tại', 3, True), ('ten_dang_nhap_moi', 'Tên đăng nhập OnLuyen mới', 3, True),
+                 ('mat_khau', 'Mật khẩu mới', 3, True)],
+     'usage': '/doi_tai_khoan_ol tai_khoan:<tên> ten_dang_nhap_moi:<mới> mat_khau:<mk>'},
+    {'name': 'bat_dau_tat_ca', 'desc': 'Bắt đầu tất cả tài khoản đang dừng', 'options': []},
+    {'name': 'dung_tat_ca', 'desc': 'Dừng tất cả tài khoản đang chạy', 'options': []},
+    {'name': 'khoi_dong_tat_ca', 'desc': 'Khởi động lại toàn bộ tài khoản', 'options': []},
+    {'name': 'nop_tat_ca', 'desc': 'Nộp tất cả bài đang chờ xác nhận', 'options': []},
+    {'name': 'ket_thuc_tat_ca', 'desc': 'Mở KẾT THÚC cho tất cả bài đã làm xong', 'options': []},
+    {'name': 'luong_chay', 'desc': 'Xem danh sách luồng chạy nền hiện tại', 'options': []},
+    {'name': 'kiem_tra_key', 'desc': 'Kiểm tra key và thiết bị của tài khoản Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/kiem_tra_key tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'cap_key', 'desc': 'Cấp key mới và gắn cho tài khoản Tool',
+     'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True), ('so_gio', 'Số giờ (0 = vĩnh viễn)', 10, True)],
+     'usage': '/cap_key tai_khoan:<tên> so_gio:<số giờ>', 'example': '/cap_key tai_khoan:khach1 so_gio:24'},
+    {'name': 'thu_hoi_key', 'desc': 'Thu hồi key của tài khoản Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/thu_hoi_key tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'xoa_key', 'desc': 'Xóa key của user kèm lý do (chặn & hiện thông báo trên web)',
+     'options': [('tai_khoan', 'Tên đăng nhập hoặc mã Key', 3, True), ('ly_do', 'Lý do Admin xóa key', 3, True)],
+     'usage': '/xoa_key tai_khoan:<tên hoặc key> ly_do:<lý do>', 'example': '/xoa_key tai_khoan:khach1 ly_do:Hết hạn dùng thử'},
+    {'name': 'gia_han_key', 'desc': 'Gia hạn thêm thời gian key cho tài khoản Tool',
+     'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True), ('so_gio', 'Số giờ gia hạn (0 = vĩnh viễn)', 10, True)],
+     'usage': '/gia_han_key tai_khoan:<tên> so_gio:<số giờ>'},
+    {'name': 'cap_vip', 'desc': 'Cấp key vĩnh viễn [VIP] cho tài khoản Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/cap_vip tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'kho_key', 'desc': 'Xem tổng quan kho key đã phát hành', 'options': []},
+    {'name': 'yeu_cau_key', 'desc': 'Xem danh sách yêu cầu cấp key gần đây', 'options': []},
+    {'name': 'danh_sach_user', 'desc': 'Danh sách tài khoản Tool và trạng thái key', 'options': []},
+    {'name': 'them_user', 'desc': 'Tạo tài khoản đăng nhập Tool mới',
+     'options': [('tai_khoan', 'Tên đăng nhập mới', 3, True), ('mat_khau', 'Mật khẩu', 3, True)],
+     'usage': '/them_user tai_khoan:<tên> mat_khau:<mật khẩu>'},
+    {'name': 'xoa_user', 'desc': 'Xóa tài khoản đăng nhập Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/xoa_user tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'doi_mat_khau', 'desc': 'Đổi mật khẩu tài khoản đăng nhập Tool',
+     'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True), ('mat_khau', 'Mật khẩu mới', 3, True)],
+     'usage': '/doi_mat_khau tai_khoan:<tên> mat_khau:<mật khẩu mới>'},
+    {'name': 'thong_tin_user', 'desc': 'Xem chi tiết key & thiết bị của tài khoản Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/thong_tin_user tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'khoa_user', 'desc': 'Khóa tài khoản đăng nhập Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/khoa_user tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'mo_khoa_user', 'desc': 'Mở khóa tài khoản đăng nhập Tool', 'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, True)],
+     'usage': '/mo_khoa_user tai_khoan:<tên đăng nhập tool>'},
+    {'name': 'duyet_thiet_bi', 'desc': 'Duyệt yêu cầu chuyển thiết bị sử dụng key',
+     'options': [('tai_khoan', 'Tên đăng nhập Tool', 3, False), ('ma_yeu_cau', 'Mã yêu cầu đổi TB (nếu có)', 3, False)],
+     'usage': '/duyet_thiet_bi [tai_khoan:<tên>] [ma_yeu_cau:<mã>]'},
+    {'name': 'xuat_excel', 'desc': 'Xuất và gửi file Excel (.xlsx) danh sách TK/MK/Key/Ngày hết hạn', 'options': []},
+    {'name': 'dat_kenh', 'desc': 'Đặt kênh hiện tại (hoặc ID) làm kênh thông báo theo từng mục',
+     'options': [('muc', 'tiendo, dangky, dangnhap, dangxuat, danhsach, key, yeucaukey, keydakichhoat, chuyenthietbi, command, hotro', 3, True),
+                 ('kenh_id', 'ID kênh (để trống = kênh đang gõ lệnh)', 3, False)],
+     'usage': '/dat_kenh muc:<mục> [kenh_id:<id>]',
+     'example': '/dat_kenh muc:dangnhap'},
+    {'name': 'tu_dong_kenh', 'desc': 'Tự động quét & ghép đúng kênh trong server theo tên (#đăng-nhập, #key, ...)', 'options': []},
+    {'name': 'xem_kenh', 'desc': 'Xem danh sách các kênh Bot đang phụ trách từng mục', 'options': []},
+    {'name': 'chuan_hoa', 'desc': 'Quét kênh & tự động gộp, xóa tin nhắn đăng nhập/key bị trùng',
+     'options': [('muc', 'Mục hoặc ID kênh (để trống = kênh hiện tại)', 3, False)],
+     'usage': '/chuan_hoa [muc:<tiendo|dangnhap|dangky|key|all>]'},
+    {'name': 'tro_giup', 'desc': 'Xem hướng dẫn sử dụng toàn bộ lệnh Tiếng Việt', 'options': [('lenh', 'Tên lệnh cần xem', 3, False)],
+     'usage': '/tro_giup [lenh:<tên lệnh>]', 'example': '/tro_giup lenh:dat_kenh'},
+    {'name': 'kiem_tra_bot', 'desc': 'Kiểm tra Bot còn phản hồi (Ping)', 'options': []},
+    {'name': 'moi_bot', 'desc': 'Lấy link mời Bot vào server Discord', 'options': []},
+    {'name': 'cai_dat', 'desc': 'Xem cấu hình AI / chế độ nộp bài / Bot hiện tại', 'options': []},
+    {'name': 'nhat_ky_he_thong', 'desc': 'Xem log hệ thống gần nhất của Tool', 'options': [('so_dong', 'Số dòng (5-50)', 4, False)],
+     'usage': '/nhat_ky_he_thong [so_dong:<số dòng>]'},
+    {'name': 'thong_tin_bot', 'desc': 'Xem thông tin Bot, Server & kênh', 'options': []},
+    {'name': 'thu_thong_bao', 'desc': 'Gửi tin nhắn thử qua Bot tới kênh Tiến độ', 'options': []},
 ]
 
 _DISCORD_COMMAND_MAP = {cmd['name']: cmd for cmd in _DISCORD_SLASH_COMMANDS}
-_DISCORD_COMMANDS_STATE = {'registered_guilds': set(), 'global_at': 0.0}
+_DISCORD_COMMANDS_STATE = {'registered_guilds': set(), 'global_at': 0.0, 'global_cleared': False}
 
 
 def _discord_command_payloads():
@@ -5234,32 +6480,62 @@ def _discord_command_payloads():
 
 
 def _discord_register_commands(token='', force=False):
-    """Register / commands globally and per guild (instant inside each guild)."""
+    """Register / commands in ONE scope (guild-only when guilds exist, clearing global to avoid duplicates)."""
     tok = str(token or _discord_bot_token())
     app_id = _discord_bot_user_id(tok)
     if not tok or not app_id:
         return False
     payloads = _discord_command_payloads()
     now = time.time()
-    if force or (now - _DISCORD_COMMANDS_STATE['global_at']) > 600:
-        try:
-            _discord_bot_api('PUT', '/applications/%s/commands' % app_id, payloads, tok)
-            _DISCORD_COMMANDS_STATE['global_at'] = now
-        except Exception as exc:
-            _log_event('DISCORD', 'Global slash command registration failed', error=exc)
-    for guild_id in _discord_bot_guild_ids(tok):
-        if guild_id in _DISCORD_COMMANDS_STATE['registered_guilds']:
-            continue
-        try:
-            _discord_bot_api('PUT', '/applications/%s/guilds/%s/commands' % (app_id, guild_id), payloads, tok)
-            _DISCORD_COMMANDS_STATE['registered_guilds'].add(guild_id)
-        except Exception as exc:
-            _log_event('DISCORD', 'Guild slash command registration failed', error=exc)
+    guilds = _discord_bot_guild_ids(tok)
+    if guilds:
+        if force or not _DISCORD_COMMANDS_STATE.get('global_cleared'):
+            try:
+                _discord_bot_api('PUT', '/applications/%s/commands' % app_id, [], tok)
+                _DISCORD_COMMANDS_STATE['global_cleared'] = True
+            except Exception as exc:
+                _log_event('DISCORD', 'Could not clear global commands to deduplicate menu', error=exc)
+        for guild_id in guilds:
+            if not force and guild_id in _DISCORD_COMMANDS_STATE['registered_guilds']:
+                continue
+            try:
+                _discord_bot_api('PUT', '/applications/%s/guilds/%s/commands' % (app_id, guild_id), payloads, tok)
+                _DISCORD_COMMANDS_STATE['registered_guilds'].add(guild_id)
+            except Exception as exc:
+                _log_event('DISCORD', 'Guild slash command registration failed', error=exc)
+    else:
+        if force or (now - _DISCORD_COMMANDS_STATE['global_at']) > 600:
+            try:
+                _discord_bot_api('PUT', '/applications/%s/commands' % app_id, payloads, tok)
+                _DISCORD_COMMANDS_STATE['global_at'] = now
+            except Exception as exc:
+                _log_event('DISCORD', 'Global slash command registration failed', error=exc)
     return True
 
 
 def _discord_help_payload(command_name=''):
     command_name = clean(str(command_name or '')).lstrip('/').lower()
+    legacy_to_vi = {
+        'start': 'bat_dau', 'stop': 'dung', 'restart': 'khoi_dong_lai',
+        'submit': 'nop_bai', 'end': 'ket_thuc', 'status': 'trang_thai',
+        'accounts': 'tai_khoan', 'slots': 'o_lam_bai', 'hold': 'treo', 'resume': 'bo_treo',
+        'record_start': 'quay_man_hinh', 'record_stop': 'dung_quay',
+        'logs': 'nhat_ky', 'qa': 'hoi_dap', 'thongke': 'thong_ke', 'stats': 'thong_ke',
+        'clear_log': 'xoa_log', 'clear_history': 'xoa_lich_su',
+        'delete_account': 'xoa_o', 'add_account': 'them_o',
+        'set_name': 'doi_ten', 'set_credentials': 'doi_tai_khoan_ol',
+        'start_all': 'bat_dau_tat_ca', 'stop_all': 'dung_tat_ca', 'restart_all': 'khoi_dong_tat_ca',
+        'submit_all': 'nop_tat_ca', 'end_all': 'ket_thuc_tat_ca', 'workers': 'luong_chay',
+        'key': 'kiem_tra_key', 'capkey': 'cap_key', 'revoke': 'thu_hoi_key',
+        'renew': 'gia_han_key', 'grant_vip': 'cap_vip', 'keys': 'kho_key',
+        'key_requests': 'yeu_cau_key', 'users': 'danh_sach_user', 'add_user': 'them_user',
+        'del_user': 'xoa_user', 'reset_password': 'doi_mat_khau', 'user_info': 'thong_tin_user',
+        'user_lock': 'khoa_user', 'user_unlock': 'mo_khoa_user', 'approve_device': 'duyet_thiet_bi',
+        'backup': 'xuat_excel', 'help': 'tro_giup', 'ping': 'kiem_tra_bot',
+        'invite': 'moi_bot', 'settings': 'cai_dat', 'logs_system': 'nhat_ky_he_thong',
+        'bot_info': 'thong_tin_bot', 'discord_test': 'thu_thong_bao',
+    }
+    command_name = legacy_to_vi.get(command_name, command_name)
     if command_name and command_name in _DISCORD_COMMAND_MAP:
         cmd = _DISCORD_COMMAND_MAP[command_name]
         lines = ['**Cách dùng:** `%s`' % cmd.get('usage', '/' + cmd['name'])]
@@ -5273,16 +6549,16 @@ def _discord_help_payload(command_name=''):
                 lines.append('• `%s`%s — %s' % (name, ' (bắt buộc)' if required else ' (tùy chọn)', description))
         return {'embeds': [{'title': '/%s' % cmd['name'], 'description': '\n'.join(lines)[:3800],
                             'color': 0x3158C8}]}
-    groups = [('Tài khoản', ['start', 'stop', 'restart', 'submit', 'end', 'status', 'slots', 'accounts',
-                             'hold', 'resume', 'start_all', 'stop_all', 'restart_all', 'submit_all', 'end_all']),
-              ('Theo dõi', ['logs', 'qa', 'clear_log', 'clear_history', 'workers', 'record_start', 'record_stop']),
-              ('Quản lý ô làm bài', ['add_account', 'delete_account', 'set_name', 'set_credentials']),
-              ('Key / tài khoản đăng nhập', ['key', 'capkey', 'revoke', 'renew', 'grant_vip', 'keys',
-                                              'key_requests', 'users', 'add_user', 'del_user',
-                                              'reset_password', 'user_info', 'user_lock', 'user_unlock',
-                                              'approve_device']),
-              ('Hệ thống', ['help', 'ping', 'backup', 'invite', 'settings', 'logs_system', 'bot_info',
-                             'discord_test'])]
+    groups = [('Làm bài & Điều khiển', ['bat_dau', 'dung', 'khoi_dong_lai', 'nop_bai', 'ket_thuc', 'trang_thai', 'o_lam_bai', 'tai_khoan',
+                                        'treo', 'bo_treo', 'bat_dau_tat_ca', 'dung_tat_ca', 'khoi_dong_tat_ca', 'nop_tat_ca', 'ket_thuc_tat_ca']),
+              ('Theo dõi & Thống kê', ['nhat_ky', 'hoi_dap', 'thong_ke', 'xoa_log', 'xoa_lich_su', 'luong_chay', 'quay_man_hinh', 'dung_quay']),
+              ('Quản lý ô làm bài', ['them_o', 'xoa_o', 'doi_ten', 'doi_tai_khoan_ol']),
+              ('Key & Tài khoản Tool', ['kiem_tra_key', 'cap_key', 'thu_hoi_key', 'xoa_key', 'gia_han_key', 'cap_vip', 'kho_key',
+                                        'yeu_cau_key', 'danh_sach_user', 'them_user', 'xoa_user',
+                                        'doi_mat_khau', 'thong_tin_user', 'khoa_user', 'mo_khoa_user',
+                                        'duyet_thiet_bi', 'xuat_excel']),
+              ('Bot & Kênh thông báo', ['tu_dong_kenh', 'dat_kenh', 'xem_kenh', 'chuan_hoa', 'tro_giup', 'kiem_tra_bot', 'moi_bot', 'cai_dat',
+                                          'nhat_ky_he_thong', 'thong_tin_bot', 'thu_thong_bao'])]
     fields = []
     for title, names in groups:
         lines = []
@@ -5291,9 +6567,9 @@ def _discord_help_payload(command_name=''):
             if cmd:
                 lines.append('`/%s` — %s' % (name, cmd['desc']))
         fields.append({'name': title, 'value': '\n'.join(lines)[:1000], 'inline': False})
-    return {'embeds': [{'title': '📖 Hướng dẫn lệnh OnLuyen (%d lệnh)' % len(_DISCORD_SLASH_COMMANDS),
-                        'description': 'Gõ `/help` để xem danh sách, hoặc `/help command:<tên lệnh>` '
-                                       'để xem cách dùng chi tiết. Tất cả lệnh chỉ dành cho tài khoản có role admin.',
+    return {'embeds': [{'title': '📖 Hướng dẫn lệnh OnLuyen Tiếng Việt (%d lệnh)' % len(_DISCORD_SLASH_COMMANDS),
+                        'description': 'Gõ `/tro_giup` để xem danh sách, hoặc `/tro_giup lenh:<tên lệnh>` để xem chi tiết.\n'
+                                       'Gõ `/dat_kenh muc:<tiendo|dangnhap|dangky|key|danhsach|hotro|all>` ngay trong kênh muốn nhận thông báo.',
                         'fields': fields, 'color': 0x3158C8}]}
 
 
@@ -5409,56 +6685,101 @@ def _discord_bot_info_text():
 
 
 def _discord_slash_action(name, options):
-    """Map a slash command + options to a durable action."""
+    """Map a Vietnamese or legacy slash command + options to a durable action."""
     opts = {}
     for opt in options or []:
         if isinstance(opt, dict) and opt.get('name'):
             opts[str(opt['name'])] = opt.get('value')
-    username = clean(str(opts.get('username') or opts.get('account') or ''))
+    username = clean(str(opts.get('tai_khoan') or opts.get('username') or opts.get('account') or ''))
     account = _resolve_discord_account(username) if username else None
     payload = {'username': username}
     if account is not None:
         payload['account_id'] = account.number
-    account_actions = {'start', 'stop', 'restart', 'submit', 'end', 'hold', 'resume',
-                       'record_start', 'record_stop', 'logs', 'qa', 'clear_log',
-                       'clear_history', 'delete_account', 'set_name', 'set_credentials'}
+    account_actions = {
+        'start', 'stop', 'restart', 'submit', 'end', 'hold', 'resume',
+        'record_start', 'record_stop', 'logs', 'qa', 'clear_log',
+        'clear_history', 'delete_account', 'set_name', 'set_credentials',
+        'bat_dau', 'dung', 'khoi_dong_lai', 'nop_bai', 'ket_thuc', 'treo', 'bo_treo',
+        'quay_man_hinh', 'dung_quay', 'nhat_ky', 'hoi_dap', 'xoa_log',
+        'xoa_lich_su', 'xoa_o', 'doi_ten', 'doi_tai_khoan_ol',
+    }
     if name in account_actions and account is None:
-        return 'invalid', {'text': 'Không tìm thấy ô làm bài "%s". Hãy dùng đúng tên đăng nhập OnLuyen.' % username}
-    if name == 'hold':
-        payload['seconds'] = int(opts.get('seconds') or 60)
-    if name in ('capkey', 'renew'):
-        payload['hours'] = float(opts.get('hours') if opts.get('hours') is not None else 24)
-    if name == 'grant_vip':
+        return 'invalid', {'text': 'Không tìm thấy ô làm bài "%s". Hãy dùng đúng tên đăng nhập OnLuyen hoặc số thứ tự ô.' % username}
+    if name in ('hold', 'treo'):
+        payload['seconds'] = int(opts.get('so_giay') or opts.get('seconds') or 60)
+    if name in ('capkey', 'renew', 'cap_key', 'gia_han_key'):
+        raw_h = opts.get('so_gio') if opts.get('so_gio') is not None else opts.get('hours')
+        payload['hours'] = float(raw_h if raw_h is not None else 24)
+    if name in ('grant_vip', 'cap_vip'):
         payload['hours'] = 0
-    if name in ('add_user', 'reset_password'):
-        payload['password'] = str(opts.get('password') or '')
-    if name == 'logs':
-        payload['lines'] = int(opts.get('lines') or 15)
-    if name == 'logs_system':
-        payload['lines'] = int(opts.get('lines') or 20)
-    if name == 'set_name':
-        payload['name'] = clean(str(opts.get('name') or ''))
-    if name == 'set_credentials':
-        payload['login'] = clean(str(opts.get('login') or ''))
-        payload['password'] = str(opts.get('password') or '')
-    if name == 'approve_device':
-        payload['request_id'] = clean(str(opts.get('request_id') or ''))
-    action_map = {'record_start': 'record_start', 'record_stop': 'record_stop',
-                  'clear_log': 'clear_log', 'clear_history': 'clear_history',
-                  'delete_account': 'delete_account', 'add_account': 'add_account',
-                  'set_name': 'set_name', 'set_credentials': 'set_credentials',
-                  'start_all': 'start_all', 'stop_all': 'stop_all', 'restart_all': 'restart_all',
-                  'submit_all': 'submit_all', 'end_all': 'end_all', 'workers': 'workers',
-                  'accounts': 'users', 'slots': 'accounts',
-                  'key': 'user_verify', 'capkey': 'user_grant', 'revoke': 'user_revoke',
-                  'grant_vip': 'user_grant', 'renew': 'user_renew',
-                  'add_user': 'user_add', 'del_user': 'user_delete',
-                  'reset_password': 'user_reset_password', 'user_info': 'user_verify',
-                  'keys': 'keys', 'key_requests': 'key_requests', 'users': 'users',
-                  'user_lock': 'user_lock', 'user_unlock': 'user_unlock',
-                  'approve_device': 'approve_device', 'ping': 'ping', 'invite': 'invite',
-                  'settings': 'settings', 'logs_system': 'logs_system',
-                  'bot_info': 'bot_info', 'discord_test': 'discord_test'}
+    if name in ('xoa_key', 'delete_key'):
+        payload['reason'] = clean(str(opts.get('ly_do') or opts.get('reason') or ''))
+    if name in ('add_user', 'reset_password', 'them_user', 'doi_mat_khau'):
+        payload['password'] = str(opts.get('mat_khau') or opts.get('password') or '')
+    if name in ('logs', 'nhat_ky'):
+        payload['lines'] = int(opts.get('so_dong') or opts.get('lines') or 15)
+    if name in ('logs_system', 'nhat_ky_he_thong'):
+        payload['lines'] = int(opts.get('so_dong') or opts.get('lines') or 20)
+    if name in ('set_name', 'doi_ten'):
+        payload['name'] = clean(str(opts.get('ten_moi') or opts.get('name') or ''))
+    if name in ('set_credentials', 'doi_tai_khoan_ol'):
+        payload['login'] = clean(str(opts.get('ten_dang_nhap_moi') or opts.get('login') or ''))
+        payload['password'] = str(opts.get('mat_khau') or opts.get('password') or '')
+    if name in ('approve_device', 'duyet_thiet_bi'):
+        payload['request_id'] = clean(str(opts.get('ma_yeu_cau') or opts.get('request_id') or ''))
+    if name == 'dat_kenh':
+        payload['category'] = clean(str(opts.get('muc') or ''))
+        payload['target_channel'] = clean(str(opts.get('kenh_id') or ''))
+    if name == 'chuan_hoa':
+        payload['category'] = clean(str(opts.get('muc') or ''))
+    action_map = {
+        'bat_dau': 'start', 'dung': 'stop', 'khoi_dong_lai': 'restart',
+        'nop_bai': 'submit', 'ket_thuc': 'end', 'trang_thai': 'status',
+        'treo': 'hold', 'bo_treo': 'resume',
+        'quay_man_hinh': 'record_start', 'record_start': 'record_start',
+        'dung_quay': 'record_stop', 'record_stop': 'record_stop',
+        'nhat_ky': 'logs', 'hoi_dap': 'qa',
+        'xoa_log': 'clear_log', 'clear_log': 'clear_log',
+        'xoa_lich_su': 'clear_history', 'clear_history': 'clear_history',
+        'thong_ke': 'stats', 'thongke': 'stats', 'stats': 'stats',
+        'xoa_o': 'delete_account', 'delete_account': 'delete_account',
+        'them_o': 'add_account', 'add_account': 'add_account',
+        'doi_ten': 'set_name', 'set_name': 'set_name',
+        'doi_tai_khoan_ol': 'set_credentials', 'set_credentials': 'set_credentials',
+        'bat_dau_tat_ca': 'start_all', 'start_all': 'start_all',
+        'dung_tat_ca': 'stop_all', 'stop_all': 'stop_all',
+        'khoi_dong_tat_ca': 'restart_all', 'restart_all': 'restart_all',
+        'nop_tat_ca': 'submit_all', 'submit_all': 'submit_all',
+        'ket_thuc_tat_ca': 'end_all', 'end_all': 'end_all',
+        'luong_chay': 'workers', 'workers': 'workers',
+        'tai_khoan': 'users', 'accounts': 'users',
+        'o_lam_bai': 'accounts', 'slots': 'accounts',
+        'kiem_tra_key': 'user_verify', 'key': 'user_verify',
+        'cap_key': 'user_grant', 'capkey': 'user_grant',
+        'thu_hoi_key': 'user_revoke', 'revoke': 'user_revoke',
+        'xoa_key': 'user_delete_key', 'delete_key': 'user_delete_key',
+        'cap_vip': 'user_grant', 'grant_vip': 'user_grant',
+        'gia_han_key': 'user_renew', 'renew': 'user_renew',
+        'them_user': 'user_add', 'add_user': 'user_add',
+        'xoa_user': 'user_delete', 'del_user': 'user_delete',
+        'doi_mat_khau': 'user_reset_password', 'reset_password': 'user_reset_password',
+        'thong_tin_user': 'user_verify', 'user_info': 'user_verify',
+        'kho_key': 'keys', 'keys': 'keys',
+        'yeu_cau_key': 'key_requests', 'key_requests': 'key_requests',
+        'danh_sach_user': 'users', 'users': 'users',
+        'khoa_user': 'user_lock', 'user_lock': 'user_lock',
+        'mo_khoa_user': 'user_unlock', 'user_unlock': 'user_unlock',
+        'duyet_thiet_bi': 'approve_device', 'approve_device': 'approve_device',
+        'xuat_excel': 'backup', 'backup': 'backup',
+        'dat_kenh': 'set_channel', 'xem_kenh': 'list_channels', 'chuan_hoa': 'standardize',
+        'tu_dong_kenh': 'auto_map_channels', 'tudongkenh': 'auto_map_channels',
+        'kiem_tra_bot': 'ping', 'ping': 'ping',
+        'moi_bot': 'invite', 'invite': 'invite',
+        'cai_dat': 'settings', 'settings': 'settings',
+        'nhat_ky_he_thong': 'logs_system', 'logs_system': 'logs_system',
+        'thong_tin_bot': 'bot_info', 'bot_info': 'bot_info',
+        'thu_thong_bao': 'discord_test', 'discord_test': 'discord_test',
+    }
     return action_map.get(name, name), payload
 
 
@@ -5601,14 +6922,20 @@ def _discord_bot_worker():
                     print('[DISCORD] Gateway connected as %s (%d server).' % (bot_user, guild_count),
                           flush=True)
                     _log_event('DISCORD', 'Gateway READY as %s; guilds=%d' % (bot_user, guild_count))
-                    threading.Thread(target=_discord_register_commands, args=(token,),
+                    def _on_gateway_ready():
+                        _discord_register_commands(token)
+                        _discord_auto_map_guild_channels(token, force=False)
+                    threading.Thread(target=_on_gateway_ready,
                                      name='discord-register', daemon=True).start()
                     continue
                 if t == 'GUILD_CREATE':
-                    # The bot was just invited: refresh metadata and publish commands instantly.
+                    # The bot was just invited: refresh metadata, auto-map channels and publish commands instantly.
                     _DISCORD_META_CACHE['guilds'].clear()
                     _DISCORD_GUILD_META_CACHE.pop(str(d.get('id') or ''), None)
-                    threading.Thread(target=_discord_register_commands, args=(token,),
+                    def _on_guild_create():
+                        _discord_register_commands(token)
+                        _discord_auto_map_guild_channels(token, force=False)
+                    threading.Thread(target=_on_guild_create,
                                      name='discord-register-guild', daemon=True).start()
                     print('[DISCORD] Đã vào server %s; đăng ký lệnh / ngay lập tức.'
                           % (d.get('name') or d.get('id')), flush=True)
@@ -5617,7 +6944,11 @@ def _discord_bot_worker():
                     author = d.get('author') or {}
                     if author.get('bot'):
                         continue
-                    if listen_channels and str(d.get('channel_id') or '') not in listen_channels:
+                    content = str(d.get('content') or '').strip()
+                    listen_channels = _discord_listen_channels()
+                    word_norm = _strip_accents(content[1:].split(None, 1)[0]).lower() if content.startswith('!') and len(content) > 1 else ''
+                    always_allowed = word_norm in ('datkenh', 'xemkenh', 'chuanhoa', 'tudongkenh', 'autokenh', 'trogiup', 'help')
+                    if listen_channels and not always_allowed and str(d.get('channel_id') or '') not in listen_channels:
                         continue
                     message_id = str(d.get('id') or '')
                     if message_id:
@@ -5632,9 +6963,9 @@ def _discord_bot_worker():
                                     or int(message_id) > int(cmd_state['last_message_id'] or 0)):
                                 cmd_state['last_message_id'] = message_id
                             _save_discord_commands(cmd_state)
-                    content = str(d.get('content') or '').strip()
                     parsed = _parse_discord_command(content)
                     if parsed:
+                        parsed.setdefault('payload', {})['channel_id'] = str(d.get('channel_id') or '')
                         who = author.get('global_name') or author.get('username') or 'Discord User'
                         if not _discord_identity_is_admin(d):
                             try:
@@ -5681,13 +7012,15 @@ def _discord_bot_worker():
                     if d.get('type') == 2:
                         slash_name = str(data_obj.get('name') or '')
                         slash_options = data_obj.get('options') or []
-                        if slash_name == 'help':
+                        if slash_name in ('help', 'tro_giup'):
                             help_command = next((str(opt.get('value') or '')
                                                  for opt in slash_options
-                                                 if isinstance(opt, dict) and opt.get('name') == 'command'), '')
+                                                 if isinstance(opt, dict) and opt.get('name') in ('command', 'lenh')), '')
                             _discord_click_reply(d, _discord_help_payload(help_command))
                             continue
                         command, command_payload = _discord_slash_action(slash_name, slash_options)
+                        if isinstance(command_payload, dict) and not command_payload.get('channel_id'):
+                            command_payload['channel_id'] = str(d.get('channel_id') or '')
                         if not command:
                             _discord_click_reply(d, {'content': '❌ Lệnh không hợp lệ. Dùng `/help` để xem danh sách.'})
                             continue
@@ -5707,6 +7040,9 @@ def _discord_bot_worker():
                     if cid.startswith('qa:'):
                         acc_id = int(cid.split(':', 1)[1])
                         reply_text = _format_qa_for_discord(acc_id)
+                    elif cid.startswith('acc_stats:'):
+                        acc_id = int(cid.split(':', 1)[1])
+                        reply_text = _format_stats_for_discord(acc_id)
                     elif cid.startswith('ping_submit:'):
                         acc_id = int(cid.split(':', 1)[1])
                         _, reply_text, _ = _handle_ping_submit(acc_id, pinged_by=who_tag, source='discord')
@@ -5781,6 +7117,36 @@ def save_question_history(number, items):
         except Exception:
             try: temporary.unlink(missing_ok=True)
             except Exception: pass
+
+
+def load_account_stats(number):
+    with _ACCOUNT_STATS_LOCK:
+        try:
+            data = json.loads(DASHBOARD_STATS_FILE.read_text(encoding='utf-8'))
+            rec = data.get(str(number), {}) if isinstance(data, dict) else {}
+            return dict(rec) if isinstance(rec, dict) else {}
+        except Exception:
+            return {}
+
+
+def save_account_stats(number, stats):
+    with _ACCOUNT_STATS_LOCK:
+        temporary = DASHBOARD_STATS_FILE.with_name(DASHBOARD_STATS_FILE.name + '.tmp')
+        try:
+            data = json.loads(DASHBOARD_STATS_FILE.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        try:
+            data[str(number)] = dict(stats or {})
+            temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+            os.replace(str(temporary), str(DASHBOARD_STATS_FILE))
+        except Exception:
+            try:
+                temporary.unlink(missing_ok=True)
+            except Exception:
+                pass
 
 
 def _local_ipv4_addresses():
@@ -6973,6 +8339,8 @@ def update_account_progress(cdp):
                 'items': question_map.get('items') or [],
                 'updated_at': time.strftime('%H:%M:%S'),
             }
+    if hasattr(account, 'persist_stats'):
+        account.persist_stats()
 
 
 def _flip_truefalse(value):
@@ -6998,6 +8366,8 @@ def _record_question_time(qnum, seconds, answer_seconds=None, transition_seconds
                                        'transition_seconds': round(transition_value, 1),
                                        'at': time.strftime('%H:%M:%S')})
         del account.question_times[:-200]
+    if hasattr(account, 'persist_stats'):
+        account.persist_stats()
     schedule_discord_sync(account)
 
 
@@ -7185,20 +8555,30 @@ def extract_options_from_state(state):
     """Read A/B/C/D rows from the page body when the prompt container omitted them."""
     raw = str((state or {}).get('body') or (state or {}).get('text') or '')
     lines = [clean(line) for line in raw.splitlines() if clean(line)]
+    ui_chrome = {'báo lỗi', 'chưa làm', 'đã làm', 'đáp án của bạn', 'đáp án đúng', 'lưu ý', 'xem lời giải', 'nộp bài', 'kết thúc'}
+    marker_only_re = re.compile(r'^([A-Da-d])\s*[\.\):]?\s*$')
+    inline_re = re.compile(r'^([A-Da-d])\s*[\.\):]\s*(.+)$')
     found = {}
     index = 0
     while index < len(lines):
         line = lines[index]
-        match = re.match(r'^([A-Da-d])\s*[\.\):]?\s*(.*)$', line)
-        if match:
-            letter = match.group(1).upper()
-            value = match.group(2).strip()
-            if not value and index + 1 < len(lines):
+        m_only = marker_only_re.match(line)
+        if m_only:
+            letter = m_only.group(1).upper()
+            if index + 1 < len(lines):
                 candidate = lines[index + 1]
-                if len(candidate) >= 8 and not re.match(r'^[A-Da-d]\s*[\.\):]', candidate):
-                    value = candidate
+                if (candidate and candidate.casefold() not in ui_chrome
+                        and not marker_only_re.match(candidate)
+                        and not inline_re.match(candidate)):
+                    found.setdefault(letter, candidate)
                     index += 1
-            if len(value) >= 3:
+            index += 1
+            continue
+        m_inline = inline_re.match(line)
+        if m_inline:
+            letter = m_inline.group(1).upper()
+            value = m_inline.group(2).strip()
+            if value and value.casefold() not in ui_chrome:
                 found.setdefault(letter, value)
         index += 1
     if len(found) >= 2:
@@ -9559,6 +10939,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             if wrong_this:
                 correct_pairs = dict(pairs)
                 pairs = {k: _flip_truefalse(v) for k, v in pairs.items()}
+                parsed_summary = '\n'.join('%s = %s' % (k, pairs[k]) for k in ('a','b','c','d')) + ' (cố tình sai)'
                 if account:
                     with account.lock:
                         account.wrong_answer_used += 1
@@ -9647,6 +11028,7 @@ def run_assignment(cdp, api_key, model, ai_mode, provider, web_cdp=None, logger=
             print('[+] Essay answer verified in %s via %s' % (r.get('target'), r.get('via')))
             if r.get('clearedMisplaced'):
                 print('[+] Removed the matching answer from the link field.')
+            parsed_summary = clean(ans)[:1500]
             select_ok = True
             click_summary = 'essay text pasted with trailing space to %s' % (r.get('target') or 'editor')
 
@@ -10373,6 +11755,14 @@ def run_self_tests():
               _verify_password('newpass99', tool_user.get('password_hash') or ''))
         revoked, message = _revoke_key_for_username('khachtool', 'tester')
         check('revoke a login account key', revoked, message)
+        del_ok, del_msg, _ = _admin_delete_license('khachtool', 'Vi phạm nội quy', 'admin')
+        with _TOOL_AUTH_LOCK:
+            after_del_db = _load_tool_auth()
+            after_del_user = after_del_db['users'].get('khachtool') or {}
+            del_st = _user_license_status(after_del_user, '', after_del_db)
+        check('admin delete key blocks user with reason',
+              del_ok and del_st['deleted_by_admin'] and not del_st['active']
+              and del_st['delete_reason'] == 'Vi phạm nội quy', (del_ok, del_msg, del_st))
         deleted, message = _delete_tool_user('khachtool')
         check('delete a login account', deleted, message)
     finally:
@@ -10462,12 +11852,12 @@ def run_self_tests():
                      {'name': 'seconds', 'value': 120}])
         check('slash /hold maps seconds', slash_action == 'hold'
               and slash_payload.get('seconds') == 120, (slash_action, slash_payload))
-        single_help = json.dumps(_discord_help_payload('capkey'), ensure_ascii=False)
+        single_help = json.dumps(_discord_help_payload('cap_key'), ensure_ascii=False)
         check('help shows usage for one command',
-              '/capkey' in single_help and 'hours' in single_help)
+              '/cap_key' in single_help and 'so_gio' in single_help, single_help[:160])
         overview_help = json.dumps(_discord_help_payload(), ensure_ascii=False)
-        check('help lists many commands in one message',
-              all(name in overview_help for name in ('start', 'capkey', 'logs_system', 'discord_test')))
+        check('help lists many Vietnamese commands in one message',
+              all(name in overview_help for name in ('bat_dau', 'cap_key', 'dat_kenh', 'xoa_key', 'xuat_excel', 'thu_thong_bao')))
     finally:
         globals()['_accounts_list'] = original_accounts
         globals()['get_dashboard_setting'] = original_setting
@@ -10652,6 +12042,10 @@ def run_self_tests():
           'A. Cung cấp hạt' in extract_options_from_state(
               {'body': 'Câu hỏi mẫu?\nA. Cung cấp hạt cho vụ sau.\nB. Là giống đã chọn.\n'
                        'C. Làm cơ sở so sánh.\nD. Nguồn vật liệu mới.'}))
+    multiline_opts = extract_options_from_state(
+        {'body': 'Báo lỗi\nChưa làm\nDespite its convenience\nA\napps\nB\napply\nC\nbook\nD\ncalls'})
+    check('multiline OnLuyen options ignore UI chrome and keep short options',
+          multiline_opts == 'A. apps\nB. apply\nC. book\nD. calls', multiline_opts)
 
     class _QAHistoryAccount:
         number = 88
@@ -10810,6 +12204,290 @@ def run_self_tests():
           flow_result == (True, 'submission_success_verified') and submit_calls == ['end', 'submit'],
           (flow_result, submit_calls))
 
+    check('client disconnect detector matches ConnectionAbortedError and WinError 10053',
+          _is_client_disconnect_error(ConnectionAbortedError(10053, 'aborted'))
+          and _is_client_disconnect_error(OSError(errno.ECONNRESET, 'reset'))
+          and not _is_client_disconnect_error(RuntimeError('real bug')))
+
+    sample_score_hist = [
+        {'number': '1', 'kind': 'mcq', 'answer': 'A', 'verified': True, 'skipped': False},
+        {'number': '2', 'kind': 'mcq', 'answer': 'B (cố tình sai; đúng: A)', 'verified': True, 'skipped': False},
+        {'number': '3', 'kind': 'truefalse', 'answer': 'a = Đúng\nb = Sai', 'verified': True, 'skipped': False},
+        {'number': '4', 'kind': 'truefalse', 'answer': 'a = Sai', 'verified': True, 'skipped': False, 'tf_correct_items': 2},
+        {'number': '5', 'kind': 'truefalse', 'answer': 'a = Sai (cố tình sai)', 'verified': True, 'skipped': False},
+        {'number': '6', 'kind': 'essay', 'answer': '42', 'verified': True, 'skipped': False},
+    ]
+    sc_res = _compute_account_score(sample_score_hist, total_questions=6)
+    # 0.25 + 0.0 + 1.0 + 0.25 + 0.0 + 0.25 = 1.75 / 3.75 -> 4.67/10
+    check('GDPT 2025 score engine computes MCQ, progressive TF and scaled 10',
+          sc_res['earned_points'] == 1.75 and sc_res['max_points'] == 3.75
+          and sc_res['score_10'] == 4.67 and sc_res['mcq']['correct'] == 1
+          and sc_res['truefalse']['correct_full'] == 1 and sc_res['short']['correct'] == 1,
+          sc_res)
+    tf_map_ok = (
+        _TF_PROGRESSIVE_POINTS[1] == 0.1 and _TF_PROGRESSIVE_POINTS[2] == 0.25
+        and _TF_PROGRESSIVE_POINTS[3] == 0.5 and _TF_PROGRESSIVE_POINTS[4] == 1.0
+    )
+    check('GDPT 2025 true/false progressive points match 0.1/0.25/0.5/1.0', tf_map_ok)
+    discord_score_payload = _build_discord_payload(
+        {'id': 1, 'display_name': 'Score TK', 'username': 's@example.com', 'state': 'running',
+         'logs': [], 'score': sc_res}, bot_mode=True)
+    discord_score_json = json.dumps(discord_score_payload, ensure_ascii=False)
+    check('Discord payload includes GDPT 2025 score field and stats button',
+          'Điểm tạm tính (2025)' in discord_score_json
+          and '4.67 / 10' in discord_score_json
+          and 'acc_stats:1' in discord_score_json)
+    sc_partial_20 = _compute_account_score(
+        [{'number': str(i), 'kind': 'mcq', 'answer': 'A', 'verified': True, 'skipped': False} for i in range(1, 11)],
+        total_questions=20)
+    sc_cap_50 = _compute_account_score(
+        [{'number': str(i), 'kind': 'mcq', 'answer': 'A', 'verified': True, 'skipped': False} for i in range(1, 51)],
+        total_questions=50)
+    check('Score scales to total questions and never exceeds 10.0',
+          sc_partial_20['score_10'] == 5.0 and sc_cap_50['score_10'] == 10.0
+          and sc_cap_50['earned_points'] == 10.0 and sc_cap_50['max_points'] == 10.0,
+          (sc_partial_20, sc_cap_50))
+    check('Parse !thongke and slash /thongke Discord command',
+          (_parse_discord_command('!thongke') == {'action': 'stats', 'payload': {}}
+           and _discord_slash_action('thongke', [])[0] == 'stats'))
+
+    class _StatsAccount:
+        number = 12
+        display_name = 'Thống kê 12'
+        username = 'tk12@gmail.com'
+        state = 'running'
+        completed_questions = 6
+        total_questions = 6
+        question_history = sample_score_hist
+
+        def __init__(self):
+            self.lock = threading.RLock()
+
+    orig_by_id_st = globals().get('_account_by_id')
+    globals()['_account_by_id'] = lambda number: _StatsAccount() if int(number) == 12 else None
+    try:
+        stats_msg = _format_stats_for_discord(12)
+    finally:
+        globals()['_account_by_id'] = orig_by_id_st
+    check('Discord stats formatter outputs per-type counts and capped score',
+          'Trắc nghiệm: **2**' in stats_msg and 'Đúng/Sai: **3**' in stats_msg
+          and 'Tự luận: **1**' in stats_msg and '4.67 / 10' in stats_msg, stats_msg)
+
+    dash_html = _dashboard_page()
+    check('Dashboard UI renders score hooks and Stats tab sub-sections',
+          'Điểm TB tạm tính' in dash_html and 'panelScoreBox' in dash_html
+          and 'scoreBreakdownLine' in dash_html and 'view-stats' in dash_html
+          and 'statsSubCharts' in dash_html and 'statsSubCounts' in dash_html
+          and 'overviewScoreSection' in dash_html and 'keyDeletedGate' in dash_html
+          and 'supportFab' in dash_html and 'discordChTiendo' in dash_html)
+    check('Chart page includes GDPT 2025 score breakdown',
+          'Điểm tạm tính (10)' in chart_html and 'Bảng tính điểm theo phần' in chart_html)
+
+    # --- persisted runtime stats, TF partial DOM score, Excel export, Bot standardization, Delete Key ---
+    saved_stats_file = globals().get('DASHBOARD_STATS_FILE')
+    stats_tmp_dir = Path(tempfile.mkdtemp(prefix='onluyen-stats-'))
+    globals()['DASHBOARD_STATS_FILE'] = stats_tmp_dir / 'onluyen_account_stats.json'
+    try:
+        save_account_stats(91, {
+            'session_id': 'sess-91',
+            'state': 'submitted',
+            'completed_questions': 4,
+            'total_questions': 10,
+            'question_times': [{'q': '1', 'seconds': 11.0}, {'q': '2', 'seconds': 15.5}],
+            'question_map': {'total': 10, 'done': 4, 'remaining': 6, 'items': [{'n': 1, 'state': 'done'}]},
+        })
+        acc_reloaded = AccountSession(91)
+        snap91 = acc_reloaded.snapshot()
+        check('persisted account stats reload chart data after restart',
+              snap91['completed_questions'] == 4 and len(snap91['question_times']) == 2
+              and snap91['question_map'].get('done') == 4, snap91)
+    finally:
+        globals()['DASHBOARD_STATS_FILE'] = saved_stats_file
+        try:
+            for ch in stats_tmp_dir.iterdir():
+                ch.unlink()
+            stats_tmp_dir.rmdir()
+        except OSError:
+            pass
+
+    tf_dom_item = {
+        'number': '18', 'kind': 'truefalse',
+        'answer': 'a = Đúng\nb = Sai\nc = Đúng\nd = Sai',
+        'result': 'a->Đúng(verified=True), b->Sai(verified=True), c->Đúng(verified=True), d->Sai(verified=False)',
+        'verified': False, 'skipped': False,
+    }
+    tf_dom_scored = _score_question_entry(tf_dom_item)
+    check('truefalse scoring reads verified=True sub-items from result even if top-level verified is False',
+          tf_dom_scored['tf_items'] == 3 and tf_dom_scored['points'] == 0.5, tf_dom_scored)
+
+    import zipfile, io
+    xlsx_bytes = _build_accounts_snapshot_xlsx()
+    check('Excel export returns a valid xlsx zip archive',
+          xlsx_bytes[:2] == b'PK' and len(xlsx_bytes) > 500)
+    with zipfile.ZipFile(io.BytesIO(xlsx_bytes)) as zf:
+        wb_xml = zf.read('xl/workbook.xml').decode('utf-8', errors='replace')
+        sheet_xml = zf.read('xl/worksheets/sheet1.xml').decode('utf-8', errors='replace')
+        sheet2_xml = zf.read('xl/worksheets/sheet2.xml').decode('utf-8', errors='replace')
+    check('Excel has 2 sheets (TK_Tool + TK_OnLuyen) and activation/expiry columns',
+          'TK_Tool' in wb_xml and 'TK_OnLuyen' in wb_xml
+          and 'Thời gian kích hoạt' in sheet_xml and 'Ngày kết thúc / Hết hạn' in sheet_xml
+          and 'Tài khoản OnLuyen' in sheet2_xml and 'Mật khẩu OnLuyen' in sheet2_xml,
+          (wb_xml[:200], sheet2_xml[:160]))
+
+    check('Vietnamese Discord prefix commands parse cleanly',
+          (_parse_discord_command('!đặtkênh dangnhap') == {'action': 'set_channel', 'payload': {'category': 'dangnhap', 'target_channel': ''}}
+           and _parse_discord_command('!xóakey user1 Hết hạn') == {'action': 'user_delete_key', 'payload': {'username': 'user1', 'reason': 'Hết hạn'}}
+           and _parse_discord_command('!xuấtexcel') == {'action': 'backup', 'payload': {}}))
+    check('Vietnamese slash /xoa_key and /dat_kenh map actions cleanly',
+          (_discord_slash_action('xoa_key', [{'name': 'tai_khoan', 'value': 'u1'}, {'name': 'ly_do', 'value': 'Vi phạm'}])
+           == ('user_delete_key', {'username': 'u1', 'reason': 'Vi phạm'})
+           and _discord_slash_action('dat_kenh', [{'name': 'muc', 'value': 'hotro'}])
+           == ('set_channel', {'username': '', 'category': 'hotro', 'target_channel': ''})))
+
+    saved_dstate_file = globals().get('DISCORD_STATE_FILE')
+    dstate_dir = Path(tempfile.mkdtemp(prefix='onluyen-dstate-'))
+    globals()['DISCORD_STATE_FILE'] = dstate_dir / 'discord_state.json'
+    orig_bot_api = globals().get('_discord_bot_api')
+    orig_bot_tok = globals().get('_discord_bot_token')
+    orig_bot_uid = globals().get('_discord_bot_user_id')
+    orig_res_ch = globals().get('_resolve_discord_channel')
+    bot_calls = []
+
+    def fake_bot_api(method, path, payload=None, bot_token=''):
+        bot_calls.append((method, path))
+        if method == 'GET' and '/messages' in path:
+            return [
+                {'id': '902', 'author': {'id': '1577680656731738133', 'bot': True},
+                 'embeds': [{'title': '🔓 Đăng nhập vào Tool', 'description': 'Tài khoản **`admin`** vừa đăng nhập.',
+                             'footer': {'text': 'OnLuyen Tool · Nhật ký đăng nhập (Ẩn)'}}]},
+                {'id': '901', 'author': {'id': '999', 'bot': True}, 'webhook_id': '111',
+                 'embeds': [{'title': '🔓 Đăng nhập vào Tool', 'description': 'Tài khoản **`admin`** vừa đăng nhập.'}]},
+            ]
+        if method == 'PATCH':
+            return {'id': path.rsplit('/', 1)[-1]}
+        return {}
+
+    globals()['_discord_bot_api'] = fake_bot_api
+    globals()['_discord_bot_token'] = lambda: 'bot-tok-test'
+    globals()['_discord_bot_user_id'] = lambda tok='': '1577680656731738133'
+    globals()['_resolve_discord_channel'] = lambda cat='': '777888999000111222'
+    _BOT_STANDARDIZED_TAGS.discard(('777888999000111222', 'dangnhap:auth:admin'))
+    try:
+        login_emb = {'embeds': [{'title': '🔓 Đăng nhập vào Tool', 'description': 'Tài khoản **`admin`** vừa đăng nhập.'}]}
+        ok1, m1, mid1 = _bot_upsert_category_message(
+            'dangnhap', 'auth:admin', login_emb,
+            match_terms=['`admin`'], category_markers=('đăng nhập vào tool',), dedupe=True)
+        bot_calls.clear()
+        ok2, m2, mid2 = _bot_upsert_category_message(
+            'dangnhap', 'auth:admin', login_emb,
+            match_terms=['`admin`'], category_markers=('đăng nhập vào tool',), dedupe=True)
+        check('Bot upsert standardizes duplicates then edits 1 message on subsequent logins',
+              ok1 and ok2 and mid1 == '902' and mid2 == '902'
+              and m1 == 'bot_edited' and m2 == 'bot_edited'
+              and bot_calls == [('PATCH', '/channels/777888999000111222/messages/902')],
+              (ok1, m1, mid1, ok2, m2, mid2, bot_calls))
+    finally:
+        globals()['DISCORD_STATE_FILE'] = saved_dstate_file
+        globals()['_discord_bot_api'] = orig_bot_api
+        globals()['_discord_bot_token'] = orig_bot_tok
+        globals()['_discord_bot_user_id'] = orig_bot_uid
+        globals()['_resolve_discord_channel'] = orig_res_ch
+        try:
+            for ch in dstate_dir.iterdir():
+                ch.unlink()
+            dstate_dir.rmdir()
+        except OSError:
+            pass
+
+    # --- duplicate slash commands cleared when guild exists & auto-map exact server channels ---
+    reg_calls = []
+    orig_reg_api = globals().get('_discord_bot_api')
+    orig_guilds_fn = globals().get('_discord_bot_guild_ids')
+    orig_save_set = globals().get('save_dashboard_settings')
+    orig_get_set = globals().get('get_dashboard_setting')
+    saved_cmds_state = dict(_DISCORD_COMMANDS_STATE)
+    saved_cmds_state['registered_guilds'] = set(_DISCORD_COMMANDS_STATE.get('registered_guilds') or ())
+    _DISCORD_COMMANDS_STATE['registered_guilds'] = set()
+    _DISCORD_COMMANDS_STATE['global_cleared'] = False
+    captured_settings = {}
+
+    def fake_reg_api(method, path, payload=None, bot_token=''):
+        reg_calls.append((method, path, payload))
+        if method == 'GET' and path == '/guilds/g1/channels':
+            return [
+                {'id': '101', 'type': 0, 'name': 'chat-tổng'},
+                {'id': '102', 'type': 0, 'name': 'command'},
+                {'id': '103', 'type': 0, 'name': 'thông-báo-bot-làm-bài'},
+                {'id': '104', 'type': 0, 'name': 'tài-khoản'},
+                {'id': '105', 'type': 0, 'name': 'đăng-nhập'},
+                {'id': '106', 'type': 0, 'name': 'đăng-xuất'},
+                {'id': '107', 'type': 0, 'name': 'user-pass'},
+                {'id': '108', 'type': 0, 'name': 'key'},
+                {'id': '109', 'type': 0, 'name': 'yêu-cầu-key'},
+                {'id': '110', 'type': 0, 'name': 'key-đã-kích-hoạt'},
+                {'id': '111', 'type': 0, 'name': 'chuyển-thiết-bị'},
+            ]
+        return {}
+
+    globals()['_discord_bot_api'] = fake_reg_api
+    globals()['_discord_bot_guild_ids'] = lambda tok='': ['g1']
+    globals()['save_dashboard_settings'] = lambda ch: captured_settings.update(ch) or ch
+    globals()['get_dashboard_setting'] = lambda k, d=None: captured_settings.get(k, d)
+    test_bot_tok = 'MTU3NzY4MDY1NjczMTczODEzMw.test.sig'
+    try:
+        _discord_register_commands(test_bot_tok, force=True)
+        cleared_global = any(m == 'PUT' and p.endswith('/commands') and '/guilds/' not in p and pay == []
+                             for m, p, pay in reg_calls)
+        registered_guild = any(m == 'PUT' and '/guilds/g1/commands' in p and isinstance(pay, list) and len(pay) > 30
+                               for m, p, pay in reg_calls)
+        check('registering guild slash commands clears global scope to avoid duplicates',
+              cleared_global and registered_guild, [(m, p) for m, p, _ in reg_calls])
+
+        ok_m, _, ch_map = _discord_auto_map_guild_channels(test_bot_tok, force=True)
+        check('auto-map matches all 11 exact server channels cleanly',
+              ok_m and ch_map.get('tiendo') == '103' and ch_map.get('dangky') == '104'
+              and ch_map.get('dangnhap') == '105' and ch_map.get('dangxuat') == '106'
+              and ch_map.get('danhsach') == '107' and ch_map.get('key') == '108'
+              and ch_map.get('yeucaukey') == '109' and ch_map.get('keydakichhoat') == '110'
+              and ch_map.get('chuyenthietbi') == '111' and ch_map.get('command') == '102'
+              and ch_map.get('hotro') == '101', ch_map)
+    finally:
+        globals()['_discord_bot_api'] = orig_reg_api
+        globals()['_discord_bot_guild_ids'] = orig_guilds_fn
+        globals()['save_dashboard_settings'] = orig_save_set
+        globals()['get_dashboard_setting'] = orig_get_set
+        _DISCORD_COMMANDS_STATE.clear()
+        _DISCORD_COMMANDS_STATE.update(saved_cmds_state)
+
+    # --- cloud sync handles empty webhook URL safely & recovery_password is readable in TK_Tool Excel sheet ---
+    orig_disable = os.environ.pop('ONLUYEN_DISABLE_CLOUD_SYNC', None)
+    orig_sync_tok = globals().get('_discord_bot_token')
+    orig_sync_ch = globals().get('_resolve_discord_channel')
+    globals()['_discord_bot_token'] = lambda: ''
+    globals()['_resolve_discord_channel'] = lambda cat='': ''
+    try:
+        sync_ok = _sync_auth_with_cloud(push=False, force=True)
+        check('cloud sync handles empty webhook URL without ValueError unknown url type', sync_ok is True, sync_ok)
+    finally:
+        globals()['_discord_bot_token'] = orig_sync_tok
+        globals()['_resolve_discord_channel'] = orig_sync_ch
+        if orig_disable is not None:
+            os.environ['ONLUYEN_DISABLE_CLOUD_SYNC'] = orig_disable
+
+    orig_load_auth_rec = globals().get('_load_tool_auth')
+    globals()['_load_tool_auth'] = lambda: {'users': {
+        'hocsinh_rec': {'username': 'hocsinh_rec', 'role': 'user', 'status': 'active',
+                        'recovery_password': 'MatKhauKhoiPhuc99', 'license': {}},
+    }}
+    try:
+        rec_xlsx = _build_accounts_snapshot_xlsx()
+        with zipfile.ZipFile(io.BytesIO(rec_xlsx)) as zf:
+            s1_rec = zf.read('xl/worksheets/sheet1.xml').decode('utf-8', errors='replace')
+        check('TK_Tool Excel sheet exposes readable recovery_password for non-admin accounts',
+              'MatKhauKhoiPhuc99' in s1_rec and '(đã mã hóa bảo mật)' not in s1_rec)
+    finally:
+        globals()['_load_tool_auth'] = orig_load_auth_rec
+
     print('[SELF-TEST] %d passed, %d failed' % (passed[0], failed[0]), flush=True)
     return failed[0] == 0
 
@@ -10898,6 +12576,30 @@ class AccountSession:
         self.discord_pinged_by = ''
         self.discord_pinged_at = ''
         self.question_history = load_question_history(number)
+        saved_stats = load_account_stats(number)
+        self.session_id = str(saved_stats.get('session_id') or '')
+        if saved_stats.get('username') and not self.username:
+            self.username = str(saved_stats.get('username') or '')
+        if isinstance(saved_stats.get('question_times'), list):
+            self.question_times = [dict(x) for x in saved_stats['question_times'][-200:] if isinstance(x, dict)]
+        if isinstance(saved_stats.get('question_map'), dict):
+            qm = saved_stats['question_map']
+            self.question_map = {
+                'total': int(qm.get('total') or 0),
+                'done': int(qm.get('done') or 0),
+                'remaining': int(qm.get('remaining') or 0),
+                'current': int(qm.get('current') or 0),
+                'items': list(qm.get('items') or []),
+                'updated_at': str(qm.get('updated_at') or ''),
+            }
+        self.completed_questions = int(saved_stats.get('completed_questions') or 0)
+        self.total_questions = int(saved_stats.get('total_questions') or 0)
+        self.current_question = str(saved_stats.get('current_question') or '')
+        self.current_section = str(saved_stats.get('current_section') or '')
+        self.started_at = float(saved_stats.get('started_at') or 0.0)
+        self.started_at_str = str(saved_stats.get('started_at_str') or '')
+        self.ended_at = float(saved_stats.get('ended_at') or 0.0)
+        self.completed_at = str(saved_stats.get('completed_at') or '')
         self.submit_mode = 'manual'
         wrong_cfg = (get_dashboard_setting('account_wrong') or {}).get(str(number)) or {}
         try: self.wrong_answer_count = max(0, min(200, int(wrong_cfg.get('count') or 0)))
@@ -10920,6 +12622,35 @@ class AccountSession:
         if not safe.startswith('[DISCORD]'):
             schedule_discord_sync(self, immediate=False)
 
+    def persist_stats(self):
+        with self.lock:
+            payload = {
+                'session_id': self.session_id,
+                'username': self.username,
+                'completed_questions': int(self.completed_questions or 0),
+                'total_questions': int(self.total_questions or 0),
+                'current_question': self.current_question,
+                'current_section': self.current_section,
+                'started_at': float(self.started_at or 0.0),
+                'started_at_str': self.started_at_str,
+                'ended_at': float(self.ended_at or 0.0),
+                'completed_at': self.completed_at,
+                'question_map': dict(self.question_map),
+                'question_times': list(self.question_times[-200:]),
+            }
+        save_account_stats(self.number, payload)
+
+    def _session_history_items(self):
+        with self.lock:
+            items = list(self.question_history)
+            sid = str(getattr(self, 'session_id', '') or '')
+        if sid:
+            scoped = [x for x in items if str(x.get('session_id') or '') == sid]
+            if scoped:
+                return scoped
+            return []
+        return items
+
     def record_question(self, number, kind, qid, question, options, answer, result,
                         verified, skipped=False, skip_reason=''):
         entry = {'number': str(number or ''), 'kind': str(kind or ''), 'qid': str(qid or ''),
@@ -10927,7 +12658,14 @@ class AccountSession:
                  'answer': '' if skipped else str(answer or '')[:2500],
                  'result': str(result or '')[:500], 'verified': bool(verified),
                  'skipped': bool(skipped), 'skip_reason': str(skip_reason or '')[:300],
+                 'session_id': str(getattr(self, 'session_id', '') or ''),
                  'time': time.strftime('%Y-%m-%d %H:%M:%S')}
+        if entry['kind'].strip().lower() == 'truefalse':
+            tf_cnt = _extract_tf_verified_items(entry)
+            if tf_cnt is not None and 'cố tình sai' not in entry['answer'].lower():
+                entry['tf_correct_items'] = tf_cnt
+                if tf_cnt == 4:
+                    entry['verified'] = True
         with self.lock:
             same = next((i for i, old in enumerate(self.question_history)
                          if (entry['qid'] and old.get('qid') == entry['qid']) or
@@ -10936,11 +12674,18 @@ class AccountSession:
             if same is None:
                 self.question_history.append(entry)
             else:
-                self.question_history.pop(same)
-                self.question_history.append(entry)
+                old_entry = self.question_history.pop(same)
+                if skipped and old_entry.get('verified') and old_entry.get('answer'):
+                    old_entry['time'] = entry['time']
+                    if entry['session_id']:
+                        old_entry['session_id'] = entry['session_id']
+                    self.question_history.append(old_entry)
+                else:
+                    self.question_history.append(entry)
             del self.question_history[:-300]
             saved_history = [dict(item) for item in self.question_history]
         save_question_history(self.number, saved_history)
+        self.persist_stats()
 
     def snapshot(self):
         with self.lock:
@@ -10978,6 +12723,7 @@ class AccountSession:
                     'eta_seconds': eta_seconds,
                     'estimated_finish_at': finish_at,
                     'question_count': len(self.question_history),
+                    'score': _compute_account_score(self._session_history_items(), total_questions=self.total_questions),
                     'hold_remaining': max(0, int(self.hold_until - time.time() + 0.999)),
                     'recording': self.recording,
                     'recording_file': self.recording_file,
@@ -12633,6 +14379,8 @@ def _account_worker(account, username, password, ai_mode, provider):
                                      'ready_to_submit', 'submitted', 'submission_unconfirmed'):
                 account.state = 'stopped'
         _log_event('WORKER', 'Worker finished with state=%s' % account.state, worker_id=worker_id)
+        if hasattr(account, 'persist_stats'):
+            account.persist_stats()
         schedule_discord_sync(account, immediate=True)
         _ACCOUNT_CONTEXT.account = None
         _ACCOUNT_CONTEXT.secrets = ()
@@ -12692,6 +14440,7 @@ def _start_account(account, payload):
         account.submitted_screenshot = ''
         account.completed_at = ''
         now_ts = time.time()
+        account.session_id = time.strftime('%Y%m%d_%H%M%S_', time.localtime(now_ts)) + secrets.token_hex(2)
         account.started_at = now_ts
         account.started_at_str = time.strftime('%H:%M:%S %d/%m/%Y', time.localtime(now_ts))
         account.ended_at = 0.0
@@ -12700,6 +14449,8 @@ def _start_account(account, payload):
         account.current_question = ''
         account.current_question_text = ''
         account.current_section = 'Đang khởi động'
+        account.question_times = []
+        account.question_map = {'total': 0, 'done': 0, 'remaining': 0, 'current': 0, 'items': [], 'updated_at': ''}
         account.discord_confirmed = False
         account.discord_confirmed_by = ''
         account.discord_confirmed_at = ''
@@ -13118,6 +14869,37 @@ def _account_chart_page(account_id):
     avg_answer = (sum(answer_vals) / n_points) if n_points else 0.0
     avg_transition = (sum(transition_vals) / n_points) if n_points else 0.0
     avg_speed = (sum(speed_vals) / n_points) if n_points else 0.0
+    score = snap.get('score') or _compute_account_score(getattr(account, 'question_history', []) or [], total_questions=total)
+    mcq_s = score.get('mcq') or {}
+    tf_s = score.get('truefalse') or {}
+    short_s = score.get('short') or {}
+    score_10_str = ('%.2f/10' % score['score_10']) if score.get('score_10') is not None else '—'
+    score_raw_str = ('%.2f / %.2fđ' % (score.get('earned_points') or 0.0, score.get('max_points') or 0.0)) if (score.get('max_points') or 0) > 0 else '0.00đ'
+    score_chips = []
+    for pq in (score.get('per_question') or []):
+        st = pq.get('status')
+        bg = '#16A34A' if st == 'correct' else ('#D97706' if st == 'partial' else ('#DC2626' if st == 'wrong' else '#64748B'))
+        lbl = 'bỏ qua' if st == 'skipped' else ('+%.2fđ' % float(pq.get('points') or 0))
+        k_lbl = 'Đ/S' if pq.get('kind') == 'truefalse' else ('TN' if pq.get('kind') == 'mcq' else 'TL')
+        score_chips.append('<span style="display:inline-block;margin:2px;padding:3px 7px;border-radius:6px;background:%s;color:#fff;font-size:11px">Câu %s (%s): %s</span>'
+                           % (bg, pq.get('number') or '?', k_lbl, lbl))
+    score_panel = (
+        '<div class="scorePanel">'
+        '<div class="scoreGrid">'
+        '<div class="scoreCell"><small>Phần I · Trắc nghiệm (0.25đ/câu)</small><b>%d/%d câu · %.2f/%.2fđ</b></div>'
+        '<div class="scoreCell"><small>Phần II · Đúng / Sai (0.1 / 0.25 / 0.5 / 1.0đ)</small><b>%d/%d câu (%d/%d ý) · %.2f/%.2fđ</b></div>'
+        '<div class="scoreCell"><small>Phần III · Tự luận / Ngắn (0.25đ/câu)</small><b>%d/%d câu · %.2f/%.2fđ</b></div>'
+        '</div>'
+        '<p class="muted" style="margin:8px 0 6px">Quy tắc Bộ GD&amp;ĐT 2025: Trắc nghiệm +0.25đ/câu · Đúng/Sai (1 ý = 0.1đ, 2 ý = 0.25đ, 3 ý = 0.5đ, 4 ý = 1.0đ) · Bỏ qua: %d câu</p>'
+        '<div>%s</div>'
+        '</div>'
+    ) % (
+        int(mcq_s.get('correct') or 0), int(mcq_s.get('count') or 0), float(mcq_s.get('points') or 0), float(mcq_s.get('max_points') or 0),
+        int(tf_s.get('correct_full') or 0), int(tf_s.get('count') or 0), int(tf_s.get('items_correct') or 0), int(tf_s.get('count') or 0) * 4, float(tf_s.get('points') or 0), float(tf_s.get('max_points') or 0),
+        int(short_s.get('correct') or 0), int(short_s.get('count') or 0), float(short_s.get('points') or 0), float(short_s.get('max_points') or 0),
+        int(score.get('skipped_count') or 0),
+        ''.join(score_chips) if score_chips else '<span class="muted">Chưa có câu hỏi nào được chấm điểm.</span>'
+    )
     chart_svg = ('<p class="chartSummary">Trung bình: làm %.1fs · chuyển %.1fs · %.1f câu/phút</p>'
                  '<div class="legend">'
                  '<span><i style="background:#7ea6e8"></i>Thời gian làm bài (giây)</span>'
@@ -13137,6 +14919,11 @@ def _account_chart_page(account_id):
             '.stats{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 18px}'
             '.stat{background:#152340;border:1px solid #2B3D63;border-radius:10px;padding:8px 12px;'
             'font-size:12px}.stat b{font-size:16px;display:block;color:#fff}'
+            '.stat.scoreStat{background:#122b26;border-color:#236652}.stat.scoreStat b{color:#5eead4}'
+            '.scorePanel{background:#152340;border:1px solid #2B3D63;border-radius:12px;padding:12px;margin-top:14px}'
+            '.scoreGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}'
+            '.scoreCell{background:#0f1930;border:1px solid #253659;border-radius:9px;padding:8px 10px}'
+            '.scoreCell small{display:block;color:#93a4c3;font-size:11px}.scoreCell b{display:block;color:#e2e8f0;font-size:13px;margin-top:2px}'
             '.chartBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:12px;padding:10px}'
             '.chartSummary{margin:0 0 8px;color:#5b4038;font-size:12px;font-weight:600}'
             '.legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px;color:#5b4038;font-size:12px}'
@@ -13149,9 +14936,13 @@ def _account_chart_page(account_id):
             '<div class="stat">Còn lại<b>%d</b></div>'
             '<div class="stat">Trung bình/câu<b>%.1fs</b></div>'
             '<div class="stat">Câu hiện tại<b>%s</b></div>'
+            '<div class="stat scoreStat">Điểm tạm tính (10)<b>%s</b></div>'
+            '<div class="stat scoreStat">Điểm hệ 2025<b>%s</b></div>'
             '</div>'
             '<h3 style="font-size:14px;margin:0 0 8px">Biểu đồ thời gian làm bài</h3>'
             '<div class="chartBox">%s</div>'
+            '<h3 style="font-size:14px;margin:18px 0 8px">Bảng tính điểm theo phần (Chuẩn GDPT 2025)</h3>'
+            '%s'
             '<h3 style="font-size:14px;margin:18px 0 8px">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</h3>'
             '<div>%s</div>'
             '<p class="muted" style="margin-top:16px">%s</p>'
@@ -13159,7 +14950,8 @@ def _account_chart_page(account_id):
         name.encode('ascii', 'ignore').decode() or 'account',
         name, account_id, time.strftime('%H:%M:%S %d/%m/%Y'),
         done, total, remaining, avg, snap.get('current_question') or '—',
-        chart_svg, ''.join(chips),
+        score_10_str, score_raw_str,
+        chart_svg, score_panel, ''.join(chips),
         ('Cập nhật: ' + str(qmap.get('updated_at') or '—')))
 
 
@@ -13311,7 +15103,7 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .overviewHead,.viewHead{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px;flex-wrap:wrap}
 .overviewHead h2,.viewHead h2{font-size:21px;letter-spacing:-.035em;margin:0 0 3px}
 .overviewHead p,.viewHead p{margin:0}.quickActions{display:flex;gap:8px;flex-wrap:wrap}
-.summaryGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.summaryGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 14px}
 .summaryCard,.speedPanel,.accountOverview,.overviewTools,.settingCard{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 26px rgba(35,55,95,.05)}
 .summaryCard{padding:16px 18px;position:relative;overflow:hidden}
 .summaryCard::after{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:#8c9ab2}
@@ -13319,10 +15111,11 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .summaryCard[data-kind="waiting"]::after{background:#e59d2c}
 .summaryCard[data-kind="done"]::after{background:#0f9d68}
 .summaryCard[data-kind="issue"]::after{background:#d63c37}
+.summaryCard[data-kind="score"]::after{background:#0d9488}
 .summaryCard small{display:block;color:var(--muted);font-size:11px;font-weight:600}
 .summaryCard strong{display:block;margin-top:4px;font-size:28px;line-height:1.15;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .summaryCard .summaryDot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:#71809b}
-.summaryCard[data-kind="running"] .summaryDot{background:#365cf5}.summaryCard[data-kind="waiting"] .summaryDot{background:#e59d2c}.summaryCard[data-kind="done"] .summaryDot{background:#0f9d68}.summaryCard[data-kind="issue"] .summaryDot{background:#d63c37}
+.summaryCard[data-kind="running"] .summaryDot{background:#365cf5}.summaryCard[data-kind="waiting"] .summaryDot{background:#e59d2c}.summaryCard[data-kind="done"] .summaryDot{background:#0f9d68}.summaryCard[data-kind="issue"] .summaryDot{background:#d63c37}.summaryCard[data-kind="score"] .summaryDot{background:#0d9488}
 .speedPanel{padding:17px 19px;margin-bottom:14px}
 .sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .sectionHead h3,.overviewTools h3{font-size:14px;margin:0 0 2px}.sectionHead p,.overviewTools p{margin:0}
@@ -13342,8 +15135,32 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .overviewCardHead small{display:block;max-width:280px;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:11px}
 .progressLabel{display:flex;justify-content:space-between;gap:8px;margin:13px 0 6px;font-size:11px;color:var(--muted)}
 .progressLabel strong{color:var(--ink);font-variant-numeric:tabular-nums}
-.miniStats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px;padding:9px;border-radius:12px;background:#f7f9fd}
+.miniStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding:9px;border-radius:12px;background:#f7f9fd}
 .miniStats small{display:block;color:var(--muted);font-size:10px}.miniStats strong{display:block;font-size:11px;margin-top:2px;overflow-wrap:anywhere}
+.scoreBreakdownLine{margin:8px 0 0;padding:7px 10px;border-radius:9px;background:#ecfdf5;border:1px solid #ccebd9;color:#0f6c47;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.panelScoreBox{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:11px;background:#ecfdf5;border:1px solid #ccebd9;color:#0f6c47;font-size:11.5px;font-weight:650}
+.panelScoreBox strong{font-size:13px;color:#0b5c3b}
+.statsSubNav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:7px;border:1px solid var(--line);border-radius:14px;background:#fff}
+.statsSubBtn{border:0;background:transparent;color:#58667e;padding:8px 13px;border-radius:10px;font-size:12px}
+.statsSubBtn.active{background:linear-gradient(135deg,#eaf0ff,#eef2ff);color:#2445cc;box-shadow:inset 0 0 0 1px rgba(54,92,245,.22)}
+.statsSection{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 8px 26px rgba(35,55,95,.05)}
+.statsSection[hidden]{display:none}
+.statsChartsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:12px}
+.statsChartCard,.statsCountCard{border:1px solid var(--line);border-radius:15px;padding:14px;background:#f8faff;min-width:0}
+.statsChartHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
+.statsChartSvgBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:11px;padding:8px;margin:8px 0}
+.statsMapRow{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
+.statsChip{display:inline-block;min-width:24px;text-align:center;padding:2px 5px;border-radius:6px;color:#fff;font-size:10px;font-weight:700}
+.statsTableWrap{overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:13px}
+.statsTable{width:100%;border-collapse:collapse;font-size:12px;min-width:640px}
+.statsTable th,.statsTable td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line)}
+.statsTable th{background:#f3f6fc;font-size:11px;color:#465570;font-weight:750}
+.statsTable tr:last-child td{border-bottom:0}
+.statsCountCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.typePills{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:9px}
+.typePill{padding:8px 10px;border-radius:10px;background:#fff;border:1px solid var(--line)}
+.typePill small{display:block;color:var(--muted);font-size:10px;font-weight:650}
+.typePill strong{display:block;font-size:13px;margin-top:2px}
 .currentPrompt{margin:10px 0 0;padding:9px 11px;background:#f7f9fd;border-radius:10px;color:#53627b;font-size:11px;line-height:1.45;max-height:48px;overflow:hidden}
 .overviewTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 17px;margin:12px 0}
 .overviewTools>div{flex:1 1 230px}.overviewTools h3{margin:0 0 2px}.workflow{margin:12px 0}
@@ -13389,18 +15206,33 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .modalCard h2{margin:0 0 6px;font-size:22px;letter-spacing:-.025em}.modalCard p{margin:0 0 14px;font-size:12px;color:#68758c}
 .authTabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;border-radius:13px;background:#f1f5fc;margin-bottom:16px}
 .authTabs button{border:0;background:transparent;padding:8px;border-radius:9px;color:#5a6982}.authTabs button.active{background:#fff;color:var(--blue);box-shadow:0 3px 10px rgba(24,42,78,.08)}
-.modalCard label{display:block;margin:10px 0 5px;font-size:12px;font-weight:700}.modalCard input{width:100%;margin-bottom:8px}.modalCard .fullBtn{width:100%;padding:11px;margin-top:8px;font-size:13px}
+.modalCard label{display:block;margin:10px 0 5px;font-size:12px;font-weight:700}.modalCard input,.modalCard textarea{width:100%;margin-bottom:8px}.modalCard .fullBtn{width:100%;padding:11px;margin-top:8px;font-size:13px}
+.deletedReasonBox{margin:10px 0 14px;padding:12px 14px;border-radius:12px;background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;font-size:13px;line-height:1.5}
+.supportFab{position:fixed!important;left:16px;bottom:16px;z-index:100004;display:inline-flex;align-items:center;gap:7px;padding:10px 15px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#365cf5)!important;color:#fff!important;border:0!important;box-shadow:0 10px 28px rgba(49,88,200,.34);font-size:12.5px;font-weight:750;cursor:pointer}
+.supportFab:hover{transform:translateY(-1px)}
+.supportBox{display:none;position:fixed;left:16px;bottom:68px;z-index:100006;width:min(360px,calc(100vw - 32px));padding:16px;border:1px solid var(--line);border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 22px 60px rgba(15,23,42,.26)}
+.supportBox.open{display:block}
+.supportBoxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.supportBox textarea{width:100%;min-height:82px;resize:vertical;margin:8px 0}
 html[data-theme="dark"]{color-scheme:dark;--ink:#edf2ff;--muted:#a4b2c9;--line:#33445f;--wash:#1d293d;--blue:#6f93fa;--blue-dark:#85a3ff;--green:#53c99a;--red:#ff8279;--shadow:0 16px 40px rgba(0,0,0,.32)}
 html[data-theme="dark"] body{background:radial-gradient(circle at 8% 0%,#233a60 0,transparent 40%),radial-gradient(circle at 94% 14%,#2c214a 0,transparent 32%),#0c1322;color:var(--ink)}
 html[data-theme="dark"] .pageHead{background:rgba(24,35,54,.88);border-color:#33445f}
 html[data-theme="dark"] .tabs{background:rgba(22,32,50,.92);border-color:#34445f}
 html[data-theme="dark"] .tabBtn{color:#b5c2d7}html[data-theme="dark"] .tabBtn.active{background:#293c68;color:#dbe5ff}
 html[data-theme="dark"] .themeToggle,html[data-theme="dark"] .summaryCard,html[data-theme="dark"] .speedPanel,html[data-theme="dark"] .accountOverview,html[data-theme="dark"] .overviewTools,html[data-theme="dark"] .settingCard,html[data-theme="dark"] .logTools,html[data-theme="dark"] .questionTools,html[data-theme="dark"] .questionCard,html[data-theme="dark"] .controls,html[data-theme="dark"] .workflow,html[data-theme="dark"] .panel,html[data-theme="dark"] .compactPanel,html[data-theme="dark"] .modalCard{background:#182336;color:var(--ink);border-color:#34445f}
+html[data-theme="dark"] .supportBox{background:#182336;color:var(--ink);border-color:#34445f}
+html[data-theme="dark"] .deletedReasonBox{background:#3a1925;border-color:#7f1d1d;color:#fecdd3}
 html[data-theme="dark"] .queueGroup,html[data-theme="dark"] .actions,html[data-theme="dark"] .miniStats,html[data-theme="dark"] .currentPrompt,html[data-theme="dark"] .questionOptions,html[data-theme="dark"] .compactAccount,html[data-theme="dark"] .subBox,html[data-theme="dark"] .reqItem{background:#1f2d43;border-color:#34445f;color:#c8d3e6}
 html[data-theme="dark"] .subBox.full,html[data-theme="dark"] .adminKeyBox{background:linear-gradient(180deg,#261d40,#1c2539);border-color:#583e88}
 html[data-theme="dark"] .doneSection{background:#183029;border-color:#2c5a49}
 html[data-theme="dark"] .doneSection h3{color:#8be2b9}
 html[data-theme="dark"] .doneCard{background:#1c2d2a;border-color:#2c5646}
+html[data-theme="dark"] .scoreBreakdownLine,html[data-theme="dark"] .panelScoreBox{background:#152c27;border-color:#26594b;color:#8be2b9}
+html[data-theme="dark"] .panelScoreBox strong{color:#6ee7b7}
+html[data-theme="dark"] .statsSubNav,html[data-theme="dark"] .statsSection{background:#182336;border-color:#34445f;color:var(--ink)}
+html[data-theme="dark"] .statsSubBtn{color:#b5c2d7}html[data-theme="dark"] .statsSubBtn.active{background:#293c68;color:#dbe5ff}
+html[data-theme="dark"] .statsChartCard,html[data-theme="dark"] .statsCountCard,html[data-theme="dark"] .typePill{background:#1f2d43;border-color:#34445f;color:var(--ink)}
+html[data-theme="dark"] .statsTable th{background:#1f2d43;color:#c8d3e6}html[data-theme="dark"] .statsTable td{border-color:#34445f}
 html[data-theme="dark"] .doneInfo .doneMeta{color:#8be2b9}
 html[data-theme="dark"] .discordCard{background:linear-gradient(180deg,#1f2947,#182336)!important;border-color:#3c4a75!important}
 html[data-theme="dark"] .discordBadge,html[data-theme="dark"] .userPill{background:#283666;color:#c2d0ff;border-color:#445596}
@@ -13421,7 +15253,7 @@ html[data-theme="dark"] .authTabs button.active{background:#243452;color:#a5baff
 :root{--user-bg:#F4F7FB;--user-surface:#FFFFFF;--user-text:#17233B;--user-border:#E1E7F0;--user-button-bg:#FFFFFF;--user-button-text:#17233B;--user-accent:#3158C8;--user-accent-text:#FFFFFF}
 .colorGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.colorGrid label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:10px;font-size:11px;font-weight:650}.colorGrid input[type=color]{width:38px;height:30px;padding:2px;border:1px solid var(--line);border-radius:7px;cursor:pointer}.checkRow{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:650;margin:2px 0 12px}.checkRow input{width:17px;height:17px;accent-color:var(--blue)}
 @media(max-width:900px){.wrap{max-width:760px}.grid,.doneGrid,.discordSections{grid-template-columns:1fr}.panel{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}}
+@media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.miniStats{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid,.statsChartsGrid,.statsCountCards{grid-template-columns:1fr}.typePills{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}}
 @media(max-width:560px){body{padding-bottom:95px}.wrap{margin:12px auto;padding:0 11px}.pageHead{padding:14px;padding-right:46px;align-items:flex-start}.pageHead h1{font-size:21px}.brandMark{width:36px;height:36px;font-size:15px}.liveBadge{font-size:0;padding:8px}.liveBadge i{margin:0}.themeToggle{top:8px;right:9px;width:34px;height:34px}.tabs{top:4px;margin-bottom:12px}.tabBtn{gap:5px;padding:8px 9px;font-size:11px}.tabBtn span{display:none}.summaryCard{padding:11px}.summaryCard strong{font-size:21px}.speedRow{grid-template-columns:96px minmax(40px,1fr) 74px;gap:6px;font-size:10px}.workflow{grid-template-columns:1fr;padding:13px}.workflow>.queueGroup{grid-column:1/-1}.queueRow{flex-direction:column;align-items:flex-start}.queueRow button{width:100%}.doneCard{flex-direction:column;align-items:flex-start}.doneBtns{width:100%}.doneBtns button{flex:1}.panel{padding:13px;gap:8px;grid-template-columns:1fr}.actions .state{margin-left:0}.logs{height:155px}.logViewer{height:55vh;min-height:220px}.dock{gap:5px;padding:6px 8px}.dock button{padding:7px 8px;font-size:10px}.dockCount{max-width:42vw}.compactPanel{right:8px;bottom:8px;width:calc(100vw - 16px);max-height:82vh;padding:10px}.compactBulk button{flex:1 1 30%}.compactAccount{padding:7px}.compactAccountMeta{font-size:9px}.compactAccountActions button{padding:6px}.settingActions button{flex-basis:100%}}
 /* ===== UX polish: spacing, touch targets, focus (additive only) ===== */
 body{line-height:1.55}
@@ -13455,13 +15287,15 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <button type="button" class="tabBtn" data-tab="logs"><span>02</span>Nhật ký</button>
 <button type="button" class="tabBtn" data-tab="accounts"><span>03</span>Tài khoản</button>
 <button type="button" class="tabBtn" data-tab="questions"><span>04</span>Hỏi &amp; đáp</button>
-<button type="button" class="tabBtn" data-tab="settings"><span>05</span>Cài đặt &amp; Discord</button>
+<button type="button" class="tabBtn" data-tab="stats"><span>05</span>Thống kê</button>
+<button type="button" class="tabBtn" data-tab="settings"><span>06</span>Cài đặt &amp; Discord</button>
 </nav>
 <section class="view active" id="view-overview">
 <div class="overviewHead"><div><h2>Tổng quan tài khoản</h2><p id="overviewSummary" class="small">Đang đồng bộ trạng thái…</p></div><div class="quickActions"><button id="startAll" class="primary">Bắt đầu tất cả</button><button id="restartAll">Khởi động lại</button><button id="stopAll" class="danger">Dừng tất cả</button></div></div>
 <div class="summaryGrid" id="summaryCards"></div>
 <section class="workflow" id="workflow"><div class="workflowHead"><h2>Hoàn tất bài kiểm tra &amp; Tài khoản đã xong</h2><div class="small" id="workflowStatus">Đang kiểm tra trạng thái các tài khoản…</div></div><div class="queueGroup"><h3><span>Bài sẵn sàng kết thúc</span></h3><div id="endQueue" class="emptyQueue">Chưa có bài chờ kết thúc.</div><div class="actionRow"><button id="endAllReady" class="primary">Mở tất cả và bấm “KẾT THÚC”</button></div></div><div class="queueGroup"><h3><span>Chọn bài để nộp</span></h3><div id="submitQueue" class="emptyQueue">Chưa có hộp xác nhận nộp bài.</div><div class="actionRow"><label class="masterSelect"><input id="selectAllReadyCheck" type="checkbox"><span>Chọn tất cả</span></label><span id="selectionCount" class="small selectionCount">Đã tích 0 / 0 bài</span><button id="selectAllReady">Tích tất cả</button><button id="unselectAllReady">Bỏ tích hết</button><button id="submitSelected" class="primary" disabled>Nộp bài hàng loạt</button></div></div><div class="doneSection" id="doneSection"><h3><span>✅ Tài khoản đã xong</span><span class="small" id="doneCountBadge">0 tài khoản</span></h3><div id="doneQueue" class="emptyQueue">Chưa có tài khoản nào hoàn thành hoặc đã nộp bài.</div></div></section>
 <section class="speedPanel"><div class="sectionHead"><div><h3>Tốc độ làm bài</h3><p class="small">Số câu đã hoàn thành mỗi phút theo thời gian chạy hiện tại.</p></div><span id="speedCaption" class="small"></span></div><div id="speedChart" class="speedChart"></div></section>
+<section class="statsSection" id="overviewScoreSection" style="margin-top:12px"><div class="sectionHead"><div><h3>Bảng tính điểm theo phần (Chuẩn GDPT 2025)</h3><p class="small">Hiển thị chi tiết Trắc nghiệm, Đúng/Sai, Tự luận &amp; tổng điểm quy đổi thang 10 ngay trên màn hình chính.</p></div><span id="overviewScoreCaption" class="small"></span></div><div class="statsTableWrap"><table class="statsTable"><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Trắc nghiệm</th><th>Đúng / Sai</th><th>Tự luận / Viết lại</th><th>Bỏ qua</th><th>Tổng đã làm</th><th>Điểm (tối đa 10)</th></tr></thead><tbody id="overviewScoreTableBody"></tbody></table></div></section>
 <div class="overviewTools"><div><h3>Thao tác nhanh</h3><p class="small">Treo hoặc quay màn hình cho tất cả tài khoản.</p></div><button id="holdAll">Treo tất cả</button><button id="resumeAll">Bỏ treo tất cả</button><button id="recordAll" class="primary">Quay tất cả</button><button id="stopRecordAll">Dừng quay</button></div>
 <div class="sectionHead overviewAccountsHead"><div><h3>Tiến độ từng tài khoản</h3><p class="small">Tên tài khoản, Gmail, câu hiện tại, phần trăm hoàn thành và thời gian dự kiến.</p></div><button type="button" data-open-tab="accounts">Quản lý &amp; Đặt tên tài khoản</button></div>
 <div class="overviewGrid" id="overviewGrid"></div>
@@ -13469,24 +15303,42 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <section class="view" id="view-logs"><div class="viewHead"><div><p class="eyebrow">MỤC 02</p><h2>Nhật ký tài khoản</h2><p class="small">Chọn tài khoản để xem hoạt động gần nhất.</p></div></div><div class="logTools"><label for="logAccountSelect">Tài khoản</label><select id="logAccountSelect"></select><span id="logState" class="state"></span><button id="copyCurrentLog" data-copy="1">Sao chép log</button><button id="clearCurrentLog" data-clear-log="1">Xóa log</button></div><pre id="accountLogs" class="logs logViewer" tabindex="0" aria-label="Nhật ký tài khoản"></pre></section>
 <section class="view" id="view-accounts"><div class="viewHead"><div><p class="eyebrow">MỤC 03</p><h2>Tài khoản</h2><p class="small">Đặt tên riêng cho từng tài khoản để hiển thị rõ trên Web và thông báo Discord.</p></div><button id="addAccount" class="primary">＋ Thêm tài khoản</button></div><div class="accountTools"><button id="deleteEmptyBtn" class="danger">Xóa hẳn tài khoản trống</button><span id="accountToolsMsg" class="small"></span></div><section class="grid" id="grid"></section></section>
 <section class="view" id="view-questions"><div class="viewHead"><div><p class="eyebrow">MỤC 04</p><h2>Câu hỏi và đáp án</h2><p class="small">Lịch sử câu đã xử lý, đáp án và kết quả xác minh được lưu theo tài khoản.</p></div><div class="quickActions"><button id="clearOneAccountQA" class="danger">Xóa tất cả đáp án tài khoản này</button><button id="clearAllAccountsQA" class="danger">Xóa đáp án TẤT CẢ tài khoản</button></div></div><div class="questionTools"><label for="questionAccountSelect">Tài khoản</label><select id="questionAccountSelect"></select><input id="questionSearch" type="search" placeholder="Tìm trong câu hỏi hoặc đáp án"><span id="questionCount" class="small"></span></div><div id="questionList" class="questionList"><div class="emptyQueue">Chọn tài khoản để xem lịch sử.</div></div></section>
-<section class="view" id="view-settings"><div class="viewHead"><div><p class="eyebrow">MỤC 05</p><h2>Cài đặt &amp; Khóa sử dụng</h2><p class="small">Thông tin khóa của bạn, mã PIN truy cập bảng điều khiển, nguồn AI và cấu hình giao diện.</p></div></div><div class="settingsGrid">
+<section class="view" id="view-stats"><div class="viewHead"><div><p class="eyebrow">MỤC 05</p><h2>Thống kê &amp; Điểm tạm tính</h2><p class="small">1. Biểu đồ từng tài khoản · 2. Số câu đã làm (Trắc nghiệm, Đúng/Sai, Tự luận) phân riêng từng tài khoản.</p></div><div class="quickActions"><select id="statsAccountFilter" aria-label="Lọc tài khoản thống kê" style="width:auto;min-width:190px"><option value="all">Tất cả tài khoản</option></select></div></div>
+<nav class="statsSubNav" id="statsSubNav" aria-label="Mục con thống kê">
+<button type="button" class="statsSubBtn active" data-stats-sub="all">Xem cả 2 mục</button>
+<button type="button" class="statsSubBtn" data-stats-sub="charts">1. Biểu đồ từng tài khoản</button>
+<button type="button" class="statsSubBtn" data-stats-sub="counts">2. Số câu đã làm (TN · Đ/S · Tự luận)</button>
+</nav>
+<section class="statsSection" id="statsSubCharts"><div class="sectionHead"><div><h3>1. Biểu đồ từng tài khoản</h3><p class="small">Thời gian làm bài, tốc độ câu/phút, bản đồ câu hỏi và điểm từng tài khoản (thang 10 tối đa).</p></div><span id="statsChartCaption" class="small"></span></div><div id="statsChartsGrid" class="statsChartsGrid"></div></section>
+<section class="statsSection" id="statsSubCounts"><div class="sectionHead"><div><h3>2. Số câu đã làm phân riêng từng tài khoản</h3><p class="small">Chi tiết Trắc nghiệm, Đúng/Sai, Tự luận và điểm tạm tính dựa trên tổng số câu trong bài (không quá 10).</p></div><span id="statsCountCaption" class="small"></span></div><div id="statsCountCards" class="statsCountCards"></div><div class="statsTableWrap"><table class="statsTable"><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Trắc nghiệm</th><th>Đúng / Sai</th><th>Tự luận / Viết lại</th><th>Bỏ qua</th><th>Tổng đã làm</th><th>Điểm (tối đa 10)</th></tr></thead><tbody id="statsCountTableBody"></tbody></table></div></section>
+</section>
+<section class="view" id="view-settings"><div class="viewHead"><div><p class="eyebrow">MỤC 06</p><h2>Cài đặt &amp; Khóa sử dụng</h2><p class="small">Thông tin khóa của bạn, mã PIN truy cập bảng điều khiển, nguồn AI và cấu hình giao diện.</p></div></div><div class="settingsGrid">
 <article class="settingCard fullSpan" id="userKeyInfoCard"><h3>Thông tin Khóa sử dụng của bạn <span class="discordBadge" id="userKeyDeviceBadge">1 thiết bị PC</span></h3>
 <div class="keyRow"><div class="field"><label for="userOwnKeyBox">Ký tự mã khóa của bạn</label><input id="userOwnKeyBox" readonly placeholder="Chưa kích hoạt khóa"></div><span id="userDeviceChangeStatus" class="small">Chưa kích hoạt</span><button type="button" id="copyUserOwnKeyBtn" class="soft">Sao chép key</button><button type="button" id="requestDeviceChangeBtn" class="danger">Thay đổi thiết bị</button></div>
 <div class="miniStats" style="margin-top:8px"><div><small>Ngày kích hoạt</small><strong id="userKeyActivatedDisplay">—</strong></div><div><small>Ngày hết hạn</small><strong id="userKeyExpiresDisplay">—</strong></div><div><small>Thiết bị gắn (chỉ 1 thiết bị)</small><strong id="userKeyDeviceDisplay">—</strong></div></div>
 <div class="actionRow" style="margin-top:10px"><button type="button" id="settingsRequestKeyBtn" class="primary">Gửi yêu cầu khóa cho Admin</button><a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener"><button type="button" class="vipBtn">Yêu cầu key (Discord)</button></a><span id="userKeyActionMsg" class="small"></span></div>
 </article>
 <article class="settingCard" id="phoneAccessGate"><h3>Truy cập bảng điều khiển</h3><p id="phoneAccessMessage" class="small">Nhập mã PIN để tiếp tục.</p><div class="field"><label for="phoneAccessPin">Mã PIN</label><input id="phoneAccessPin" type="password" autocomplete="current-password" placeholder="Nhập mã PIN để mở quyền điều khiển từ xa"></div><div class="actionRow"><button type="button" id="phoneAccessSubmit" class="primary">Mở bảng điều khiển</button></div><p id="phoneAccessError" class="small" aria-live="polite"></p></article>
-<article class="settingCard discordCard fullSpan" id="discordSettingsCard" hidden><h3>Thông báo Discord Webhook <span class="discordBadge">1 tin nhắn / TK · 10 dòng log</span></h3><label class="checkRow"><input id="discordNotifyEnabled" type="checkbox"><span>Tự động cập nhật 1 tin nhắn duy nhất mỗi tài khoản (hiện câu/mục &amp; 10 dòng log thay đổi liên tục)</span></label>
-<div class="keyRow"><div class="field"><label for="discordWebhookUrl">Discord Webhook URL #1</label><input id="discordWebhookUrl" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/..."></div><span id="discordWebhookStatus" class="small">Chưa cấu hình</span><button type="button" id="toggleDiscordUrl" class="soft">Hiện</button><button type="button" id="clearDiscordWebhook">Xóa</button></div>
-<div class="keyRow"><div class="field"><label for="discordWebhookUrl2">Discord Webhook URL #2 (đường webhook thứ 2)</label><input id="discordWebhookUrl2" type="password" autocomplete="off" placeholder="https://discord.com/api/webhooks/..."></div><span id="discordWebhookStatus2" class="small">Chưa cấu hình</span><button type="button" id="toggleDiscordUrl2" class="soft">Hiện</button><button type="button" id="clearDiscordWebhook2">Xóa</button></div>
+<article class="settingCard discordCard fullSpan" id="discordSettingsCard" hidden><h3>Discord Bot &amp; Kênh thông báo theo mục <span class="discordBadge">BOT ONLY · Tự sửa 1 tin nhắn</span></h3><label class="checkRow"><input id="discordNotifyEnabled" type="checkbox"><span>Tự động gửi/chỉnh sửa 1 tin nhắn duy nhất qua Bot Discord (xóa tin trùng lặp, không dùng Webhook)</span></label>
 <div class="settingsGrid" style="gap:10px;margin:8px 0">
-<div class="field"><label for="discordBotToken">Discord Bot Token (tùy chọn · dùng cho lệnh !lambai &amp; nút bấm trực tiếp trên Discord)</label><input id="discordBotToken" type="password" autocomplete="off" placeholder="Dán Bot Token nếu muốn nhận !lambai từ kênh Discord"></div>
-<div class="field"><label for="discordChannelId">Discord Channel ID (kênh chứa tin nhắn sửa trực tiếp &amp; !lambai)</label><input id="discordChannelId" autocomplete="off" placeholder="Ví dụ: 1234567890123456789"></div>
+<div class="field"><label for="discordBotToken">Discord Bot Token (bắt buộc để gửi thông báo &amp; nhận lệnh)</label><input id="discordBotToken" type="password" autocomplete="off" placeholder="Dán Discord Bot Token"></div>
+<div class="field"><label for="discordChannelId">Kênh mặc định (Channel ID nếu mục riêng để trống)</label><input id="discordChannelId" autocomplete="off" placeholder="Ví dụ: 1234567890123456789"></div>
+<div class="field"><label for="discordChTiendo">Kênh Tiến độ làm bài (<code>#thông-báo-bot-làm-bài</code> · <code>tiendo</code>)</label><input id="discordChTiendo" autocomplete="off" placeholder="Channel ID kênh thông báo làm bài"></div>
+<div class="field"><label for="discordChDangky">Kênh Tài khoản mới / Đăng ký (<code>#tài-khoản</code> · <code>dangky</code>)</label><input id="discordChDangky" autocomplete="off" placeholder="Channel ID kênh #tài-khoản"></div>
+<div class="field"><label for="discordChDangnhap">Kênh Đăng nhập (<code>#đăng-nhập</code> · <code>dangnhap</code>)</label><input id="discordChDangnhap" autocomplete="off" placeholder="Channel ID kênh #đăng-nhập"></div>
+<div class="field"><label for="discordChDangxuat">Kênh Đăng xuất (<code>#đăng-xuất</code> · <code>dangxuat</code>)</label><input id="discordChDangxuat" autocomplete="off" placeholder="Channel ID kênh #đăng-xuất"></div>
+<div class="field"><label for="discordChDanhsach">Kênh Xuất Excel User/Pass (<code>#user-pass</code> · <code>danhsach</code>)</label><input id="discordChDanhsach" autocomplete="off" placeholder="Channel ID kênh #user-pass"></div>
+<div class="field"><label for="discordChKey">Kênh Quản lý Key &amp; Xóa key (<code>#key</code> · <code>key</code>)</label><input id="discordChKey" autocomplete="off" placeholder="Channel ID kênh #key"></div>
+<div class="field"><label for="discordChYeucaukey">Kênh Yêu cầu cấp Key (<code>#yêu-cầu-key</code> · <code>yeucaukey</code>)</label><input id="discordChYeucaukey" autocomplete="off" placeholder="Channel ID kênh #yêu-cầu-key"></div>
+<div class="field"><label for="discordChKeykichhoat">Kênh Key đã kích hoạt (<code>#key-đã-kích-hoạt</code> · <code>keydakichhoat</code>)</label><input id="discordChKeykichhoat" autocomplete="off" placeholder="Channel ID kênh #key-đã-kích-hoạt"></div>
+<div class="field"><label for="discordChChuyentb">Kênh Chuyển thiết bị (<code>#chuyển-thiết-bị</code> · <code>chuyenthietbi</code>)</label><input id="discordChChuyentb" autocomplete="off" placeholder="Channel ID kênh #chuyển-thiết-bị"></div>
+<div class="field"><label for="discordChCommand">Kênh Lệnh Bot (<code>#command</code> · <code>command</code>)</label><input id="discordChCommand" autocomplete="off" placeholder="Channel ID kênh #command"></div>
+<div class="field"><label for="discordChHotro">Kênh Hỗ trợ / Chat tổng (<code>#chat-tổng</code> · <code>hotro</code>)</label><input id="discordChHotro" autocomplete="off" placeholder="Channel ID kênh hỗ trợ"></div>
 <div class="field"><label for="discordAdminMention">Tag Admin khi bấm Mở để nộp bài</label><input id="discordAdminMention" autocomplete="off" placeholder="@rukya_ria"></div>
 <div class="field"><label for="dashboardPublicUrl">Link Dashboard trên nút Hỏi &amp; đáp / Mở để nộp bài</label><input id="dashboardPublicUrl" autocomplete="off" placeholder="Mặc định tự lấy IP LAN hoặc http://127.0.0.1:8765"></div>
 </div>
-<div class="actionRow" style="margin-top:8px"><input id="lambaiCommandInput" placeholder="Gõ lệnh !lambai + tên ngắn (vd: !lambai anh)" style="flex:1 1 240px"><button type="button" id="runLambaiBtn" class="primary">Gửi !lambai</button><button type="button" id="testDiscordBtn" class="soft">Gửi thông báo thử (2 Webhook)</button><button type="button" id="refreshDiscordStateBtn" class="soft">Làm mới mục Discord</button></div>
-<p id="discordTestMessage" class="small" aria-live="polite" style="margin-top:6px">Mỗi tài khoản chỉ gửi 1 tin nhắn trên Discord rồi chỉnh sửa trực tiếp (Tên tài khoản, Gmail, Câu/Mục, 10 dòng log mới nhất, nút Hỏi &amp; đáp, nút Mở để nộp bài tag @rukya_ria).</p>
+<div class="actionRow" style="margin-top:8px"><input id="lambaiCommandInput" placeholder="Gõ lệnh !lambai + tên ngắn (vd: !lambai anh)" style="flex:1 1 220px"><button type="button" id="runLambaiBtn" class="primary">Gửi !lambai</button><button type="button" id="autoMapDiscordBtn" class="vipBtn">Tự ghép kênh server</button><button type="button" id="testDiscordBtn" class="soft">Kiểm tra Bot Discord</button><button type="button" id="standardizeDiscordBtn" class="soft">Chuẩn hóa &amp; gộp tin cũ</button><button type="button" id="refreshDiscordStateBtn" class="soft">Làm mới</button></div>
+<p id="discordTestMessage" class="small" aria-live="polite" style="margin-top:6px">Mỗi tài khoản / lần đăng nhập chỉ dùng <b>1 tin nhắn Bot duy nhất</b> rồi tự động chỉnh sửa &amp; dọn tin trùng. Dùng <code>/dat_kenh</code> hoặc <code>!datkenh &lt;mục&gt;</code> ngay trên Discord để gán kênh nhanh.</p>
 <div class="discordSections">
 <div class="subBox"><h4><span>1. Thông báo tài khoản đã xong</span><span class="discordBadge" id="discordDoneCount">0</span></h4><div id="discordDoneList" class="emptyQueue">Chưa có tài khoản nào xong.</div></div>
 <div class="subBox"><h4><span>2. Yêu cầu làm bài (!lambai)</span><span class="discordBadge" id="discordLambaiCount">0</span></h4><div id="discordLambaiList" class="emptyQueue">Chưa có yêu cầu !lambai nào.</div></div>
@@ -13501,13 +15353,17 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <div class="field"><label for="vipGrantSeconds">Thời hạn khóa [VIP] (giây, 0 = Vĩnh viễn)</label><input id="vipGrantSeconds" type="number" min="0" max="315360000" value="0"></div>
 </div>
 <div class="field" style="margin-top:10px"><label for="vipKeysInput">Danh sách Khóa cố định [VIP] (mỗi dòng 1 khóa)</label><textarea id="vipKeysInput" rows="3" placeholder="VIP-RUKYA-2026"></textarea></div>
-<div class="actionRow" style="margin-top:10px"><button type="button" id="saveAdminKeysBtn" class="vipBtn">Lưu cấu hình Khóa</button><span id="adminKeysMsg" class="small"></span></div>
+<div class="actionRow" style="margin-top:10px"><button type="button" id="saveAdminKeysBtn" class="vipBtn">Lưu cấu hình Khóa</button><a href="/api/admin/export-excel" target="_blank"><button type="button" id="downloadExcelBtn" class="primary">📥 Tải file Excel (.xlsx)</button></a><button type="button" id="sendExcelDiscordBtn" class="soft">📤 Gửi Excel về Discord</button><span id="adminKeysMsg" class="small"></span></div>
 <div class="discordSections" style="margin-top:14px">
 <div class="subBox"><h4><span>Yêu cầu tạo Khóa từ User</span><span class="discordBadge" id="adminKeyReqCount">0</span></h4><div id="adminKeyReqList" class="emptyQueue">Chưa có yêu cầu khóa nào.</div><div id="adminCreatedKeyResult" class="notice" hidden style="margin-top:10px"></div></div>
 <div class="subBox"><h4><span>Yêu cầu Chuyển thiết bị</span><span class="discordBadge" id="adminDevReqCount">0</span></h4><div id="adminDevReqList" class="emptyQueue">Chưa có yêu cầu đổi thiết bị nào.</div></div>
+<div class="subBox full"><h4><span>Quản lý Tài khoản &amp; Xóa Key (kèm Lý do)</span><span class="discordBadge" id="adminUsersCount">0</span></h4>
+<div class="actionRow" style="margin-bottom:10px"><input id="adminDeleteKeyTarget" placeholder="Tên tài khoản hoặc Mã Key cần xóa" style="flex:1 1 180px"><input id="adminDeleteKeyReason" placeholder="Nhập lý do Admin xóa key (hiện lên màn hình người dùng)" style="flex:2 1 260px"><button type="button" id="adminDeleteKeyBtn" class="danger">🗑️ Xóa Key</button></div>
+<div id="adminUserList" class="emptyQueue">Đang tải danh sách tài khoản…</div>
+</div>
 </div>
 </article>
-<article class="settingCard fullSpan discordHelpCard" id="discordControlCard" hidden><h3>Điều khiển bằng Discord <span class="discordBadge">BOT</span></h3><p class="small">Thông báo <b>tài khoản đăng nhập</b> (kèm mật khẩu khi tạo/đổi) có nút Xác minh key, Thu hồi key, Khóa/Mở khóa và menu Cấp key — key gắn thẳng, không phải nhập tay. Thông báo <b>làm bài</b> chỉ có nút điều khiển làm bài (Bắt đầu / Dừng / Nộp bài / Hỏi đáp).</p><div class="helpRow"><span class="helpPill">/start username:&lt;tên đăng nhập&gt;</span><span class="helpPill">/stop · /restart · /submit</span><span class="helpPill">/key · /capkey username:&lt;tên&gt; hours:24</span><span class="helpPill">/revoke · /renew</span><span class="helpPill">/status · /accounts · /workers</span><span class="helpPill">/help command:&lt;tên lệnh&gt;</span></div><p class="small" style="margin-top:8px"><b>Bắt buộc:</b> nhập Bot Token và bật MESSAGE CONTENT INTENT thì tool mới nhận được lệnh; webhook chỉ dùng để gửi thông báo và nhận file. Tool luôn chạy nền chờ lệnh; lệnh gửi trong lúc tool đóng sẽ được quét lại khi mở tool. File <code>.txt</code> chứa toàn bộ tài khoản / mật khẩu / ngày dùng key / tên thiết bị được tự động gửi về webhook danh sách tài khoản mỗi khi dữ liệu thay đổi.</p></article><article class="settingCard"><h3>AI và cách nộp bài</h3><div class="field"><label for="mode">Nguồn trả lời</label><select id="mode"><option value="web">Web AI đã đăng nhập</option><option value="api">API key</option></select></div><div class="field"><label for="provider">Nhà cung cấp</label><select id="provider"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option></select></div><div class="field"><label for="submitMode">Sau khi bấm KẾT THÚC</label><select id="submitMode"><option value="auto">Tự động xác nhận nộp bài</option><option value="manual">Chờ chọn trong dashboard</option></select></div></article>
+<article class="settingCard fullSpan discordHelpCard" id="discordControlCard" hidden><h3>Điều khiển bằng Discord Bot <span class="discordBadge">TIẾNG VIỆT</span></h3><p class="small">Toàn bộ thông báo và file Excel danh sách được gửi qua <b>Discord Bot</b> vào từng kênh riêng. Dùng lệnh Tiếng Việt ngay trên Discord:</p><div class="helpRow"><span class="helpPill">/dat_kenh muc:tiendo|dangnhap|dangky|key|danhsach|hotro</span><span class="helpPill">/xem_kenh · /chuan_hoa</span><span class="helpPill">/xoa_key tai_khoan:&lt;tên&gt; ly_do:&lt;lý do&gt;</span><span class="helpPill">/cap_key · /gia_han_key · /cap_vip</span><span class="helpPill">/xuat_excel · !xuatexcel</span><span class="helpPill">/thong_ke · !thongke</span><span class="helpPill">/tro_giup lenh:&lt;tên lệnh&gt;</span></div><p class="small" style="margin-top:8px"><b>Lưu ý:</b> File Excel <code>.xlsx</code> (Tài khoản / Mật khẩu / Mã Key / Thời gian kích hoạt / Ngày kết thúc / Thiết bị) tự động gửi về kênh <code>danhsach</code> khi dữ liệu thay đổi hoặc bấm tải ngay ở trên.</p></article><article class="settingCard"><h3>AI và cách nộp bài</h3><div class="field"><label for="mode">Nguồn trả lời</label><select id="mode"><option value="web">Web AI đã đăng nhập</option><option value="api">API key</option></select></div><div class="field"><label for="provider">Nhà cung cấp</label><select id="provider"><option value="gemini">Gemini</option><option value="chatgpt">ChatGPT</option></select></div><div class="field"><label for="submitMode">Sau khi bấm KẾT THÚC</label><select id="submitMode"><option value="auto">Tự động xác nhận nộp bài</option><option value="manual">Chờ chọn trong dashboard</option></select></div></article>
 <article class="settingCard"><h3>API key và model</h3><div class="field"><label for="geminiModel">Model Gemini</label><input id="geminiModel" autocomplete="off" placeholder="gemini-2.0-flash"></div><div class="keyRow"><div class="field"><label for="geminiKeyInput">Gemini API key</label><input id="geminiKeyInput" type="password" autocomplete="new-password" placeholder="Dán key mới để cập nhật"></div><span id="geminiKeyStatus" class="small">Chưa kiểm tra</span><button type="button" data-clear-key="gemini">Xóa key</button></div><div class="field"><label for="openaiModel">Model OpenAI</label><input id="openaiModel" autocomplete="off" placeholder="gpt-4o-mini"></div><div class="keyRow"><div class="field"><label for="openaiKeyInput">OpenAI API key</label><input id="openaiKeyInput" type="password" autocomplete="new-password" placeholder="Dán key mới để cập nhật"></div><span id="openaiKeyStatus" class="small">Chưa kiểm tra</span><button type="button" data-clear-key="openai">Xóa key</button></div><p class="small">Key được lưu trong thư mục script và không hiển thị lại trên dashboard. Khởi động lại tài khoản đang chạy để áp dụng key hoặc model mới.</p></article>
 <article class="settingCard"><h3>Thời gian và nghỉ</h3><div class="field"><label for="holdAllSeconds">Thời gian treo mặc định (giây)</label><input id="holdAllSeconds" type="number" min="1" max="86400" value="60"></div><div class="field"><label for="questionPauseSeconds">Nghỉ giữa các câu (giây)</label><input id="questionPauseSeconds" type="number" min="0" max="30" step="0.5" value="3"></div><p class="small">Có thể treo hoặc tiếp tục từng tài khoản ở mục Tài khoản.</p></article>
 <article class="settingCard"><h3>Màu sắc theo giao diện hiện tại</h3><p class="small">Chọn màu nền, khung, chữ và nút. Mỗi chế độ sáng/tối lưu bảng màu riêng.</p><div class="colorGrid"><label>Nền chính<input type="color" id="colorPageBg"></label><label>Nền khung<input type="color" id="colorSurface"></label><label>Chữ<input type="color" id="colorText"></label><label>Viền<input type="color" id="colorBorder"></label><label>Nền nút<input type="color" id="colorButtonBg"></label><label>Chữ nút<input type="color" id="colorButtonText"></label><label>Nút chính<input type="color" id="colorAccent"></label><label>Chữ nút chính<input type="color" id="colorAccentText"></label></div></article>
@@ -13521,6 +15377,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <div class="modalGate" id="authGate"><section class="modalCard"><h2>OnLuyen Studio · Đăng nhập</h2><p id="authSubtitle">Đăng nhập hoặc tạo tài khoản để sử dụng công cụ. Tài khoản đăng ký mới sẽ được sao lưu về kênh khôi phục.</p><div class="authTabs"><button type="button" id="authTabLogin" class="active">Đăng nhập</button><button type="button" id="authTabRegister">Đăng ký</button></div><label for="authUsername">Tên tài khoản</label><input id="authUsername" autocomplete="username" placeholder="Nhập tên tài khoản (3–40 ký tự)"><label for="authPassword">Mật khẩu</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)"><button type="button" id="authSubmitBtn" class="primary fullBtn">Đăng nhập</button><p id="authError" class="small" style="color:var(--red);margin-top:8px" aria-live="polite"></p></section></div>
 <div class="modalGate" id="licenseModal"><section class="modalCard"><h2>Kích hoạt Khóa sử dụng</h2><p id="licenseModalStatus">Nhập Khóa thay đổi liên tục hoặc Khóa cố định [VIP] từ Admin để sử dụng công cụ. Thời gian đếm ngược tính liên tục theo đồng hồ thực kể cả khi tắt tool.</p><div class="notice" style="margin:0 0 12px;padding:10px 12px;font-size:11px"><strong>Lưu ý:</strong> Mỗi khóa chỉ sử dụng trên <b>1 thiết bị duy nhất</b>. Phiên bản Termux hỗ trợ kích hoạt trên điện thoại Android.</div><label for="licenseKeyInput">Mã khóa</label><input id="licenseKeyInput" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-..."><button type="button" id="licenseActivateBtn" class="vipBtn fullBtn">Kích hoạt khóa</button><button type="button" id="requestKeyWebhookBtn" class="primary fullBtn">📩 Yêu cầu khóa (Gửi Admin)</button><button type="button" id="requestKeyDiscordBtn" class="soft fullBtn">💬 Yêu cầu key (discord.gg/QnC3xJ8UHM)</button><button type="button" id="licenseReqDeviceBtn" class="danger fullBtn" hidden>🔄 Yêu cầu thay đổi thiết bị</button><button type="button" id="licenseCloseBtn" class="soft fullBtn">Đóng</button><div id="licenseCreatedKeyNotice" class="notice" hidden style="margin-top:10px;padding:10px 12px;font-size:12px"></div><p id="licenseModalError" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
 <div class="modalGate" id="adminCreateKeyModal"><section class="modalCard"><h2>Tạo Key Theo Yêu Cầu</h2><p id="adminCreateKeySubtitle">Nhập thời gian hoạt động (tính bằng giờ) cho tài khoản yêu cầu.</p><label for="adminCreateKeyHours">Thời gian hoạt động (giờ · nhập 0 = Vĩnh viễn)</label><input id="adminCreateKeyHours" type="number" min="0" step="0.5" value="24"><button type="button" id="confirmCreateKeyBtn" class="vipBtn fullBtn">Xác nhận tạo Key</button><button type="button" id="closeCreateKeyModalBtn" class="soft fullBtn">Đóng</button><p id="adminCreateKeyError" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
+<div class="modalGate" id="keyDeletedGate"><section class="modalCard"><h2>🚫 Key của bạn đã bị xóa bởi Admin</h2><p id="keyDeletedMeta">Tài khoản hiện bị tạm ngưng quyền sử dụng công cụ cho đến khi được cấp key mới.</p><div class="deletedReasonBox"><b>Lý do từ Admin:</b><div id="keyDeletedReasonText" style="margin-top:4px">Không có lý do cụ thể.</div></div><label for="deletedNewKeyInput">Nhập mã Key mới (nếu Admin đã cấp lại)</label><input id="deletedNewKeyInput" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-..."><button type="button" id="deletedActivateNewKeyBtn" class="vipBtn fullBtn">Kích hoạt Key mới</button><a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener"><button type="button" class="primary fullBtn">💬 Liên hệ Admin qua nhóm Discord</button></a><label for="deletedIssueInput">Hoặc để lại vấn đề / thắc mắc gửi trực tiếp qua Discord:</label><textarea id="deletedIssueInput" rows="3" placeholder="Mô tả vấn đề bạn gặp phải hoặc tên tài khoản để Admin hỗ trợ…"></textarea><button type="button" id="deletedSendIssueBtn" class="soft fullBtn">📩 Gửi vấn đề cho Admin (Discord)</button><button type="button" id="deletedLogoutBtn" class="danger fullBtn">Đăng xuất tài khoản khác</button><p id="keyDeletedActionMsg" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
+<button type="button" id="supportFab" class="supportFab" aria-label="Hỗ trợ & Liên hệ Admin">💬 Hỗ trợ</button>
+<div class="supportBox" id="supportBox" role="dialog" aria-label="Hỗ trợ người dùng">
+<div class="supportBoxHead"><strong>💬 Hỗ trợ &amp; Liên hệ Admin</strong><button type="button" id="supportCloseBtn" class="soft" style="padding:4px 9px;font-size:11px">Đóng</button></div>
+<p class="small">Cần cấp key, đổi thiết bị hoặc báo lỗi? Vào nhóm Discord hoặc gửi trực tiếp lời nhắn tới Admin:</p>
+<a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener" style="display:block;margin:8px 0"><button type="button" class="primary" style="width:100%">🔗 Tham gia nhóm Discord Admin</button></a>
+<textarea id="supportIssueInput" placeholder="Để lại vấn đề, tên tài khoản hoặc yêu cầu hỗ trợ để gửi tới Discord Admin…"></textarea>
+<button type="button" id="supportSendBtn" class="vipBtn" style="width:100%">📩 Gửi qua Discord</button>
+<p id="supportStatusMsg" class="small" style="margin-top:6px" aria-live="polite"></p>
+</div>
 <div class="toast" id="toast" hidden><strong>Có bài đã sẵn sàng kết thúc</strong><span id="toastBody"></span><div class="toastActions"><button id="toastEnd">Mở tất cả và bấm “KẾT THÚC”</button><button id="toastClose">Đóng</button></div></div><script>
 const isClientMobile=()=>/Android|iPhone|iPad|iPod|Mobile|Windows Phone|webOS|BlackBerry|Opera Mini|IEMobile/i.test(navigator.userAgent||'');
 // Termux mode: running on Android phone — mobile browser is allowed
@@ -13530,14 +15396,17 @@ async function api(path,data){const headers=data?{'Content-Type':'application/js
 let currentUserSession=null,adminKeyInfo=null,authMode='login',pendingCreateKeyReqId='',discordStateCache={accounts:[],done_accounts:[],lambai_requests:[],requests:[]};
 const formatCountdownHMS=sec=>{if(sec==null)return 'VĨNH VIỄN [VIP]';const s=Math.max(0,Math.floor(sec));const d=Math.floor(s/86400),h=Math.floor((s%86400)/3600),m=Math.floor((s%3600)/60),ss=s%60;const pad=n=>String(n).padStart(2,'0');return (d?`${d} ngày `:'')+`${pad(h)}:${pad(m)}:${pad(ss)}`};
 function updateUserKeyCard(){const box=document.getElementById('userOwnKeyBox'),act=document.getElementById('userKeyActivatedDisplay'),exp=document.getElementById('userKeyExpiresDisplay'),dev=document.getElementById('userKeyDeviceDisplay'),st=document.getElementById('userDeviceChangeStatus'),reqDevBtn=document.getElementById('requestDeviceChangeBtn'),licReqDevBtn=document.getElementById('licenseReqDeviceBtn'),createdBox=document.getElementById('licenseCreatedKeyNotice');if(!box)return;const lic=currentUserSession?.license||{};box.value=lic.key||'';act.textContent=lic.activated_at_str||'Chưa kích hoạt';exp.textContent=lic.expires_at_str||'—';dev.textContent=lic.bound_device_summary||(lic.paused?'Đã tách thiết bị cũ · chờ máy mới':'Chưa gắn thiết bị');if(lic.paused&&lic.device_change_status==='confirmed'){st.textContent='Đã xác nhận chuyển thiết bị (Thời gian đang tạm dừng)';if(reqDevBtn)reqDevBtn.disabled=true}else if(lic.device_change_status==='pending'){st.textContent='Đang chờ xác nhận thay đổi thiết bị…';if(reqDevBtn)reqDevBtn.disabled=true}else if(lic.device_mismatch){st.textContent='⚠️ Key đang gắn thiết bị khác (1 key chỉ dùng 1 thiết bị)';if(reqDevBtn)reqDevBtn.disabled=false}else{st.textContent=lic.key?'Đang gắn 1 thiết bị PC':'Chưa có khóa';if(reqDevBtn)reqDevBtn.disabled=!lic.key||!!currentUserSession?.is_admin}if(licReqDevBtn)licReqDevBtn.hidden=!(lic.device_mismatch&&lic.device_change_status!=='confirmed');const lkr=currentUserSession?.latest_key_request;if(createdBox){if(lkr&&lkr.issued_key&&lkr.status==='created'){const h=lkr.hours===0?'Vĩnh viễn [VIP]':`${lkr.hours} giờ`;createdBox.hidden=false;createdBox.innerHTML=`✅ <b>Admin đã tạo key cho bạn:</b> <code>${escapeHtml(lkr.issued_key)}</code> (Thời hạn: <b>${escapeHtml(h)}</b>)`}else{createdBox.hidden=true}}}
-function updateLicenseBanner(){const banner=document.getElementById('licenseBanner'),pill=document.getElementById('headerUserPill');if(!currentUserSession){banner.hidden=true;pill.hidden=true;updateUserKeyCard();return}pill.hidden=false;banner.hidden=false;document.getElementById('headerUsername').textContent=currentUserSession.username;const rt=document.getElementById('headerRoleTag');rt.textContent=currentUserSession.is_admin?'ADMIN':'USER';rt.classList.toggle('admin',!!currentUserSession.is_admin);const lic=currentUserSession.license||{};const title=document.getElementById('licenseTitle'),sub=document.getElementById('licenseSubtitle'),cd=document.getElementById('licenseCountdown'),badge=document.getElementById('licenseTypeBadge');banner.classList.remove('expired','vip');if(currentUserSession.is_admin){banner.classList.add('vip');title.textContent='Tài khoản Quản trị viên (Admin)';sub.textContent='Toàn quyền quản lý Discord Webhook, tạo key theo giờ và xác nhận đổi thiết bị.';cd.textContent='ADMIN';badge.textContent='ADMIN';updateUserKeyCard();return}if(lic.paused&&lic.device_change_status==='confirmed'){banner.classList.add('vip');title.textContent='Đã xác nhận chuyển thiết bị · Thời gian đã dừng';sub.textContent='Key đã được tách khỏi máy cũ. Đăng nhập trên thiết bị mới để tiếp tục tính thời gian.';cd.textContent=lic.permanent?'TẠM DỪNG [VIP]':formatCountdownHMS(lic.paused_remaining_seconds);badge.textContent='Đã xác nhận · Đang dừng';updateUserKeyCard();return}if(lic.device_mismatch){banner.classList.add('expired');title.textContent='Key chỉ sử dụng trên 1 thiết bị';sub.textContent=lic.device_change_status==='pending'?'Chờ xác nhận thay đổi thiết bị từ Admin…':'Khóa này đã kích hoạt trên thiết bị khác. Hãy bấm "Thay đổi thiết bị" trong Cài đặt.';cd.textContent='KHÓA THIẾT BỊ';badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận':'Khác thiết bị';updateUserKeyCard();return}if(lic.permanent){banner.classList.add('vip');title.textContent='Bản quyền VIP đang hoạt động';sub.textContent=`Khóa: ${lic.key||'VIP'} · Đã kích hoạt: ${lic.activated_at_str||'—'}`;cd.textContent='VĨNH VIỄN [VIP]';badge.textContent='[VIP] Cố định';updateUserKeyCard();return}const now=Date.now()/1000,rem=(lic.expires_at||0)-now;if(lic.active&&rem>0){if(lic.key_type==='vip'||lic.key_type==='issued')banner.classList.add('vip');title.textContent='Thời gian sử dụng còn lại (đếm ngay cả khi tắt tool)';sub.textContent=`Khóa: ${lic.key||'—'} · Hết hạn lúc: ${lic.expires_at_str||'—'}`;cd.textContent=formatCountdownHMS(rem);badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận đổi TB':'1 Thiết bị · Hoạt động'}else{banner.classList.add('expired');title.textContent='Chưa kích hoạt khóa hoặc khóa đã hết hạn';sub.textContent='Vui lòng nhập khóa từ Admin hoặc bấm Yêu cầu khóa (chỉ dùng 1 thiết bị PC).';cd.textContent='00:00:00';badge.textContent='Hết hạn / Chưa kích hoạt'}updateUserKeyCard()}
+function syncKeyDeletedGate(){const gate=document.getElementById('keyDeletedGate');if(!gate)return;const lic=currentUserSession?.license||{};if(currentUserSession&&!currentUserSession.is_admin&&lic.deleted_by_admin){const rEl=document.getElementById('keyDeletedReasonText'),mEl=document.getElementById('keyDeletedMeta');if(rEl)rEl.textContent=lic.delete_reason||'Không có lý do cụ thể.';if(mEl)mEl.textContent=`Tài khoản "${currentUserSession.username}" đã bị Admin xóa key${lic.deleted_at_str?' lúc '+lic.deleted_at_str:''}.`;gate.classList.add('open');document.getElementById('licenseModal')?.classList.remove('open');return}gate.classList.remove('open')}
+function updateLicenseBanner(){const banner=document.getElementById('licenseBanner'),pill=document.getElementById('headerUserPill');if(!currentUserSession){banner.hidden=true;pill.hidden=true;updateUserKeyCard();syncKeyDeletedGate();return}pill.hidden=false;banner.hidden=false;document.getElementById('headerUsername').textContent=currentUserSession.username;const rt=document.getElementById('headerRoleTag');rt.textContent=currentUserSession.is_admin?'ADMIN':'USER';rt.classList.toggle('admin',!!currentUserSession.is_admin);const lic=currentUserSession.license||{};const title=document.getElementById('licenseTitle'),sub=document.getElementById('licenseSubtitle'),cd=document.getElementById('licenseCountdown'),badge=document.getElementById('licenseTypeBadge');banner.classList.remove('expired','vip');if(currentUserSession.is_admin){banner.classList.add('vip');title.textContent='Tài khoản Quản trị viên (Admin)';sub.textContent='Toàn quyền quản lý Bot Discord, xuất Excel, xóa/tạo key và duyệt đổi thiết bị.';cd.textContent='ADMIN';badge.textContent='ADMIN';updateUserKeyCard();syncKeyDeletedGate();return}if(lic.deleted_by_admin){banner.classList.add('expired');title.textContent='Key của bạn đã bị xóa bởi Admin';sub.textContent='Lý do: '+(lic.delete_reason||'Không có lý do cụ thể.');cd.textContent='BỊ XÓA';badge.textContent='Đã xóa bởi Admin';updateUserKeyCard();syncKeyDeletedGate();return}if(lic.paused&&lic.device_change_status==='confirmed'){banner.classList.add('vip');title.textContent='Đã xác nhận chuyển thiết bị · Thời gian đã dừng';sub.textContent='Key đã được tách khỏi máy cũ. Đăng nhập trên thiết bị mới để tiếp tục tính thời gian.';cd.textContent=lic.permanent?'TẠM DỪNG [VIP]':formatCountdownHMS(lic.paused_remaining_seconds);badge.textContent='Đã xác nhận · Đang dừng';updateUserKeyCard();syncKeyDeletedGate();return}if(lic.device_mismatch){banner.classList.add('expired');title.textContent='Key chỉ sử dụng trên 1 thiết bị';sub.textContent=lic.device_change_status==='pending'?'Chờ xác nhận thay đổi thiết bị từ Admin…':'Khóa này đã kích hoạt trên thiết bị khác. Hãy bấm "Thay đổi thiết bị" trong Cài đặt.';cd.textContent='KHÓA THIẾT BỊ';badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận':'Khác thiết bị';updateUserKeyCard();syncKeyDeletedGate();return}if(lic.permanent){banner.classList.add('vip');title.textContent='Bản quyền VIP đang hoạt động';sub.textContent=`Khóa: ${lic.key||'VIP'} · Đã kích hoạt: ${lic.activated_at_str||'—'}`;cd.textContent='VĨNH VIỄN [VIP]';badge.textContent='[VIP] Cố định';updateUserKeyCard();syncKeyDeletedGate();return}const now=Date.now()/1000,rem=(lic.expires_at||0)-now;if(lic.active&&rem>0){if(lic.key_type==='vip'||lic.key_type==='issued')banner.classList.add('vip');title.textContent='Thời gian sử dụng còn lại (đếm ngay cả khi tắt tool)';sub.textContent=`Khóa: ${lic.key||'—'} · Hết hạn lúc: ${lic.expires_at_str||'—'}`;cd.textContent=formatCountdownHMS(rem);badge.textContent=lic.device_change_status==='pending'?'Chờ xác nhận đổi TB':'1 Thiết bị · Hoạt động'}else{banner.classList.add('expired');title.textContent='Chưa kích hoạt khóa hoặc khóa đã hết hạn';sub.textContent='Vui lòng nhập khóa từ Admin hoặc bấm Yêu cầu khóa (chỉ dùng 1 thiết bị PC).';cd.textContent='00:00:00';badge.textContent='Hết hạn / Chưa kích hoạt'}updateUserKeyCard();syncKeyDeletedGate()}
 function updateAdminKeyUI(){const isAdm=!!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin');for(const id of ['discordSettingsCard','discordControlCard','adminKeySection','openAdminKeysBtn']){const el=document.getElementById(id);if(el)el.hidden=!isAdm}if(isAdm&&adminKeyInfo?.dynamic){const now=Math.floor(Date.now()/1000),interval=Math.max(15,Number(adminKeyInfo.dynamic.interval)||300),rem=interval-(now%interval);const el=document.getElementById('adminLiveDynKey'),rc=document.getElementById('adminDynRotateCountdown');if(el)el.textContent=adminKeyInfo.dynamic.key||'—';if(rc)rc.textContent=`Tự đổi sau: ${rem}s`;if(rem===interval&&Date.now()-Number(window._lastAdminKeyFetch||0)>1200)loadAdminKeyInfo()}}
 setInterval(()=>{updateLicenseBanner();updateAdminKeyUI()},1000);
-async function refreshUserSession(){try{const r=await api('/api/auth/me');if(r.authenticated&&r.user){currentUserSession=r.user;updateLicenseBanner();updateAdminKeyUI();return true}}catch(_){}currentUserSession=null;localStorage.removeItem('onluyen.dashboard.auth_token');updateLicenseBanner();updateAdminKeyUI();return false}
-async function ensureUserAuth(){if(await refreshUserSession()){document.getElementById('authGate').classList.remove('open');if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}return true}const gate=document.getElementById('authGate');gate.classList.add('open');return await new Promise(resolve=>{window._authResolve=resolve})}
-function handleAuthOrLicenseError(res){if(!res)return false;if(res.code==='auth_required'){document.getElementById('authGate').classList.add('open');return true}if(res.code==='license_required'){document.getElementById('licenseModal').classList.add('open');return true}return false}
-async function loadAdminKeyInfo(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin'))return;try{window._lastAdminKeyFetch=Date.now();const r=await api('/api/admin/keys');if(r.ok){adminKeyInfo=r;document.getElementById('dynKeySecret').value=r.secret||'';document.getElementById('dynRotateSeconds').value=r.rotate_seconds||300;document.getElementById('dynGrantSeconds').value=r.dynamic_grant_seconds||86400;document.getElementById('vipGrantSeconds').value=r.vip_grant_seconds??0;document.getElementById('vipKeysInput').value=(r.vip_keys||[]).join('\n');const krs=r.key_requests||[],drs=r.device_change_requests||[];document.getElementById('adminKeyReqCount').textContent=String(krs.length);document.getElementById('adminKeyReqList').innerHTML=krs.length?krs.map(x=>{const st=x.status==='activated'?'✅ Key đã kích hoạt':(x.status==='created'?`🗝️ Đã tạo: ${x.issued_key} (${x.hours===0?'Vĩnh viễn':x.hours+'h'})`:'⏳ Chờ tạo key');return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · ${escapeHtml(st)}</strong><small>Lúc: ${escapeHtml(x.created_at_str||'')} · TB: ${escapeHtml(x.device?.hostname||'?')}</small></div><div class="reqBtns">${x.status==='pending'?`<button type="button" class="vipBtn" data-open-create-key="${escapeHtml(x.id)}" data-req-user="${escapeHtml(x.username)}">Tạo key</button>`:''}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu khóa nào.</div>';document.getElementById('adminDevReqCount').textContent=String(drs.length);document.getElementById('adminDevReqList').innerHTML=drs.length?drs.map(x=>{const isC=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · Key: ${escapeHtml(x.key)}</strong><small>${escapeHtml(x.old_device_summary||'')} · Còn: ${x.permanent?'VIP':formatCountdownHMS(x.remaining_seconds)}</small></div><div class="reqBtns">${isC?'<span class="state" data-state="submitted">Đã xác nhận</span>':`<button type="button" class="vipBtn" data-approve-device="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu đổi thiết bị nào.</div>';updateAdminKeyUI()}}catch(_){}}
-async function refreshDiscordState(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin'))return;try{const r=await api('/api/discord/state');if(!r.ok)return;discordStateCache=r;const doneList=r.done_accounts||[],lambais=r.lambai_requests||[],reqs=r.requests||[];document.getElementById('discordDoneCount').textContent=String(doneList.length);document.getElementById('discordDoneList').innerHTML=doneList.length?doneList.map(a=>`<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(a.display_name||('Tài khoản '+a.id))} ${a.discord_confirmed?'<span class="state" data-state="submitted">Đã xác nhận</span>':''}</strong><small>${escapeHtml(a.username||'Chưa có Gmail')} · ${escapeHtml(a.current_section||'Chưa rõ mục')} · ${a.completed_questions}/${a.total_questions||'?'} câu</small></div><div class="reqBtns"><a href="/discord/qa?account=${a.id}" target="_blank"><button type="button" class="soft">Hỏi &amp; đáp</button></a><button type="button" class="primary" data-ping-submit="${a.id}">Mở để nộp bài</button></div></div>`).join(''):'<div class="emptyQueue">Chưa có tài khoản nào xong.</div>';document.getElementById('discordLambaiCount').textContent=String(lambais.length);document.getElementById('discordLambaiList').innerHTML=lambais.length?lambais.map(x=>{const isConf=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.note||'!lambai')} → ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · Bởi: ${escapeHtml(x.requested_by||'Người dùng')} (${escapeHtml(x.source||'web')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns"><span class="state" data-state="${isConf?'submitted':'ready_to_end'}">${isConf?'Đã xác nhận':'Chờ xử lý'}</span></div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu !lambai nào.</div>';const adminBadge=document.getElementById('discordAdminReqCount');if(adminBadge)adminBadge.textContent=String(reqs.length);const adminBox=document.getElementById('discordAdminReqList');if(adminBox){adminBox.innerHTML=reqs.length?reqs.map(x=>{const isConf=x.status==='confirmed',tag=x.type==='do_homework'?'Yêu cầu làm bài (!lambai)':'Tài khoản đã xong / Ping nộp bài';return `<div class="reqItem"><div class="reqMeta"><strong>[${escapeHtml(tag)}] ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · ${escapeHtml(x.note||'')} · Từ: ${escapeHtml(x.source||'web')} (${escapeHtml(x.requested_by||'—')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns">${isConf?`<span class="state" data-state="submitted">Đã xác nhận (${escapeHtml(x.confirmed_at||'')})</span>`:`<button type="button" class="vipBtn" data-confirm-req="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu nào gửi về @rukya_ria.</div>'}}catch(_){}}
+setInterval(()=>{if(currentUserSession&&!currentUserSession.is_admin)refreshUserSession()},8000);
+let _inFlightAuth=false,_inFlightAdminKeys=false,_inFlightDiscord=false,_inFlightRefresh=false,_inFlightOps=false,_inFlightWorkflow=false;
+async function refreshUserSession(){if(_inFlightAuth)return !!currentUserSession;_inFlightAuth=true;try{const r=await api('/api/auth/me');if(r&&r.authenticated&&r.user){if(r.user.token)localStorage.setItem('onluyen.dashboard.auth_token',r.user.token);currentUserSession=r.user;updateLicenseBanner();updateAdminKeyUI();return true}if(r&&r.authenticated===false){currentUserSession=null;localStorage.removeItem('onluyen.dashboard.auth_token');updateLicenseBanner();updateAdminKeyUI();return false}}catch(_){return !!currentUserSession}finally{_inFlightAuth=false}return !!currentUserSession}
+async function ensureUserAuth(){if(await refreshUserSession()){document.getElementById('authGate').classList.remove('open');if(currentUserSession.license?.deleted_by_admin&&!currentUserSession.is_admin){syncKeyDeletedGate()}else if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}return true}const gate=document.getElementById('authGate');gate.classList.add('open');return await new Promise(resolve=>{window._authResolve=resolve})}
+function handleAuthOrLicenseError(res){if(!res)return false;if(res.code==='auth_required'){document.getElementById('authGate').classList.add('open');return true}if(res.code==='key_deleted'){refreshUserSession();const rEl=document.getElementById('keyDeletedReasonText');if(rEl&&res.delete_reason)rEl.textContent=res.delete_reason;document.getElementById('keyDeletedGate')?.classList.add('open');return true}if(res.code==='license_required'){document.getElementById('licenseModal').classList.add('open');return true}return false}
+async function loadAdminKeyInfo(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin')||_inFlightAdminKeys)return;_inFlightAdminKeys=true;try{window._lastAdminKeyFetch=Date.now();const r=await api('/api/admin/keys');if(r.ok){adminKeyInfo=r;document.getElementById('dynKeySecret').value=r.secret||'';document.getElementById('dynRotateSeconds').value=r.rotate_seconds||300;document.getElementById('dynGrantSeconds').value=r.dynamic_grant_seconds||86400;document.getElementById('vipGrantSeconds').value=r.vip_grant_seconds??0;document.getElementById('vipKeysInput').value=(r.vip_keys||[]).join('\n');const krs=r.key_requests||[],drs=r.device_change_requests||[],users=r.users||[];document.getElementById('adminKeyReqCount').textContent=String(krs.length);document.getElementById('adminKeyReqList').innerHTML=krs.length?krs.map(x=>{const st=x.status==='activated'?'✅ Key đã kích hoạt':(x.status==='created'?`🗝️ Đã tạo: ${x.issued_key} (${x.hours===0?'Vĩnh viễn':x.hours+'h'})`:'⏳ Chờ tạo key');return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · ${escapeHtml(st)}</strong><small>Lúc: ${escapeHtml(x.created_at_str||'')} · TB: ${escapeHtml(x.device?.hostname||'?')}</small></div><div class="reqBtns">${x.status==='pending'?`<button type="button" class="vipBtn" data-open-create-key="${escapeHtml(x.id)}" data-req-user="${escapeHtml(x.username)}">Tạo key</button>`:''}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu khóa nào.</div>';document.getElementById('adminDevReqCount').textContent=String(drs.length);document.getElementById('adminDevReqList').innerHTML=drs.length?drs.map(x=>{const isC=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · Key: ${escapeHtml(x.key)}</strong><small>${escapeHtml(x.old_device_summary||'')} · Còn: ${x.permanent?'VIP':formatCountdownHMS(x.remaining_seconds)}</small></div><div class="reqBtns">${isC?'<span class="state" data-state="submitted">Đã xác nhận</span>':`<button type="button" class="vipBtn" data-approve-device="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu đổi thiết bị nào.</div>';const uc=document.getElementById('adminUsersCount'),ul=document.getElementById('adminUserList');if(uc)uc.textContent=String(users.length);if(ul){ul.innerHTML=users.length?users.map(u=>{const lic=u.license||{},stTxt=lic.deleted_by_admin?`🗑️ Đã xóa (${lic.delete_reason||''})`:(lic.revoked?'⛔ Đã thu hồi':(lic.permanent?'👑 VIP Vĩnh viễn':(lic.key?`🔑 ${lic.key}`:'Chưa có key')));return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(u.username)} · ${escapeHtml(stTxt)}</strong><small>Kích hoạt: ${escapeHtml(lic.activated_at_str||'—')} · Kết thúc: ${escapeHtml(lic.permanent?'Vĩnh viễn':(lic.expires_at_str||'—'))} · TB: ${escapeHtml(lic.bound_device_summary||'—')}</small></div><div class="reqBtns"><button type="button" class="danger" data-pick-delete-key="${escapeHtml(u.username)}">Chọn xóa Key</button></div></div>`}).join(''):'<div class="emptyQueue">Chưa có user nào ngoài Admin.</div>'}updateAdminKeyUI()}}catch(_){}finally{_inFlightAdminKeys=false}}
+async function refreshDiscordState(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin')||_inFlightDiscord)return;_inFlightDiscord=true;try{const r=await api('/api/discord/state');if(!r.ok)return;discordStateCache=r;const doneList=r.done_accounts||[],lambais=r.lambai_requests||[],reqs=r.requests||[];document.getElementById('discordDoneCount').textContent=String(doneList.length);document.getElementById('discordDoneList').innerHTML=doneList.length?doneList.map(a=>`<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(a.display_name||('Tài khoản '+a.id))} ${a.discord_confirmed?'<span class="state" data-state="submitted">Đã xác nhận</span>':''}</strong><small>${escapeHtml(a.username||'Chưa có Gmail')} · ${escapeHtml(a.current_section||'Chưa rõ mục')} · ${a.completed_questions}/${a.total_questions||'?'} câu</small></div><div class="reqBtns"><a href="/discord/qa?account=${a.id}" target="_blank"><button type="button" class="soft">Hỏi &amp; đáp</button></a><button type="button" class="primary" data-ping-submit="${a.id}">Mở để nộp bài</button></div></div>`).join(''):'<div class="emptyQueue">Chưa có tài khoản nào xong.</div>';document.getElementById('discordLambaiCount').textContent=String(lambais.length);document.getElementById('discordLambaiList').innerHTML=lambais.length?lambais.map(x=>{const isConf=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.note||'!lambai')} → ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · Bởi: ${escapeHtml(x.requested_by||'Người dùng')} (${escapeHtml(x.source||'web')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns"><span class="state" data-state="${isConf?'submitted':'ready_to_end'}">${isConf?'Đã xác nhận':'Chờ xử lý'}</span></div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu !lambai nào.</div>';const adminBadge=document.getElementById('discordAdminReqCount');if(adminBadge)adminBadge.textContent=String(reqs.length);const adminBox=document.getElementById('discordAdminReqList');if(adminBox){adminBox.innerHTML=reqs.length?reqs.map(x=>{const isConf=x.status==='confirmed',tag=x.type==='do_homework'?'Yêu cầu làm bài (!lambai)':'Tài khoản đã xong / Ping nộp bài';return `<div class="reqItem"><div class="reqMeta"><strong>[${escapeHtml(tag)}] ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · ${escapeHtml(x.note||'')} · Từ: ${escapeHtml(x.source||'web')} (${escapeHtml(x.requested_by||'—')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns">${isConf?`<span class="state" data-state="submitted">Đã xác nhận (${escapeHtml(x.confirmed_at||'')})</span>`:`<button type="button" class="vipBtn" data-confirm-req="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu nào gửi về @rukya_ria.</div>'}}catch(_){}finally{_inFlightDiscord=false}}
 async function ensureAccess(){const message=document.getElementById('phoneAccessMessage'),error=document.getElementById('phoneAccessError'),pinInput=document.getElementById('phoneAccessPin'),submit=document.getElementById('phoneAccessSubmit');let info;try{info=await api('/api/access-info')}catch(_){return true}if(info.web_hosted)window._isWebHosted=true;if(!info.remote||(info.web_hosted&&!info.lan_enabled))return true;const refreshMessage=()=>{if(!info.lan_enabled||!info.pin_configured){message.textContent='Hãy bật truy cập từ xa và đặt PIN trên máy tính, sau đó khởi động lại dashboard.';pinInput.disabled=true;submit.textContent='Thử lại'}else{message.textContent='Nhập mã PIN đã đặt trong phần Cài đặt trên máy tính để mở bảng điều khiển.';pinInput.disabled=false;submit.textContent='Mở bảng điều khiển'}};refreshMessage();if(info.lan_enabled&&info.pin_configured&&sessionStorage.getItem('onluyen.dashboard.lan_key')){try{const state=await api('/api/state');if(state.accounts)return true}catch(_){sessionStorage.removeItem('onluyen.dashboard.lan_key')}}setActiveTab('settings');setTimeout(()=>pinInput?.focus(),120);return await new Promise(resolve=>{const handler=async()=>{error.textContent='';submit.disabled=true;try{info=await api('/api/access-info');if(!info.lan_enabled||!info.pin_configured){refreshMessage();error.textContent='Truy cập LAN chưa được bật hoặc chưa có PIN.';return}const pin=pinInput.value;const result=await api('/api/verify-access',{pin});if(!result.ok){error.textContent=result.message||'Mã PIN chưa đúng.';pinInput.select();return}sessionStorage.setItem('onluyen.dashboard.lan_key',pin);error.textContent='Đã mở bảng điều khiển!';submit.removeEventListener('click',handler);pinInput.removeEventListener('keydown',keyHandler);resolve(true)}catch(_){error.textContent='Không kết nối được với dashboard.'}finally{submit.disabled=false}};const keyHandler=e=>{if(e.key==='Enter')handler()};submit.addEventListener('click',handler);pinInput.addEventListener('keydown',keyHandler)})}
 const grid=document.getElementById('grid'), panels=new Map(), modeSelect=document.getElementById('mode'), providerSelect=document.getElementById('provider'), submitModeSelect=document.getElementById('submitMode');
 let dashboardAccountHoldSeconds={},dashboardAccountCredentials={},dashboardAccountNames={},credentialSaveTimer=0,credentialPendingIds=new Set(),nameSaveTimer=0,namePendingIds=new Set(),dashboardAccountCount=3;
@@ -13559,7 +15428,7 @@ function rememberAccountName(i){const n=document.getElementById(`n${i}`),val=n?n
 function rememberAccountCredentials(i){const u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`);localStorage.setItem(`onluyen.dashboard.account.${i}.username`,u.value);localStorage.setItem(`onluyen.dashboard.account.${i}.password`,pw.value);if(u.value||pw.value)dashboardAccountCredentials[i]={username:u.value,password:pw.value};else delete dashboardAccountCredentials[i];updatePanelHeader(i);queueAccountCredentialsSave(i)}
 async function hydrateAccountCredentials(accounts,desired){try{const data=await api('/api/credentials');dashboardAccountCredentials=data.credentials||{};dashboardAccountNames=data.account_names||{};dashboardAccountCount=Math.max(dashboardAccountCount,Number(data.account_count)||3);const migrated=localStorage.getItem('onluyen.dashboard.credentials_migrated')==='1';if(!migrated){let changed=false,nextId=Math.max(dashboardAccountCount,desired,...Object.keys(dashboardAccountCredentials).map(Number).filter(Number.isFinite),...(accounts||[]).map(a=>Number(a.id)||0));const limit=Math.min(100,Math.max(desired,...(accounts||[]).map(a=>Number(a.id)||0)));for(let i=1;i<=limit;i++){const username=localStorage.getItem(`onluyen.dashboard.account.${i}.username`)||'',password=localStorage.getItem(`onluyen.dashboard.account.${i}.password`)||'';if(!username&&!password)continue;const current=dashboardAccountCredentials[i];if(!current){dashboardAccountCredentials[i]={username,password};changed=true}else if(current.username!==username||current.password!==password){while(dashboardAccountCredentials[++nextId]){}dashboardAccountCredentials[nextId]={username,password};changed=true}}if(changed||!data.initialized){const saved=await api('/api/credentials',{credentials:dashboardAccountCredentials});if(saved.ok){dashboardAccountCount=Math.max(dashboardAccountCount,Number(saved.account_count)||3);localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}}else localStorage.setItem('onluyen.dashboard.credentials_migrated','1')}for(let i=1;i<=Math.max(dashboardAccountCount,desired,...(accounts||[]).map(a=>Number(a.id)||0));i++){const item=dashboardAccountCredentials[i]||{};if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);const nm=dashboardAccountNames[i]||'';if(nm)localStorage.setItem(`onluyen.dashboard.account.${i}.name`,nm);else localStorage.removeItem(`onluyen.dashboard.account.${i}.name`)}}catch(_){}}
 async function syncAccountCredentials(){try{const data=await api('/api/credentials');if(!data.credentials)return;dashboardAccountCredentials=data.credentials;if(data.account_names)dashboardAccountNames=data.account_names;for(const i of panels.keys()){const item=dashboardAccountCredentials[i]||{},u=document.getElementById(`u${i}`),pw=document.getElementById(`p${i}`),nm=document.getElementById(`n${i}`);if(!u||!pw)continue;if(document.activeElement!==u)u.value=item.username||'';if(document.activeElement!==pw)pw.value=item.password||'';if(nm&&document.activeElement!==nm)nm.value=dashboardAccountNames[i]||'';updatePanelHeader(i);if(item.username)localStorage.setItem(`onluyen.dashboard.account.${i}.username`,item.username);else localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);if(item.password)localStorage.setItem(`onluyen.dashboard.account.${i}.password`,item.password);else localStorage.removeItem(`onluyen.dashboard.account.${i}.password`)}}catch(_){}}
-function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="field"><label for="wa${i}">Cố tình làm sai (bật thủ công)</label><div style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="wa${i}" title="Bật chức năng cố tình chọn sai"><input id="wc${i}" type="number" min="0" max="200" value="0" style="width:82px" title="Số câu cố tình làm sai"></div></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a><button data-public-link="${i}">🔗 Lấy link</button><span class="publicLinkText" id="plink${i}"></span></div>`;grid.appendChild(p);panels.set(i,p);
+function makePanel(i){if(panels.has(i))return;const p=document.createElement('section');p.className='panel';p.dataset.panelState='stopped';p.innerHTML=`<div class="panelHeadRow field-full"><div class="panelTitleGroup"><h2 id="ptitle${i}"><span>Tài khoản ${i}</span><span class="idBadge">#${i}</span></h2><span class="panelSub" id="psub${i}">Chưa nhập Gmail / tên đăng nhập</span></div><span class="state" id="s${i}" data-state="stopped">Đã dừng</span></div><div class="panelScoreBox field-full" id="scoreBox${i}"><span>🎯 Điểm tạm tính (2025): <b>Chưa có câu được chấm</b></span><small>TN 0.25đ · Đ/S 0.1/0.25/0.5/1.0đ</small></div><div class="field field-full"><label for="n${i}">Tên hiển thị của tài khoản (hiện trên Web &amp; Discord)</label><input id="n${i}" maxlength="80" placeholder="Ví dụ: Học sinh A / Minh Anh..."></div><div class="field"><label for="u${i}">Tên đăng nhập / Gmail</label><input id="u${i}" autocomplete="username" placeholder="email@gmail.com"></div><div class="field"><label for="p${i}">Mật khẩu</label><input id="p${i}" type="password" autocomplete="current-password"></div><div class="field"><label for="wa${i}">Cố tình làm sai (bật thủ công)</label><div style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="wa${i}" title="Bật chức năng cố tình chọn sai"><input id="wc${i}" type="number" min="0" max="200" value="0" style="width:82px" title="Số câu cố tình làm sai"></div></div><div class="actions"><button class="primary" data-start="${i}">Bắt đầu</button><button data-restart="${i}">Khởi động lại</button><button data-stop="${i}">Dừng</button><button data-clear="${i}">Xóa thông tin</button><button class="danger" data-delete="${i}">Xóa hẳn ô</button></div><div class="actions"><label for="holdSeconds${i}">Treo (giây)</label><input class="duration" id="holdSeconds${i}" type="number" min="1" max="86400" value="60"><button data-hold="${i}">Treo</button><button data-resume="${i}">Bỏ treo</button><span class="small" id="ops${i}"></span></div><div class="panel-actions"><button class="primary" data-record-start="${i}">Quay màn hình</button><button data-record-stop="${i}">Dừng quay</button><a href="/account/${i}/chart" target="_blank" style="display:inline-block;padding:8px 14px;border-radius:10px;border:1px solid var(--line);text-decoration:none;color:inherit">📈 Biểu đồ</a><button data-public-link="${i}">🔗 Lấy link</button><span class="publicLinkText" id="plink${i}"></span></div>`;grid.appendChild(p);panels.set(i,p);
  const n=p.querySelector(`#n${i}`),u=p.querySelector(`#u${i}`),pw=p.querySelector(`#p${i}`),hold=p.querySelector(`#holdSeconds${i}`),credential=dashboardAccountCredentials[i]||{};
  n.value=dashboardAccountNames[i]??localStorage.getItem(`onluyen.dashboard.account.${i}.name`)??'';
  u.value=credential.username??localStorage.getItem(`onluyen.dashboard.account.${i}.username`)??'';
@@ -13567,47 +15436,116 @@ function makePanel(i){if(panels.has(i))return;const p=document.createElement('se
  hold.value=dashboardAccountHoldSeconds[i]||localStorage.getItem(`onluyen.dashboard.account.${i}.hold_seconds`)||localStorage.getItem('onluyen.dashboard.hold_all_seconds')||'60';
  updatePanelHeader(i);
  n.addEventListener('input',()=>rememberAccountName(i));u.addEventListener('input',()=>rememberAccountCredentials(i));pw.addEventListener('input',()=>rememberAccountCredentials(i));hold.addEventListener('input',()=>localStorage.setItem(`onluyen.dashboard.account.${i}.hold_seconds`,hold.value));}
-let latestAccounts=[], activeTab=localStorage.getItem('onluyen.dashboard.tab')||'overview', questionCache=[];
+let latestAccounts=[], activeTab=localStorage.getItem('onluyen.dashboard.tab')||'overview', questionCache=[], statsSubMode=localStorage.getItem('onluyen.dashboard.stats_sub')||'all';
 const escapeHtml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const formatDuration=s=>{if(s==null||!Number.isFinite(Number(s)))return 'Chưa đủ dữ liệu';s=Math.max(0,Math.round(Number(s)));if(s<60)return s+' giây';const m=Math.floor(s/60),h=Math.floor(m/60);return h?`${h} giờ ${m%60} phút`:`${m} phút`};
-function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));if(name==='questions')loadQuestionHistory();if(name==='logs')renderLogs(latestAccounts);if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}}
+function setStatsSub(mode){if(!['all','charts','counts'].includes(mode))mode='all';statsSubMode=mode;localStorage.setItem('onluyen.dashboard.stats_sub',mode);document.querySelectorAll('.statsSubBtn').forEach(b=>b.classList.toggle('active',b.dataset.statsSub===mode));const ch=document.getElementById('statsSubCharts'),ct=document.getElementById('statsSubCounts');if(ch)ch.hidden=(mode==='counts');if(ct)ct.hidden=(mode==='charts')}
+document.getElementById('statsSubNav')?.addEventListener('click',e=>{const b=e.target.closest('[data-stats-sub]');if(b)setStatsSub(b.dataset.statsSub)});
+document.getElementById('statsAccountFilter')?.addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.stats_account',document.getElementById('statsAccountFilter').value);renderStats(latestAccounts)});
+setStatsSub(statsSubMode);
+function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));if(name==='questions')loadQuestionHistory();if(name==='logs')renderLogs(latestAccounts);if(name==='stats')renderStats(latestAccounts);if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}}
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setActiveTab(b.dataset.tab)});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-open-tab]');if(b)setActiveTab(b.dataset.openTab)});
 const defaultPalettes={light:{page_bg:'#F4F7FB',surface:'#FFFFFF',text:'#17233B',border:'#E1E7F0',button_bg:'#FFFFFF',button_text:'#17233B',accent:'#3158C8',accent_text:'#FFFFFF'},dark:{page_bg:'#111827',surface:'#1B273A',text:'#EDF2FF',border:'#34445F',button_bg:'#26354D',button_text:'#E5ECF8',accent:'#557CE5',accent_text:'#FFFFFF'}};let themeColors=JSON.parse(JSON.stringify(defaultPalettes));const colorFields={colorPageBg:'page_bg',colorSurface:'surface',colorText:'text',colorBorder:'border',colorButtonBg:'button_bg',colorButtonText:'button_text',colorAccent:'accent',colorAccentText:'accent_text'};
 function applyTheme(){const dark=localStorage.getItem('onluyen.dashboard.theme')==='dark',name=dark?'dark':'light';document.documentElement.dataset.theme=name;const b=document.getElementById('themeToggle');b.textContent=dark?'☼':'◐';b.setAttribute('aria-pressed',dark?'true':'false');const palette={...defaultPalettes[name],...(themeColors[name]||{})},root=document.documentElement;for(const [key,value] of Object.entries(palette))root.style.setProperty('--user-'+key.replaceAll('_','-'),value);root.style.setProperty('--ink',palette.text);root.style.setProperty('--muted',`color-mix(in srgb,${palette.text} 67%,${palette.surface})`);root.style.setProperty('--line',palette.border);root.style.setProperty('--wash',`color-mix(in srgb,${palette.surface} 88%,${palette.accent})`);root.style.setProperty('--blue',palette.accent);root.style.setProperty('--blue-dark',`color-mix(in srgb,${palette.accent} 82%,${palette.text})`);for(const [id,key] of Object.entries(colorFields)){const input=document.getElementById(id);if(input)input.value=palette[key]}}
 document.getElementById('themeToggle').addEventListener('click',()=>{localStorage.setItem('onluyen.dashboard.theme',document.documentElement.dataset.theme==='dark'?'light':'dark');applyTheme()});applyTheme();
 function fillAccountSelect(el,accounts,key){const prior=Number(el.value)||Number(localStorage.getItem(key)),signature=accounts.map(a=>a.id+':'+accountLabel(a)+':'+accountMail(a)).join('|');if(el.dataset.signature!==signature){el.innerHTML=accounts.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<option value="${a.id}">${escapeHtml(lbl)}${mail?' · '+escapeHtml(mail):''} (#${a.id})</option>`}).join('');el.dataset.signature=signature}if(accounts.some(a=>a.id===prior))el.value=String(prior);else if(accounts.length)el.value=String(accounts[0].id);else el.value='';if(el.value)localStorage.setItem(key,el.value)}
+const formatAccountScoreHtml=a=>{const sc=a?.score||{};if(sc.score_10==null)return{short:'Chưa có',raw:'0.00đ',line:'Chưa có câu được chấm · TN 0.25đ · Đ/S 0.1–1.0đ'};return{short:`${Number(sc.score_10).toFixed(2)}/10`,raw:`${Number(sc.earned_points||0).toFixed(2)}/${Number(sc.max_points||0).toFixed(2)}đ`,line:sc.breakdown_text||'Chưa có dữ liệu'}};
+function buildAccountChartSvg(a){
+ const times=(Array.isArray(a.question_times)?a.question_times:[]).slice(-12),n=times.length,W=480,H=180,pad=34,rpad=38,cw=W-pad-rpad,ch=120;
+ const ans=times.map(t=>Math.max(0.1,Number(t.answer_seconds??t.seconds??0)||0.1));
+ const trn=times.map(t=>Math.max(0,Number(t.transition_seconds??0)||0));
+ const tot=ans.map((v,i)=>v+trn[i]),spd=ans.map(v=>Math.max(0.1,60/Math.max(1,v)));
+ const maxT=Math.max(1,...tot),maxS=Math.max(1,...spd);
+ const cx=i=>n>1?pad+(cw*i/(n-1)):pad,cyT=v=>pad+ch-(ch*v/maxT),cyS=v=>pad+ch-(ch*v/maxS);
+ let p='';
+ for(let tick=0;tick<=4;tick++){const s=maxT*tick/4,y=cyT(s);p+=`<line x1="${pad}" y1="${y.toFixed(1)}" x2="${W-rpad}" y2="${y.toFixed(1)}" stroke="#e5b8a8" stroke-width="1"/><text x="${pad-5}" y="${(y+3).toFixed(1)}" font-size="9" fill="#7d5a52" text-anchor="end">${Math.round(s)}s</text><text x="${W-rpad+5}" y="${(y+3).toFixed(1)}" font-size="9" fill="#7c3aed" text-anchor="start">${Math.round(maxS*tick/4)}</text>`}
+ if(n>=2){
+  const aTop=ans.map((v,i)=>`${cx(i).toFixed(1)},${cyT(v).toFixed(1)}`).join(' '),aBot=ans.map((_,i)=>`${cx(n-1-i).toFixed(1)},${cyT(0).toFixed(1)}`).join(' ');
+  const tTop=tot.map((v,i)=>`${cx(i).toFixed(1)},${cyT(v).toFixed(1)}`).join(' '),tBot=ans.map((v,i)=>`${cx(n-1-i).toFixed(1)},${cyT(ans[n-1-i]).toFixed(1)}`).join(' ');
+  const ln=spd.map((v,i)=>`${cx(i).toFixed(1)},${cyS(v).toFixed(1)}`).join(' ');
+  p+=`<polygon points="${aTop} ${aBot}" fill="#7ea6e8" fill-opacity="0.9"/><polygon points="${tTop} ${tBot}" fill="#f2c46d" fill-opacity="0.9"/><polyline points="${ln}" fill="none" stroke="#8b5cf6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  for(let i=0;i<n;i++)p+=`<circle cx="${cx(i).toFixed(1)}" cy="${cyS(spd[i]).toFixed(1)}" r="2.8" fill="#8b5cf6"><title>T${i+1}: làm ${ans[i].toFixed(1)}s · chuyển ${trn[i].toFixed(1)}s · ${spd[i].toFixed(1)} câu/phút</title></circle>`;
+ }else{
+  p+=`<text x="${W/2}" y="${H/2}" font-size="11" fill="#7d5a52" text-anchor="middle">Chưa đủ dữ liệu (cần ít nhất 2 câu)</text>`;
+ }
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="auto" role="img">${p}</svg>`;
+}
+function buildScoreTableRowsHtml(list){
+ if(!list||!list.length)return '<tr><td colspan="8" class="emptyQueue">Chưa có dữ liệu.</td></tr>';
+ return list.map(a=>{
+  const lbl=accountLabel(a),sc=a.score||{},mcq=sc.mcq||{count:0,correct:0,points:0},tf=sc.truefalse||{count:0,correct_full:0,items_correct:0,points:0},sh=sc.short||{count:0,correct:0,points:0},scFmt=formatAccountScoreHtml(a),done=Number(a.completed_questions)||0,total=Number(sc.total_questions||a.total_questions)||0;
+  return `<tr><td><strong>${escapeHtml(lbl)}</strong> <span class="idBadge">#${a.id}</span><br><small class="small">${escapeHtml(accountMail(a)||'')}</small></td><td><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></td><td><b>${mcq.count}</b> (đúng ${mcq.correct} · ${Number(mcq.points||0).toFixed(2)}đ)</td><td><b>${tf.count}</b> (${tf.items_correct}/${tf.count*4} ý · ${Number(tf.points||0).toFixed(2)}đ)</td><td><b>${sh.count}</b> (đúng ${sh.correct} · ${Number(sh.points||0).toFixed(2)}đ)</td><td>${sc.skipped_count||0}</td><td><b>${done}/${total||'?'}</b></td><td><strong>${escapeHtml(scFmt.short)}</strong><br><small class="small">${escapeHtml(scFmt.raw)}</small></td></tr>`;
+ }).join('');
+}
+function renderStats(accounts){
+ const sel=document.getElementById('statsAccountFilter'),chartsEl=document.getElementById('statsChartsGrid'),cardsEl=document.getElementById('statsCountCards'),tbody=document.getElementById('statsCountTableBody');
+ if(!chartsEl||!cardsEl||!tbody)return;
+ if(sel){
+  const prior=sel.value||localStorage.getItem('onluyen.dashboard.stats_account')||'all';
+  const sig=accounts.map(a=>`${a.id}:${accountLabel(a)}:${accountMail(a)}`).join('|');
+  if(sel.dataset.sig!==sig){
+   sel.innerHTML='<option value="all">Tất cả tài khoản</option>'+accounts.map(a=>`<option value="${a.id}">${escapeHtml(accountLabel(a))}${accountMail(a)?' · '+escapeHtml(accountMail(a)):''} (#${a.id})</option>`).join('');
+   sel.dataset.sig=sig;
+  }
+  sel.value=(prior==='all'||accounts.some(a=>String(a.id)===String(prior)))?String(prior):'all';
+ }
+ const selectedVal=sel?sel.value:'all';
+ const list=selectedVal==='all'?accounts:accounts.filter(a=>String(a.id)===String(selectedVal));
+ const cc=document.getElementById('statsChartCaption'),cntCap=document.getElementById('statsCountCaption');
+ if(cc)cc.textContent=`${list.length} tài khoản`;if(cntCap)cntCap.textContent=`Phân tách TN · Đúng/Sai · Tự luận cho ${list.length} tài khoản`;
+ if(!list.length){
+  chartsEl.innerHTML='<div class="emptyQueue">Chưa có tài khoản.</div>';
+  cardsEl.innerHTML='<div class="emptyQueue">Chưa có tài khoản.</div>';
+  tbody.innerHTML='<tr><td colspan="8" class="emptyQueue">Chưa có dữ liệu.</td></tr>';
+  return;
+ }
+ chartsEl.innerHTML=list.map(a=>{
+  const lbl=accountLabel(a),mail=accountMail(a),scFmt=formatAccountScoreHtml(a),done=Number(a.completed_questions)||0,total=Number(a.total_questions)||0;
+  const items=(a.question_map?.items||[]).slice(0,45).map(it=>{const st=it.state||'unanswered',bg=st==='done'?'#16A34A':(st==='current'?'#F59E0B':'#64748B');return `<span class="statsChip" style="background:${bg}">${escapeHtml(it.n)}</span>`}).join('');
+  return `<article class="statsChartCard"><div class="statsChartHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><div class="small">${escapeHtml(mail||'Chưa có Gmail')} · ${done}/${total||'?'} câu · ${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</div></div><div style="display:flex;gap:6px;align-items:center"><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(scFmt.short)}</span><a href="/account/${a.id}/chart" target="_blank"><button type="button" class="soft" style="padding:5px 9px;font-size:11px">Mở to</button></a></div></div><div class="statsChartSvgBox">${buildAccountChartSvg(a)}</div><div class="small">${escapeHtml(scFmt.line)}</div>${items?`<div class="statsMapRow">${items}</div>`:''}</article>`;
+ }).join('');
+ cardsEl.innerHTML=list.map(a=>{
+  const lbl=accountLabel(a),mail=accountMail(a),sc=a.score||{},mcq=sc.mcq||{count:0,correct:0,wrong:0,points:0},tf=sc.truefalse||{count:0,correct_full:0,items_correct:0,points:0},sh=sc.short||{count:0,correct:0,wrong:0,points:0},scFmt=formatAccountScoreHtml(a),done=Number(a.completed_questions)||0,total=Number(sc.total_questions||a.total_questions)||0;
+  return `<article class="statsCountCard"><div class="statsChartHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><div class="small">${escapeHtml(mail||'Chưa có Gmail')} · Đã làm ${done}/${total||'?'} câu${sc.skipped_count?` · Bỏ qua ${sc.skipped_count}`:''}</div></div><span class="state" data-state="${escapeHtml(a.state)}">🎯 ${escapeHtml(scFmt.short)}</span></div><div class="typePills"><div class="typePill"><small>Trắc nghiệm (0.25đ)</small><strong>${mcq.count} câu</strong><div class="small">Đúng ${mcq.correct} · Sai ${mcq.wrong} · ${Number(mcq.points||0).toFixed(2)}đ</div></div><div class="typePill"><small>Đúng / Sai (0.1–1.0đ)</small><strong>${tf.count} câu</strong><div class="small">Đủ 4 ý: ${tf.correct_full} · ${tf.items_correct}/${tf.count*4} ý · ${Number(tf.points||0).toFixed(2)}đ</div></div><div class="typePill"><small>Tự luận / Viết lại</small><strong>${sh.count} câu</strong><div class="small">Đúng ${sh.correct} · Sai ${sh.wrong} · ${Number(sh.points||0).toFixed(2)}đ</div></div></div></article>`;
+ }).join('');
+ tbody.innerHTML=buildScoreTableRowsHtml(list);
+}
 function renderOverview(accounts){
  const active=accounts.filter(a=>['running','starting'].includes(a.state)).length, waiting=accounts.filter(a=>['ready_to_end','ready_to_submit'].includes(a.state)).length, done=accounts.filter(a=>['submitted','finished'].includes(a.state)).length, issue=accounts.filter(a=>['needs_attention','submission_unconfirmed'].includes(a.state)).length;
+ const scored=accounts.map(a=>a?.score?.score_10).filter(v=>v!=null&&Number.isFinite(Number(v)));
+ const avgScoreLabel=scored.length?(scored.reduce((s,v)=>s+Number(v),0)/scored.length).toFixed(2)+'/10':'—';
+ const ovBody=document.getElementById('overviewScoreTableBody'),ovCap=document.getElementById('overviewScoreCaption');
+ if(ovCap)ovCap.textContent=accounts.length?`Điểm TB: ${avgScoreLabel} · ${accounts.length} tài khoản`:'Chưa có tài khoản';
+ if(ovBody)ovBody.innerHTML=buildScoreTableRowsHtml(accounts);
  document.getElementById('overviewSummary').textContent=`${accounts.length} tài khoản · ${active} đang làm · ${waiting} chờ thao tác · ${done} đã xong`;
  const donePill=document.getElementById('tabDonePill');if(donePill){donePill.textContent=`${done} xong`;donePill.hidden=!done}
- document.getElementById('summaryCards').innerHTML=[['running','Đang làm',active],['waiting','Chờ thao tác',waiting],['done','Đã xong',done],['issue','Cần kiểm tra',issue]].map(x=>`<article class="summaryCard" data-kind="${x[0]}"><small><i class="summaryDot"></i>${x[1]}</small><strong>${x[2]}</strong></article>`).join('');
+ document.getElementById('summaryCards').innerHTML=[['running','Đang làm',active],['waiting','Chờ thao tác',waiting],['done','Đã xong',done],['issue','Cần kiểm tra',issue],['score','Điểm TB tạm tính',avgScoreLabel]].map(x=>`<article class="summaryCard" data-kind="${x[0]}"><small><i class="summaryDot"></i>${x[1]}</small><strong>${x[2]}</strong></article>`).join('');
  const speeds=accounts.map(a=>Number(a.speed_per_minute)||0),max=Math.max(1,...speeds);
  document.getElementById('speedCaption').textContent=accounts.length?`${accounts.length} tài khoản được theo dõi`:'Chưa có tài khoản';
  document.getElementById('speedChart').innerHTML=accounts.length?accounts.map(a=>{const speed=Number(a.speed_per_minute)||0,w=speed?Math.max(2,speed/max*100):0,lbl=accountLabel(a);return `<div class="speedRow"><span class="speedName" title="${escapeHtml(lbl)}">${escapeHtml(lbl)}</span><span class="speedTrack"><i style="width:${w.toFixed(1)}%"></i></span><span class="speedValue">${speed.toFixed(1)} câu/phút</span></div>`}).join(''):'<div class="emptyQueue">Thêm tài khoản để xem biểu đồ tốc độ.</div>';
- document.getElementById('overviewGrid').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,doneQ=Number(a.completed_questions)||0,status=stateLabels[a.state]||a.state,sec=a.current_section?` · ${escapeHtml(a.current_section)}`:'',q=a.current_question?`Câu ${escapeHtml(a.current_question)}${sec}`:'Chưa nhận diện',eta=(total&&doneQ>=total)?'Đủ số câu':a.eta_seconds==null?'Chưa đủ dữ liệu':`${formatDuration(a.eta_seconds)}${a.estimated_finish_at?' · khoảng '+escapeHtml(a.estimated_finish_at):''}`,prompt=a.current_question_text||'',lbl=accountLabel(a),mail=accountMail(a),started=a.started_at_str?` · Bắt đầu ${escapeHtml(a.started_at_str)}`:'';return `<article class="accountOverview" data-card-state="${escapeHtml(a.state)}"><div class="overviewCardHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><small>${escapeHtml(mail||'Chưa có Gmail / tên đăng nhập')}${started}</small></div><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(status)}</span></div><div class="progressLabel"><span>Tiến độ ${doneQ}/${total||'?' } câu</span><strong>${pct.toFixed(0)}%</strong></div><div class="progressTrack"><i style="width:${pct}%"></i></div><div class="miniStats"><div><small>Đang làm</small><strong>${q}</strong></div><div><small>Tốc độ</small><strong>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</strong></div><div><small>Dự kiến xong</small><strong>${eta}</strong></div></div>${prompt?`<div class="currentPrompt">${escapeHtml(prompt)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản. Mở mục Tài khoản để thêm.</div>';
+ document.getElementById('overviewGrid').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,doneQ=Number(a.completed_questions)||0,status=stateLabels[a.state]||a.state,sec=a.current_section?` · ${escapeHtml(a.current_section)}`:'',q=a.current_question?`Câu ${escapeHtml(a.current_question)}${sec}`:'Chưa nhận diện',eta=(total&&doneQ>=total)?'Đủ số câu':a.eta_seconds==null?'Chưa đủ dữ liệu':`${formatDuration(a.eta_seconds)}${a.estimated_finish_at?' · khoảng '+escapeHtml(a.estimated_finish_at):''}`,prompt=a.current_question_text||'',lbl=accountLabel(a),mail=accountMail(a),started=a.started_at_str?` · Bắt đầu ${escapeHtml(a.started_at_str)}`:'',scFmt=formatAccountScoreHtml(a);return `<article class="accountOverview" data-card-state="${escapeHtml(a.state)}"><div class="overviewCardHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><small>${escapeHtml(mail||'Chưa có Gmail / tên đăng nhập')}${started}</small></div><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(status)}</span></div><div class="progressLabel"><span>Tiến độ ${doneQ}/${total||'?' } câu</span><strong>${pct.toFixed(0)}%</strong></div><div class="progressTrack"><i style="width:${pct}%"></i></div><div class="miniStats"><div><small>Đang làm</small><strong>${q}</strong></div><div><small>Điểm tạm tính</small><strong>${escapeHtml(scFmt.short)} (${escapeHtml(scFmt.raw)})</strong></div><div><small>Tốc độ</small><strong>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</strong></div><div><small>Dự kiến xong</small><strong>${eta}</strong></div></div><div class="scoreBreakdownLine"><span>🎯 ${escapeHtml(scFmt.line)}</span><small>Chuẩn GDPT 2025</small></div>${prompt?`<div class="currentPrompt">${escapeHtml(prompt)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản. Mở mục Tài khoản để thêm.</div>';
 }
-function renderCompact(accounts){const submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),end=accounts.filter(a=>a.state==='ready_to_end'),active=accounts.filter(a=>['running','starting'].includes(a.state));document.getElementById('compactSummary').textContent=`${accounts.length} tài khoản · ${active.length} đang làm · ${submit.length} chờ nộp`;document.getElementById('compactSubmitAll').textContent=`Nộp bài chờ (${submit.length})`;document.getElementById('compactSubmitAll').disabled=!submit.length;document.getElementById('compactEndAll').textContent=`Kết thúc chờ (${end.length})`;document.getElementById('compactEndAll').disabled=!end.length;document.getElementById('compactAccounts').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,done=Number(a.completed_questions)||0,eta=a.eta_seconds==null?'—':formatDuration(a.eta_seconds),q=a.current_question?`Câu ${escapeHtml(a.current_question)}`:'Chưa nhận diện',lbl=accountLabel(a);let action='';if(a.state==='ready_to_submit'||a.state==='submission_unconfirmed')action=`<button class="primary" data-compact-submit="${a.id}">${a.state==='submission_unconfirmed'?'Thử nộp lại':'Nộp bài'}</button>`;else if(a.state==='ready_to_end')action=`<button class="primary" data-compact-end="${a.id}">Kết thúc</button>`;else if(['running','starting'].includes(a.state))action=`<button data-compact-stop="${a.id}">Dừng</button>`;else action=`<button class="primary" data-compact-start="${a.id}">Bắt đầu</button>`;return `<article class="compactAccount"><div class="compactAccountMain"><div class="compactAccountHead"><strong>${escapeHtml(lbl)} · ${q}</strong><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></div><div class="compactAccountMeta"><span>${done}/${total||'?'} câu · ${pct.toFixed(0)}%</span><span>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</span><span>Còn ${eta}</span></div><div class="progressTrack"><i style="width:${pct}%"></i></div></div><div class="compactAccountActions">${action}</div></article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản.</div>'}
+function renderCompact(accounts){const submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),end=accounts.filter(a=>a.state==='ready_to_end'),active=accounts.filter(a=>['running','starting'].includes(a.state));document.getElementById('compactSummary').textContent=`${accounts.length} tài khoản · ${active.length} đang làm · ${submit.length} chờ nộp`;document.getElementById('compactSubmitAll').textContent=`Nộp bài chờ (${submit.length})`;document.getElementById('compactSubmitAll').disabled=!submit.length;document.getElementById('compactEndAll').textContent=`Kết thúc chờ (${end.length})`;document.getElementById('compactEndAll').disabled=!end.length;document.getElementById('compactAccounts').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,done=Number(a.completed_questions)||0,eta=a.eta_seconds==null?'—':formatDuration(a.eta_seconds),q=a.current_question?`Câu ${escapeHtml(a.current_question)}`:'Chưa nhận diện',lbl=accountLabel(a),scFmt=formatAccountScoreHtml(a);let action='';if(a.state==='ready_to_submit'||a.state==='submission_unconfirmed')action=`<button class="primary" data-compact-submit="${a.id}">${a.state==='submission_unconfirmed'?'Thử nộp lại':'Nộp bài'}</button>`;else if(a.state==='ready_to_end')action=`<button class="primary" data-compact-end="${a.id}">Kết thúc</button>`;else if(['running','starting'].includes(a.state))action=`<button data-compact-stop="${a.id}">Dừng</button>`;else action=`<button class="primary" data-compact-start="${a.id}">Bắt đầu</button>`;return `<article class="compactAccount"><div class="compactAccountMain"><div class="compactAccountHead"><strong>${escapeHtml(lbl)} · ${q}</strong><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></div><div class="compactAccountMeta"><span>${done}/${total||'?'} câu · ${pct.toFixed(0)}%</span><span>🎯 ${escapeHtml(scFmt.short)}</span><span>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</span><span>Còn ${eta}</span></div><div class="progressTrack"><i style="width:${pct}%"></i></div></div><div class="compactAccountActions">${action}</div></article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản.</div>'}
 function renderLogs(accounts){const sel=document.getElementById('logAccountSelect');fillAccountSelect(sel,accounts,'onluyen.dashboard.log_account');const id=Number(sel.value),a=accounts.find(x=>x.id===id),viewer=document.getElementById('accountLogs'),copy=document.getElementById('copyCurrentLog'),clear=document.getElementById('clearCurrentLog');copy.dataset.copy=a?String(id):'';clear.dataset.clearLog=a?String(id):'';copy.disabled=clear.disabled=!a;if(!a){viewer.textContent='Chưa có tài khoản.';document.getElementById('logState').textContent='';return}const state=document.getElementById('logState');state.textContent=stateLabels[a.state]||a.state;state.dataset.state=a.state;const lines=(a.logs||[]).map(x=>`[${x.time}] ${x.message}`).join('\n');if(viewer.textContent!==lines){const bottom=viewer.scrollHeight-viewer.scrollTop-viewer.clientHeight<30;viewer.textContent=lines||'Chưa có log.';if(bottom)viewer.scrollTop=viewer.scrollHeight}}
 async function loadQuestionHistory(){const sel=document.getElementById('questionAccountSelect');fillAccountSelect(sel,latestAccounts,'onluyen.dashboard.question_account');const id=Number(sel.value);if(!id){questionCache=[];renderQuestionHistory();return}try{const data=await api('/api/questions/'+id);questionCache=data.questions||[];renderQuestionHistory()}catch(_){document.getElementById('questionList').innerHTML='<div class="emptyQueue">Không tải được lịch sử câu hỏi.</div>'}}
 function renderQuestionHistory(){const query=(document.getElementById('questionSearch').value||'').trim().toLocaleLowerCase(),items=[...questionCache].reverse().filter(q=>!query||[q.question,q.options,q.answer,q.number,q.kind].join(' ').toLocaleLowerCase().includes(query));document.getElementById('questionCount').textContent=`${items.length} câu`;const labels={mcq:'Trắc nghiệm',truefalse:'Đúng / Sai',essay:'Tự luận',rewrite:'Viết lại'};document.getElementById('questionList').innerHTML=items.length?items.map(q=>{const status=q.skipped?'Đã có đáp án · bỏ qua':q.verified?'Đã xác minh':'Chưa xác minh',cls=q.skipped?'skipped':q.verified?'':'failed';return `<article class="questionCard"><div class="questionCardHead"><div><strong>Câu ${escapeHtml(q.number||'?')} · ${escapeHtml(labels[q.kind]||q.kind||'Câu hỏi')}</strong><br><small>${escapeHtml(q.time||'')}</small></div><span class="answerStatus ${cls}">${status}</span></div><div class="questionText">${escapeHtml(q.question||'Không lưu được nội dung câu hỏi')}</div>${q.options?`<div class="questionOptions">${escapeHtml(q.options)}</div>`:''}${q.answer?`<div class="questionAnswer"><b>Đáp án</b><br>${escapeHtml(q.answer)}${q.options?`<br><br><b>Nội dung lựa chọn</b><br>${escapeHtml(q.options)}`:''}</div>`:q.skipped?'<div class="questionAnswer">Câu đã có đáp án trên trang, bot bỏ qua.</div>':''}${q.result?`<div class="questionResult">${escapeHtml(q.result)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có câu hỏi đã lưu phù hợp.</div>'}
 document.getElementById('logAccountSelect').addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.log_account',document.getElementById('logAccountSelect').value);renderLogs(latestAccounts)});
 document.getElementById('questionAccountSelect').addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.question_account',document.getElementById('questionAccountSelect').value);loadQuestionHistory()});document.getElementById('questionSearch').addEventListener('input',renderQuestionHistory);
-async function loadDashboardSettings(){try{const s=await api('/api/settings');document.getElementById('geminiModel').value=s.gemini_model||'gemini-2.0-flash';document.getElementById('openaiModel').value=s.openai_model||'gpt-4o-mini';document.getElementById('geminiKeyStatus').textContent=s.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=s.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('holdAllSeconds').value=s.default_hold_seconds||60;document.getElementById('questionPauseSeconds').value=s.question_pause_seconds??3;document.getElementById('discordNotifyEnabled').checked=!!s.discord_notify_enabled;document.getElementById('discordWebhookUrl').value='';document.getElementById('discordWebhookStatus').textContent=s.discord_configured?'Đã cấu hình webhook #1':'Chưa cấu hình';document.getElementById('discordWebhookUrl2').value='';document.getElementById('discordWebhookStatus2').textContent=s.discord_configured_2?'Đã cấu hình webhook #2':'Chưa cấu hình';document.getElementById('discordBotToken').value='';document.getElementById('discordBotToken').placeholder=s.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Bot Token nếu muốn nhận !lambai từ kênh Discord';document.getElementById('discordChannelId').value=s.discord_channel_id||'';document.getElementById('discordAdminMention').value=s.discord_admin_mention||'@rukya_ria';document.getElementById('dashboardPublicUrl').value=s.dashboard_public_url||'';modeSelect.value=s.ai_mode||'web';providerSelect.value=s.provider||'gemini';submitModeSelect.value=s.submit_mode||'manual';localStorage.setItem('onluyen.dashboard.ai_mode',modeSelect.value);localStorage.setItem('onluyen.dashboard.provider',providerSelect.value);localStorage.setItem('onluyen.dashboard.submit_mode',submitModeSelect.value);localStorage.setItem('onluyen.dashboard.theme',s.theme||'light');dashboardAccountCount=Number(s.account_count)||3;dashboardAccountHoldSeconds=s.account_hold_seconds||{};dashboardAccountNames=s.account_names||{};for(const [id,value] of Object.entries(dashboardAccountHoldSeconds)){const input=document.getElementById(`holdSeconds${id}`);if(input)input.value=value;localStorage.setItem(`onluyen.dashboard.account.${id}.hold_seconds`,String(value))}const compact=!!s.compact_mode;document.getElementById('wrap').classList.toggle('compact',compact);document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';themeColors={...JSON.parse(JSON.stringify(defaultPalettes)),...(s.theme_colors||{})};document.getElementById('lanAccessEnabled').checked=!!s.lan_access_enabled;document.getElementById('lanAccessPin').value='';window.dashboardLanPinConfigured=!!s.lan_pin_configured;const lanStatus=document.getElementById('lanAccessStatus');lanStatus.textContent=s.lan_access_enabled?(s.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=s.lan_access_enabled&&s.local_ips?.length?'Địa chỉ: '+s.local_ips.map(ip=>`http://${ip}:${s.port}/`).join(' · '):'';applyTheme()}catch(_){document.getElementById('settingsMessage').textContent='Không tải được cài đặt.'}}
+async function loadDashboardSettings(){try{const s=await api('/api/settings');document.getElementById('geminiModel').value=s.gemini_model||'gemini-2.0-flash';document.getElementById('openaiModel').value=s.openai_model||'gpt-4o-mini';document.getElementById('geminiKeyStatus').textContent=s.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=s.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('holdAllSeconds').value=s.default_hold_seconds||60;document.getElementById('questionPauseSeconds').value=s.question_pause_seconds??3;document.getElementById('discordNotifyEnabled').checked=!!s.discord_notify_enabled;const dc=s.discord_channels||{};if(document.getElementById('discordChTiendo'))document.getElementById('discordChTiendo').value=dc.tiendo||'';if(document.getElementById('discordChDangky'))document.getElementById('discordChDangky').value=dc.dangky||'';if(document.getElementById('discordChDangnhap'))document.getElementById('discordChDangnhap').value=dc.dangnhap||'';if(document.getElementById('discordChDangxuat'))document.getElementById('discordChDangxuat').value=dc.dangxuat||'';if(document.getElementById('discordChDanhsach'))document.getElementById('discordChDanhsach').value=dc.danhsach||'';if(document.getElementById('discordChKey'))document.getElementById('discordChKey').value=dc.key||'';if(document.getElementById('discordChYeucaukey'))document.getElementById('discordChYeucaukey').value=dc.yeucaukey||'';if(document.getElementById('discordChKeykichhoat'))document.getElementById('discordChKeykichhoat').value=dc.keydakichhoat||'';if(document.getElementById('discordChChuyentb'))document.getElementById('discordChChuyentb').value=dc.chuyenthietbi||'';if(document.getElementById('discordChCommand'))document.getElementById('discordChCommand').value=dc.command||'';if(document.getElementById('discordChHotro'))document.getElementById('discordChHotro').value=dc.hotro||'';document.getElementById('discordBotToken').value='';document.getElementById('discordBotToken').placeholder=s.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Discord Bot Token';document.getElementById('discordChannelId').value=s.discord_channel_id||'';document.getElementById('discordAdminMention').value=s.discord_admin_mention||'@rukya_ria';document.getElementById('dashboardPublicUrl').value=s.dashboard_public_url||'';modeSelect.value=s.ai_mode||'web';providerSelect.value=s.provider||'gemini';submitModeSelect.value=s.submit_mode||'manual';localStorage.setItem('onluyen.dashboard.ai_mode',modeSelect.value);localStorage.setItem('onluyen.dashboard.provider',providerSelect.value);localStorage.setItem('onluyen.dashboard.submit_mode',submitModeSelect.value);localStorage.setItem('onluyen.dashboard.theme',s.theme||'light');dashboardAccountCount=Number(s.account_count)||3;dashboardAccountHoldSeconds=s.account_hold_seconds||{};dashboardAccountNames=s.account_names||{};for(const [id,value] of Object.entries(dashboardAccountHoldSeconds)){const input=document.getElementById(`holdSeconds${id}`);if(input)input.value=value;localStorage.setItem(`onluyen.dashboard.account.${id}.hold_seconds`,String(value))}const compact=!!s.compact_mode;document.getElementById('wrap').classList.toggle('compact',compact);document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';themeColors={...JSON.parse(JSON.stringify(defaultPalettes)),...(s.theme_colors||{})};document.getElementById('lanAccessEnabled').checked=!!s.lan_access_enabled;document.getElementById('lanAccessPin').value='';window.dashboardLanPinConfigured=!!s.lan_pin_configured;const lanStatus=document.getElementById('lanAccessStatus');lanStatus.textContent=s.lan_access_enabled?(s.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=s.lan_access_enabled&&s.local_ips?.length?'Địa chỉ: '+s.local_ips.map(ip=>`http://${ip}:${s.port}/`).join(' · '):'';applyTheme()}catch(_){document.getElementById('settingsMessage').textContent='Không tải được cài đặt.'}}
 function collectPalette(){const name=document.documentElement.dataset.theme==='dark'?'dark':'light',palette={...(themeColors[name]||defaultPalettes[name])};for(const [id,key] of Object.entries(colorFields))palette[key]=document.getElementById(id).value.toUpperCase();themeColors[name]=palette;return themeColors}
 for(const id of Object.keys(colorFields))document.getElementById(id).addEventListener('input',()=>{collectPalette();applyTheme()});
-document.getElementById('toggleDiscordUrl').addEventListener('click',()=>{const inp=document.getElementById('discordWebhookUrl'),btn=document.getElementById('toggleDiscordUrl');const show=inp.type==='password';inp.type=show?'text':'password';btn.textContent=show?'Ẩn':'Hiện'});
-document.getElementById('toggleDiscordUrl2').addEventListener('click',()=>{const inp=document.getElementById('discordWebhookUrl2'),btn=document.getElementById('toggleDiscordUrl2');const show=inp.type==='password';inp.type=show?'text':'password';btn.textContent=show?'Ẩn':'Hiện'});
-document.getElementById('clearDiscordWebhook').addEventListener('click',async()=>{if(!confirm('Xóa Discord Webhook URL #1 đã lưu?'))return;try{const r=await api('/api/settings',{clear_discord_webhook_url:true});if(!r.ok){alert(r.message||'Không xóa được webhook.');return}document.getElementById('discordWebhookUrl').value='';document.getElementById('discordWebhookStatus').textContent='Chưa cấu hình';document.getElementById('discordTestMessage').textContent='Đã xóa webhook Discord #1.'}catch(_){alert('Không kết nối được với dashboard.')}});
-document.getElementById('clearDiscordWebhook2').addEventListener('click',async()=>{if(!confirm('Xóa Discord Webhook URL #2 đã lưu?'))return;try{const r=await api('/api/settings',{clear_discord_webhook_url_2:true});if(!r.ok){alert(r.message||'Không xóa được webhook #2.');return}document.getElementById('discordWebhookUrl2').value='';document.getElementById('discordWebhookStatus2').textContent='Chưa cấu hình';document.getElementById('discordTestMessage').textContent='Đã xóa webhook Discord #2.'}catch(_){alert('Không kết nối được với dashboard.')}});
-document.getElementById('testDiscordBtn').addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('testDiscordBtn');btn.disabled=true;msg.textContent='Đang gửi thông báo thử đến Discord…';try{const webhook_url=document.getElementById('discordWebhookUrl').value.trim(),webhook_url_2=document.getElementById('discordWebhookUrl2').value.trim();const r=await api('/api/discord-test',{webhook_url,webhook_url_2});msg.textContent=r.message||(r.ok?'Đã gửi thử thành công.':'Gửi thử thất bại.')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
-document.getElementById('saveSettings').addEventListener('click',async()=>{const msg=document.getElementById('settingsMessage'),body={gemini_model:document.getElementById('geminiModel').value.trim(),openai_model:document.getElementById('openaiModel').value.trim(),default_hold_seconds:document.getElementById('holdAllSeconds').value,question_pause_seconds:document.getElementById('questionPauseSeconds').value,account_count:panels.size,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,theme:document.documentElement.dataset.theme,compact_mode:document.getElementById('wrap').classList.contains('compact'),theme_colors:collectPalette(),lan_access_enabled:document.getElementById('lanAccessEnabled').checked,discord_notify_enabled:document.getElementById('discordNotifyEnabled').checked,discord_channel_id:document.getElementById('discordChannelId').value.trim(),discord_admin_mention:document.getElementById('discordAdminMention').value.trim(),dashboard_public_url:document.getElementById('dashboardPublicUrl').value.trim()};body.account_hold_seconds=Object.fromEntries([...panels.keys()].map(i=>[String(i),document.getElementById(`holdSeconds${i}`).value]));const g=document.getElementById('geminiKeyInput').value.trim(),o=document.getElementById('openaiKeyInput').value.trim(),pin=document.getElementById('lanAccessPin').value,dw=document.getElementById('discordWebhookUrl').value.trim(),dw2=document.getElementById('discordWebhookUrl2').value.trim(),bt=document.getElementById('discordBotToken').value.trim();if(g)body.gemini_api_key=g;if(o)body.openai_api_key=o;if(pin)body.lan_access_pin=pin;if(dw)body.discord_webhook_url=dw;if(dw2)body.discord_webhook_url_2=dw2;if(bt)body.discord_bot_token=bt;if(body.lan_access_enabled&&!pin&&!window.dashboardLanPinConfigured){msg.textContent='Cần đặt mã PIN từ 8 đến 64 ký tự để mở truy cập điện thoại.';return}msg.textContent='Đang lưu…';try{await flushAccountCredentials();await flushAccountNames();const r=await api('/api/settings',body);if(!r.ok){msg.textContent=r.message||'Không lưu được cài đặt.';return}document.getElementById('geminiKeyInput').value='';document.getElementById('openaiKeyInput').value='';document.getElementById('lanAccessPin').value='';document.getElementById('discordWebhookUrl').value='';document.getElementById('discordWebhookUrl2').value='';document.getElementById('discordBotToken').value='';window.dashboardLanPinConfigured=!!r.lan_pin_configured;document.getElementById('geminiKeyStatus').textContent=r.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=r.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('discordWebhookStatus').textContent=r.discord_configured?'Đã cấu hình webhook #1':'Chưa cấu hình';document.getElementById('discordWebhookStatus2').textContent=r.discord_configured_2?'Đã cấu hình webhook #2':'Chưa cấu hình';document.getElementById('discordBotToken').placeholder=r.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Bot Token nếu muốn nhận !lambai từ kênh Discord';document.getElementById('lanAccessStatus').textContent=r.lan_access_enabled?(r.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=r.lan_access_enabled&&r.local_ips?.length?'Địa chỉ: '+r.local_ips.map(ip=>`http://${ip}:${r.port}/`).join(' · '):'';localStorage.setItem('onluyen.dashboard.hold_all_seconds',String(r.default_hold_seconds));localStorage.setItem('onluyen.dashboard.question_pause_seconds',String(r.question_pause_seconds));msg.textContent='Đã lưu toàn bộ cài đặt.'}catch(_){msg.textContent='Không kết nối được với dashboard.'}});
+document.getElementById('testDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('testDiscordBtn');btn.disabled=true;msg.textContent='Đang kiểm tra kết nối Bot Discord…';try{const r=await api('/api/discord-test',{});msg.textContent=r.message||(r.ok?'Bot hoạt động tốt.':'Kiểm tra thất bại.')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
+document.getElementById('standardizeDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('standardizeDiscordBtn');btn.disabled=true;msg.textContent='Đang quét các kênh Discord để gộp và xóa tin trùng…';try{const r=await api('/api/discord-standardize',{});msg.textContent=r.message||(r.ok?'Đã chuẩn hóa tin nhắn Discord.':'Không chuẩn hóa được.')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
+document.getElementById('autoMapDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('autoMapDiscordBtn');btn.disabled=true;msg.textContent='Đang quét server Discord để tự ghép đúng tất cả các kênh…';try{const r=await api('/api/discord-automap',{force:true});msg.textContent=r.message||(r.ok?'Đã ghép kênh!':'Không ghép được.');if(r.ok)loadDashboardSettings()}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
+document.getElementById('saveSettings').addEventListener('click',async()=>{const msg=document.getElementById('settingsMessage'),body={gemini_model:document.getElementById('geminiModel').value.trim(),openai_model:document.getElementById('openaiModel').value.trim(),default_hold_seconds:document.getElementById('holdAllSeconds').value,question_pause_seconds:document.getElementById('questionPauseSeconds').value,account_count:panels.size,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,theme:document.documentElement.dataset.theme,compact_mode:document.getElementById('wrap').classList.contains('compact'),theme_colors:collectPalette(),lan_access_enabled:document.getElementById('lanAccessEnabled').checked,discord_notify_enabled:document.getElementById('discordNotifyEnabled').checked,discord_channel_id:document.getElementById('discordChannelId').value.trim(),discord_channels:{tiendo:document.getElementById('discordChTiendo')?.value.trim()||'',dangky:document.getElementById('discordChDangky')?.value.trim()||'',dangnhap:document.getElementById('discordChDangnhap')?.value.trim()||'',dangxuat:document.getElementById('discordChDangxuat')?.value.trim()||'',danhsach:document.getElementById('discordChDanhsach')?.value.trim()||'',key:document.getElementById('discordChKey')?.value.trim()||'',yeucaukey:document.getElementById('discordChYeucaukey')?.value.trim()||'',keydakichhoat:document.getElementById('discordChKeykichhoat')?.value.trim()||'',chuyenthietbi:document.getElementById('discordChChuyentb')?.value.trim()||'',command:document.getElementById('discordChCommand')?.value.trim()||'',hotro:document.getElementById('discordChHotro')?.value.trim()||''},discord_admin_mention:document.getElementById('discordAdminMention').value.trim(),dashboard_public_url:document.getElementById('dashboardPublicUrl').value.trim()};body.account_hold_seconds=Object.fromEntries([...panels.keys()].map(i=>[String(i),document.getElementById(`holdSeconds${i}`).value]));const g=document.getElementById('geminiKeyInput').value.trim(),o=document.getElementById('openaiKeyInput').value.trim(),pin=document.getElementById('lanAccessPin').value,bt=document.getElementById('discordBotToken').value.trim();if(g)body.gemini_api_key=g;if(o)body.openai_api_key=o;if(pin)body.lan_access_pin=pin;if(bt)body.discord_bot_token=bt;if(body.lan_access_enabled&&!pin&&!window.dashboardLanPinConfigured){msg.textContent='Cần đặt mã PIN từ 8 đến 64 ký tự để mở truy cập điện thoại.';return}msg.textContent='Đang lưu…';try{await flushAccountCredentials();await flushAccountNames();const r=await api('/api/settings',body);if(!r.ok){msg.textContent=r.message||'Không lưu được cài đặt.';return}document.getElementById('geminiKeyInput').value='';document.getElementById('openaiKeyInput').value='';document.getElementById('lanAccessPin').value='';document.getElementById('discordBotToken').value='';window.dashboardLanPinConfigured=!!r.lan_pin_configured;document.getElementById('geminiKeyStatus').textContent=r.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=r.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('discordBotToken').placeholder=r.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Discord Bot Token';document.getElementById('lanAccessStatus').textContent=r.lan_access_enabled?(r.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=r.lan_access_enabled&&r.local_ips?.length?'Địa chỉ: '+s_url_join(r.local_ips,r.port):'';localStorage.setItem('onluyen.dashboard.hold_all_seconds',String(r.default_hold_seconds));localStorage.setItem('onluyen.dashboard.question_pause_seconds',String(r.question_pause_seconds));msg.textContent='Đã lưu toàn bộ cài đặt.'}catch(_){msg.textContent='Không kết nối được với dashboard.'}});
+function s_url_join(ips,port){return (ips||[]).map(ip=>`http://${ip}:${port}/`).join(' · ')}
 document.getElementById('exportSettings').addEventListener('click',async()=>{try{const data=await api('/api/settings/export');if(!data.format)throw new Error('bad');const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='onluyen-dashboard-settings.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(_){alert('Không thể xuất cấu hình.') }});
 document.getElementById('importSettings').addEventListener('click',()=>document.getElementById('settingsFile').click());document.getElementById('settingsFile').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const data=JSON.parse(await file.text());if(data.format!=='onluyen-dashboard-settings-v1')throw new Error('File không đúng định dạng OnLuyen.');if(!confirm('Nạp toàn bộ thông số trong file? Tên đăng nhập, mật khẩu, webhook, API key và mã PIN sẽ được thay thế.'))return;data.replace_saved_keys=true;const r=await api('/api/settings',data);if(!r.ok)throw new Error(r.message||'Không nạp được cấu hình.');window.dashboardLanPinConfigured=!!r.lan_pin_configured;await loadDashboardSettings();localStorage.setItem('onluyen.dashboard.credentials_migrated','1');let state=await api('/api/state'),target=Math.max(3,Number(data.account_count)||3);while(state.accounts.length<target){await api('/api/add-account',{});state=await api('/api/state')}for(const account of state.accounts)makePanel(account.id);localStorage.setItem('onluyen.dashboard.account.count',String(state.accounts.length));await syncAccountCredentials();document.getElementById('settingsMessage').textContent='Đã nạp toàn bộ thông số.'}catch(err){document.getElementById('settingsMessage').textContent=err.message||'File cấu hình không hợp lệ.'}finally{e.target.value=''}});
 document.addEventListener('click',async e=>{const b=e.target.closest('[data-clear-key]');if(!b)return;const provider=b.dataset.clearKey;if(!confirm('Xóa API key '+(provider==='gemini'?'Gemini':'OpenAI')+' đã lưu?'))return;const field=provider==='gemini'?'clear_gemini_api_key':'clear_openai_api_key';try{const r=await api('/api/settings',{[field]:true});if(!r.ok){alert(r.message||'Không xóa được key.');return}document.getElementById(provider+'KeyStatus').textContent=provider==='gemini'?(r.gemini_configured?'Đã cấu hình':'Chưa cấu hình'):(r.openai_configured?'Đã cấu hình':'Chưa cấu hình');document.getElementById('settingsMessage').textContent='Đã cập nhật API key.'}catch(_){alert('Không kết nối được với dashboard.')}});
 async function initialize(){await ensureAccess();await ensureUserAuth();await loadDashboardSettings();let data=await api('/api/state');const savedRaw=localStorage.getItem('onluyen.dashboard.account.count');const saved=savedRaw!=null&&Number.isFinite(Number(savedRaw))?Number(savedRaw):null;const desired=Math.min(100,Math.max(data.accounts.length,dashboardAccountCount,saved??3));while(data.accounts.length<desired){await api('/api/add-account',{});data=await api('/api/state')}await hydrateAccountCredentials(data.accounts,desired);while(data.accounts.length<Math.max(desired,dashboardAccountCount)){await api('/api/add-account',{});data=await api('/api/state')}for(const a of data.accounts)makePanel(a.id);localStorage.setItem('onluyen.dashboard.account.count',String(data.accounts.length));try{await api('/api/submit-mode-all',{mode:submitModeSelect.value})}catch(_){}
 const params=new URLSearchParams(location.search);const qTab=params.get('tab'),qAcc=params.get('account'),qSection=params.get('section'),qFocus=params.get('focus');
-if(qAcc){if(qTab==='questions')localStorage.setItem('onluyen.dashboard.question_account',qAcc);if(qTab==='logs')localStorage.setItem('onluyen.dashboard.log_account',qAcc)}
+if(qAcc){if(qTab==='questions')localStorage.setItem('onluyen.dashboard.question_account',qAcc);if(qTab==='logs')localStorage.setItem('onluyen.dashboard.log_account',qAcc);if(qTab==='stats')localStorage.setItem('onluyen.dashboard.stats_account',qAcc)}
 setActiveTab(qTab||activeTab);await refresh();await workflowRefresh();refreshDiscordState();loadAdminKeyInfo();
 if(qSection==='done'){document.getElementById('doneSection')?.scrollIntoView({behavior:'smooth',block:'center'})}
 if(qFocus){const row=document.querySelector(`#submitQueue .submitSelect[value="${CSS.escape(qFocus)}"]`)?.closest('.queueRow')||document.querySelector(`[data-end-account="${CSS.escape(qFocus)}"]`)?.closest('.queueRow');if(row){row.scrollIntoView({behavior:'smooth',block:'center'});row.classList.add('highlightPulse')}}}
@@ -13619,14 +15557,14 @@ async function deleteAccountPanels(ids,emptyOnly=false){const r=await api('/api/
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i,confirmWrong(i)))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(i=>accountPayload(i,true));const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);b.textContent='Đã sao chép';setTimeout(()=>b.textContent='Sao chép log',1200)}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range)}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const confirmed=confirmWrong(n);const res=await api('/api/start',accountPayload(n,confirmed));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n,true));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(b.dataset.publicLink){const newTab=window.open('about:blank','_blank');r=await api('/api/public-link?id='+Number(b.dataset.publicLink));const box=document.getElementById('plink'+b.dataset.publicLink);if(r.ok){if(box){box.textContent='';const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url;a.style.cssText='font-size:11px;color:var(--accent,#3158c8);word-break:break-all;margin-left:6px';box.appendChild(a);}try{await navigator.clipboard.writeText(r.url);if(box)box.title='Đã copy link'}catch(_){prompt('Link công khai (đã mở tab mới):',r.url)}if(newTab){try{newTab.opener=null}catch(_){}newTab.location.href=r.url}else{window.open(r.url,'_blank')}}else{if(newTab){try{newTab.close()}catch(_){}}alert(r.message||'Không tạo được link.')}return}if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
 document.getElementById('clearAll').onclick=()=>{for(const i of panels.keys()){localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);localStorage.removeItem(`onluyen.dashboard.account.${i}.name`);if(document.getElementById(`n${i}`))document.getElementById(`n${i}`).value='';document.getElementById(`u${i}`).value='';document.getElementById(`p${i}`).value='';updatePanelHeader(i)}dashboardAccountCredentials={};dashboardAccountNames={};queueAccountCredentialsSave(null,true);api('/api/account-names',{names:{}}).catch(()=>{})};
-let lastQuestionRefresh=0;async function refresh(){try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
-async function refreshOperations(){try{const data=await api('/api/state');for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);el.textContent=parts.join(' · ');el.title=a.recording_file||a.recording_error||''}}catch(_){}}setInterval(refreshOperations,1100);refreshOperations();
+let lastQuestionRefresh=0;async function refresh(){if(_inFlightRefresh)return;_inFlightRefresh=true;try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const sb=document.getElementById(`scoreBox${a.id}`);if(sb){const scFmt=formatAccountScoreHtml(a);sb.innerHTML=(a?.score?.score_10!=null)?`<span>🎯 Điểm tạm tính: <strong>${escapeHtml(scFmt.short)}</strong> (${escapeHtml(scFmt.raw)})</span><small>${escapeHtml(scFmt.line)}</small>`:`<span>🎯 Điểm tạm tính (2025): <b>Chưa có câu được chấm</b></span><small>TN 0.25đ · Đ/S 0.1/0.25/0.5/1.0đ</small>`}const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='stats')renderStats(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}finally{_inFlightRefresh=false}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
+async function refreshOperations(){if(_inFlightOps)return;_inFlightOps=true;try{const data=await api('/api/state');for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);el.textContent=parts.join(' · ');el.title=a.recording_file||a.recording_error||''}}catch(_){}finally{_inFlightOps=false}}setInterval(refreshOperations,1100);refreshOperations();
 </script><script>
 let endSeen=new Set();
 const checkedSubmitIds=()=>[...document.querySelectorAll('.submitSelect:checked')].map(e=>Number(e.value));
 function updateSubmitControls(){const boxes=[...document.querySelectorAll('.submitSelect')],count=checkedSubmitIds().length,total=boxes.length;for(const x of boxes)x.closest('.queueRow')?.classList.toggle('selected',x.checked);const all=document.getElementById('selectAllReadyCheck');all.checked=total>0&&count===total;all.indeterminate=count>0&&count<total;document.getElementById('selectionCount').textContent=`Đã tích ${count} / ${total} bài`;document.getElementById('submitSelected').disabled=!count;document.getElementById('dockSubmit').disabled=!count}
 function showEndNotice(ids){document.getElementById('toastBody').textContent=`${ids.length} tài khoản đã hoàn thành bài; hãy kiểm tra trước khi nộp.`;document.getElementById('toast').hidden=false;setTimeout(()=>document.getElementById('toast').hidden=true,20000);if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator)navigator.serviceWorker.ready.then(r=>r.showNotification('OnLuyen · hoàn thành, cần kiểm tra',{body:`${ids.length} tài khoản đã hoàn thành bài.`,tag:'onluyen-ready-end',requireInteraction:true,actions:[{action:'end-all',title:'Mở và bấm KẾT THÚC'},{action:'open-dashboard',title:'Mở bảng điều khiển'}]})).catch(()=>{})}
-async function workflowRefresh(){try{const data=await api('/api/state'),accounts=data.accounts||[],end=accounts.filter(a=>a.state==='ready_to_end'),submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),doneAccs=accounts.filter(a=>a.state==='submitted'||a.state==='finished'),selected=new Set(checkedSubmitIds());document.getElementById('workflowStatus').textContent=`Chờ kết thúc: ${end.length} · Chờ nộp: ${submit.length} · Đã xong: ${doneAccs.length}`;const endBox=document.getElementById('endQueue'),endSig=end.map(a=>`${a.id}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(endBox.dataset.sig!==endSig){endBox.dataset.sig=endSig;endBox.innerHTML=end.length?end.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<div class="queueRow"><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · đã làm xong</span><button class="primary" data-end-account="${a.id}">Mở và bấm KẾT THÚC</button></div>`}).join(''):'<div class="emptyQueue">Chưa có bài chờ kết thúc.</div>';}const submitBox=document.getElementById('submitQueue'),submitSig=submit.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(submitBox.dataset.sig!==submitSig){submitBox.dataset.sig=submitSig;submitBox.innerHTML=submit.length?submit.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),isRetry=a.state==='submission_unconfirmed';return `<div class="queueRow"><label><input type="checkbox" class="submitSelect" aria-label="Chọn ${escapeHtml(lbl)} để nộp" value="${a.id}" ${selected.has(a.id)?'checked':''}><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · ${isRetry?'chưa xác nhận nộp — bấm để thử lại':'hộp xác nhận đang mở'}</span></label><button class="primary" data-submit-account="${a.id}">${isRetry?'Thử nộp lại':'Nộp bài riêng'}</button></div>`}).join(''):'<div class="emptyQueue">Chưa có hộp xác nhận nộp bài.</div>';}const doneBox=document.getElementById('doneQueue'),doneBadge=document.getElementById('doneCountBadge'),doneSig=doneAccs.map(a=>`${a.id}:${a.state}:${a.completed_questions}/${a.total_questions}:${a.completed_at||''}:${accountLabel(a)}:${accountMail(a)}`).join('|');if(doneBadge)doneBadge.textContent=`${doneAccs.length} tài khoản`;if(doneBox&&doneBox.dataset.sig!==doneSig){doneBox.dataset.sig=doneSig;doneBox.innerHTML=doneAccs.length?`<div class="doneGrid">${doneAccs.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),st=a.state==='submitted'?'Đã nộp bài':'Hoàn tất',cnt=a.total_questions?`${a.completed_questions}/${a.total_questions} câu`:'Hoàn thành',when=a.completed_at?` · ${a.completed_at}`:'';return `<div class="doneCard"><div class="doneInfo"><strong>${escapeHtml(lbl)} <span class="state" data-state="${escapeHtml(a.state)}">${st}</span></strong><span class="doneMail">${escapeHtml(mail||'Chưa có Gmail')}</span><span class="doneMeta">${escapeHtml(cnt)}${escapeHtml(when)}</span></div><div class="doneBtns"><button class="soft" data-open-questions="${a.id}">Hỏi &amp; đáp</button><button class="soft" data-open-logs="${a.id}">Log</button></div></div>`}).join('')}</div>`:'<div class="emptyQueue">Chưa có tài khoản nào hoàn thành hoặc đã nộp bài.</div>';}document.getElementById('endAllReady').disabled=!end.length;document.getElementById('dockEnd').disabled=!end.length;document.getElementById('dockCount').textContent=`OnLuyen · kết thúc ${end.length} · chờ nộp ${submit.length} · xong ${doneAccs.length}`;updateSubmitControls();const now=new Set(end.map(a=>a.id)),fresh=[...now].filter(id=>!endSeen.has(id));if(fresh.length)showEndNotice(fresh);endSeen=now;for(const a of doneAccs){if(a.submitted_screenshot)document.getElementById('workflowStatus').title=`Ảnh đã lưu trên Desktop: ${a.submitted_screenshot}`}}catch(_){}}
+async function workflowRefresh(){if(_inFlightWorkflow)return;_inFlightWorkflow=true;try{const data=await api('/api/state'),accounts=data.accounts||[],end=accounts.filter(a=>a.state==='ready_to_end'),submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),doneAccs=accounts.filter(a=>a.state==='submitted'||a.state==='finished'),selected=new Set(checkedSubmitIds());document.getElementById('workflowStatus').textContent=`Chờ kết thúc: ${end.length} · Chờ nộp: ${submit.length} · Đã xong: ${doneAccs.length}`;const endBox=document.getElementById('endQueue'),endSig=end.map(a=>`${a.id}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(endBox.dataset.sig!==endSig){endBox.dataset.sig=endSig;endBox.innerHTML=end.length?end.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<div class="queueRow"><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · đã làm xong</span><button class="primary" data-end-account="${a.id}">Mở và bấm KẾT THÚC</button></div>`}).join(''):'<div class="emptyQueue">Chưa có bài chờ kết thúc.</div>';}const submitBox=document.getElementById('submitQueue'),submitSig=submit.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(submitBox.dataset.sig!==submitSig){submitBox.dataset.sig=submitSig;submitBox.innerHTML=submit.length?submit.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),isRetry=a.state==='submission_unconfirmed';return `<div class="queueRow"><label><input type="checkbox" class="submitSelect" aria-label="Chọn ${escapeHtml(lbl)} để nộp" value="${a.id}" ${selected.has(a.id)?'checked':''}><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · ${isRetry?'chưa xác nhận nộp — bấm để thử lại':'hộp xác nhận đang mở'}</span></label><button class="primary" data-submit-account="${a.id}">${isRetry?'Thử nộp lại':'Nộp bài riêng'}</button></div>`}).join(''):'<div class="emptyQueue">Chưa có hộp xác nhận nộp bài.</div>';}const doneBox=document.getElementById('doneQueue'),doneBadge=document.getElementById('doneCountBadge'),doneSig=doneAccs.map(a=>`${a.id}:${a.state}:${a.completed_questions}/${a.total_questions}:${a.score?.score_10??''}:${a.completed_at||''}:${accountLabel(a)}:${accountMail(a)}`).join('|');if(doneBadge)doneBadge.textContent=`${doneAccs.length} tài khoản`;if(doneBox&&doneBox.dataset.sig!==doneSig){doneBox.dataset.sig=doneSig;doneBox.innerHTML=doneAccs.length?`<div class="doneGrid">${doneAccs.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),st=a.state==='submitted'?'Đã nộp bài':'Hoàn tất',cnt=a.total_questions?`${a.completed_questions}/${a.total_questions} câu`:'Hoàn thành',when=a.completed_at?` · ${a.completed_at}`:'',scStr=a.score?.score_10!=null?` · 🎯 ${Number(a.score.score_10).toFixed(2)}/10`:'';return `<div class="doneCard"><div class="doneInfo"><strong>${escapeHtml(lbl)} <span class="state" data-state="${escapeHtml(a.state)}">${st}</span></strong><span class="doneMail">${escapeHtml(mail||'Chưa có Gmail')}</span><span class="doneMeta">${escapeHtml(cnt)}${escapeHtml(scStr)}${escapeHtml(when)}</span></div><div class="doneBtns"><button class="soft" data-open-questions="${a.id}">Hỏi &amp; đáp</button><button class="soft" data-open-logs="${a.id}">Log</button></div></div>`}).join('')}</div>`:'<div class="emptyQueue">Chưa có tài khoản nào hoàn thành hoặc đã nộp bài.</div>';}document.getElementById('endAllReady').disabled=!end.length;document.getElementById('dockEnd').disabled=!end.length;document.getElementById('dockCount').textContent=`OnLuyen · kết thúc ${end.length} · chờ nộp ${submit.length} · xong ${doneAccs.length}`;updateSubmitControls();const now=new Set(end.map(a=>a.id)),fresh=[...now].filter(id=>!endSeen.has(id));if(fresh.length)showEndNotice(fresh);endSeen=now;for(const a of doneAccs){if(a.submitted_screenshot)document.getElementById('workflowStatus').title=`Ảnh đã lưu trên Desktop: ${a.submitted_screenshot}`}}catch(_){}finally{_inFlightWorkflow=false}}
 async function endReadyAll(){const b=document.getElementById('endAllReady');b.disabled=true;try{const r=await api('/api/end-ready-all',{});if(!r.ok)alert('Một số bài chưa mở được hộp xác nhận. Hãy xem trạng thái và log.')}catch(_){alert('Không thể gửi lệnh đến dashboard.')}finally{document.getElementById('toast').hidden=true;workflowRefresh()}}
 async function submitAccounts(ids){if(!ids.length)return;document.getElementById('submitSelected').disabled=true;try{const r=await api('/api/submit-selected',{ids});if((r.results||[]).some(x=>!x.ok)){const reasons=(r.results||[]).filter(x=>!x.ok).map(x=>`TK ${x.id}: ${x.reason||'lỗi'}`).join('\n');alert('Có bài chưa xác nhận được kết quả nộp.\n'+reasons)}}catch(_){alert('Không thể gửi lệnh nộp bài.')}finally{workflowRefresh()}}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.openQuestions){localStorage.setItem('onluyen.dashboard.question_account',b.dataset.openQuestions);const sel=document.getElementById('questionAccountSelect');if(sel)sel.value=b.dataset.openQuestions;setActiveTab('questions');return}if(b.dataset.openLogs){localStorage.setItem('onluyen.dashboard.log_account',b.dataset.openLogs);const sel=document.getElementById('logAccountSelect');if(sel)sel.value=b.dataset.openLogs;setActiveTab('logs');return}if(['endAllReady','dockEnd','toastEnd'].includes(b.id)){await endReadyAll();return}if(b.id==='toastClose'){document.getElementById('toast').hidden=true;return}if(b.id==='selectAllReady'){document.querySelectorAll('.submitSelect').forEach(x=>x.checked=true);updateSubmitControls();return}if(b.id==='unselectAllReady'){document.querySelectorAll('.submitSelect').forEach(x=>x.checked=false);updateSubmitControls();return}if(['submitSelected','dockSubmit'].includes(b.id)){await submitAccounts(checkedSubmitIds());return}if(b.dataset.endAccount){const r=await api('/api/end-account',{id:Number(b.dataset.endAccount)});if(!r.ok)alert('Không xác minh được nút KẾT THÚC cho tài khoản này.');workflowRefresh();return}if(b.dataset.submitAccount){b.disabled=true;const origTxt=b.textContent;b.textContent='Đang nộp…';try{const r=await api('/api/submit-one',{id:Number(b.dataset.submitAccount)});if(!r.ok)alert('Nộp bài chưa được xác nhận ('+(r.reason||'kiểm tra log')+').')}finally{b.disabled=false;b.textContent=origTxt;workflowRefresh()}return}if(b.id==='compactToggle'||b.id==='dockExpand'||b.id==='compactExpand'){const w=document.getElementById('wrap');w.classList.toggle('compact');const compact=w.classList.contains('compact');localStorage.setItem('onluyen.dashboard.compact',compact?'1':'0');document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';return}if(b.id==='deleteEmptyBtn'){if(!confirm('Xóa hẳn toàn bộ tài khoản trống (đang dừng, chưa có Gmail, mật khẩu và log)?'))return;const r=await deleteAccountPanels(null,true);const msg=document.getElementById('accountToolsMsg');if(msg)msg.textContent=r.deleted_ids?.length?`Đã xóa hẳn ${r.deleted_ids.length} tài khoản trống.`:'Không có tài khoản trống để xóa.';return}if(b.id==='clearOneAccountQA'){const id=Number(document.getElementById('questionAccountSelect')?.value);if(!id){alert('Hãy chọn một tài khoản.');return}if(!confirm(`Xóa tất cả câu hỏi và đáp án đã lưu của Tài khoản #${id}?`))return;const r=await api('/api/questions/clear',{account_id:id});if(r.ok){questionCache=[];renderQuestionHistory();alert('Đã xóa đáp án của tài khoản này.')}else alert(r.message||'Không thể xóa.');return}if(b.id==='clearAllAccountsQA'){if(!confirm('Xóa TẤT CẢ câu hỏi và đáp án của MỌI tài khoản? Hành động này không hoàn tác được.'))return;const r=await api('/api/questions/clear',{clear_all:true});if(r.ok){questionCache=[];renderQuestionHistory();alert('Đã xóa đáp án của tất cả tài khoản.')}else alert(r.message||'Không thể xóa.');return}if(b.dataset.pingSubmit){const id=Number(b.dataset.pingSubmit),who=currentUserSession?.username||'Người dùng Web';b.disabled=true;try{const r=await api('/api/discord/ping-submit',{account_id:id,pinged_by:who,source:'web'});document.getElementById('discordTestMessage').textContent=r.message||(r.ok?'Đã tag @rukya_ria!':'Thất bại.');refreshDiscordState()}finally{b.disabled=false}return}if(b.dataset.confirmReq){const reqId=b.dataset.confirmReq;b.disabled=true;try{const r=await api('/api/discord/confirm',{request_id:reqId,confirmed_by:'@rukya_ria'});if(!r.ok)alert(r.message||'Không xác nhận được.');refreshDiscordState();refresh()}finally{b.disabled=false}return}if(b.id==='enableNotifications'){if(!('Notification'in window)){alert('Trình duyệt này chưa hỗ trợ thông báo.');return}try{const permission=await Notification.requestPermission();if(permission==='granted'){await navigator.serviceWorker.register('/sw.js');alert('Đã bật thông báo trên máy tính.')}else alert('Thông báo chưa được cấp quyền; cảnh báo trong dashboard vẫn hoạt động.')}catch(_){alert('Không thể bật thông báo; cảnh báo trong dashboard vẫn hoạt động.')}return}});
@@ -13662,6 +15600,16 @@ document.getElementById('rotateDynSecretBtn').onclick=async()=>{if(!confirm('Đ�
 document.getElementById('saveAdminKeysBtn').onclick=async()=>{const vipKeys=document.getElementById('vipKeysInput').value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);const r=await api('/api/admin/keys',{secret:document.getElementById('dynKeySecret').value.trim(),rotate_seconds:Number(document.getElementById('dynRotateSeconds').value),dynamic_grant_seconds:Number(document.getElementById('dynGrantSeconds').value),vip_grant_seconds:Number(document.getElementById('vipGrantSeconds').value),vip_keys:vipKeys});document.getElementById('adminKeysMsg').textContent=r.ok?'Đã lưu cấu hình Khóa!':(r.message||'Không lưu được.');if(r.ok)loadAdminKeyInfo()};
 document.getElementById('runLambaiBtn').onclick=async()=>{const inp=document.getElementById('lambaiCommandInput'),msg=document.getElementById('discordTestMessage');let cmd=inp.value.trim();if(!cmd){msg.textContent='Hãy nhập lệnh !lambai + tên ngắn.';return}if(!cmd.toLowerCase().startsWith('!lambai'))cmd='!lambai '+cmd;const r=await api('/api/discord/lambai',{command:cmd,requested_by:currentUserSession?.username||'Admin Web',source:'web'});msg.textContent=r.message||(r.ok?'Đã gửi !lambai.':'Không tìm thấy tài khoản.');if(r.ok)inp.value='';refreshDiscordState()};
 document.getElementById('refreshDiscordStateBtn').onclick=()=>refreshDiscordState();
+document.addEventListener('click',e=>{const pk=e.target.closest('[data-pick-delete-key]');if(pk){const tgt=document.getElementById('adminDeleteKeyTarget'),rs=document.getElementById('adminDeleteKeyReason');if(tgt)tgt.value=pk.dataset.pickDeleteKey||'';if(rs)rs.focus()}});
+document.getElementById('adminDeleteKeyBtn')?.addEventListener('click',async()=>{const tgt=document.getElementById('adminDeleteKeyTarget')?.value.trim(),rs=document.getElementById('adminDeleteKeyReason')?.value.trim(),msg=document.getElementById('adminKeysMsg');if(!tgt){alert('Hãy nhập tên tài khoản hoặc mã Key cần xóa.');return}if(!confirm(`Xóa key của "${tgt}"?\nLý do: ${rs||'Admin đã xóa key này.'}`))return;const r=await api('/api/admin/delete-key',{username:tgt,reason:rs});if(msg)msg.textContent=r.message||(r.ok?'Đã xóa key!':'Không xóa được.');if(r.ok){if(document.getElementById('adminDeleteKeyTarget'))document.getElementById('adminDeleteKeyTarget').value='';if(document.getElementById('adminDeleteKeyReason'))document.getElementById('adminDeleteKeyReason').value='';loadAdminKeyInfo()}});
+document.getElementById('sendExcelDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('adminKeysMsg');if(msg)msg.textContent='Đang xuất và gửi file Excel về Discord…';const r=await api('/api/admin/send-excel',{});if(msg)msg.textContent=r.message||(r.ok?'Đã gửi file Excel!':'Không gửi được file Excel.')});
+document.getElementById('deletedActivateNewKeyBtn')?.addEventListener('click',async()=>{const key=document.getElementById('deletedNewKeyInput')?.value.trim(),msg=document.getElementById('keyDeletedActionMsg');if(!key){if(msg)msg.textContent='Hãy nhập mã key mới.';return}const r=await api('/api/license/activate',{key});if(msg){msg.style.color=r.ok?'var(--green)':'var(--red)';msg.textContent=r.message||(r.ok?'Đã kích hoạt lại!':'Key không hợp lệ.')}if(r.ok){document.getElementById('deletedNewKeyInput').value='';await refreshUserSession()}});
+async function submitSupportRequest(inputEl,msgEl,source){const text=(inputEl?.value||'').trim();if(text.length<3){if(msgEl){msgEl.style.color='var(--red)';msgEl.textContent='Vui lòng mô tả ngắn gọn vấn đề (ít nhất 3 ký tự).'}return}try{const r=await api('/api/support',{message:text,source,username:currentUserSession?.username||''});if(msgEl){msgEl.style.color=r.ok?'var(--green)':'var(--red)';msgEl.textContent=r.message||(r.ok?'Đã gửi qua Discord!':'Không gửi được.')}if(r.ok&&inputEl)inputEl.value=''}catch(_){if(msgEl){msgEl.style.color='var(--red)';msgEl.textContent='Lỗi kết nối tới server.'}}}
+document.getElementById('deletedSendIssueBtn')?.addEventListener('click',()=>submitSupportRequest(document.getElementById('deletedIssueInput'),document.getElementById('keyDeletedActionMsg'),'deleted_key_gate'));
+document.getElementById('deletedLogoutBtn')?.addEventListener('click',()=>document.getElementById('logoutBtn')?.click());
+document.getElementById('supportFab')?.addEventListener('click',()=>document.getElementById('supportBox')?.classList.toggle('open'));
+document.getElementById('supportCloseBtn')?.addEventListener('click',()=>document.getElementById('supportBox')?.classList.remove('open'));
+document.getElementById('supportSendBtn')?.addEventListener('click',()=>submitSupportRequest(document.getElementById('supportIssueInput'),document.getElementById('supportStatusMsg'),'support_widget'));
 </script></body></html>'''
 
 DASHBOARD_SERVICE_WORKER = r'''self.addEventListener('notificationclick',event=>{const action=event.action;event.notification.close();event.waitUntil((async()=>{const wins=await self.clients.matchAll({type:'window',includeUncontrolled:true});let client=wins[0];if(!client)client=await self.clients.openWindow('/');if(client){await client.focus();if(action==='end-all')client.postMessage({type:'end-all-ready'})}})())});'''
@@ -13709,6 +15657,22 @@ def _tailscale_dns_name():
         except Exception:
             continue
     return ''
+
+
+def _is_client_disconnect_error(exc):
+    """True when the remote peer closed or aborted the HTTP socket."""
+    if exc is None:
+        return False
+    if isinstance(exc, (ConnectionError, BrokenPipeError, TimeoutError, EOFError)):
+        return True
+    if isinstance(exc, OSError):
+        if getattr(exc, 'winerror', None) in (10053, 10054, 10057, 10058):
+            return True
+        if getattr(exc, 'errno', None) in (
+            errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, getattr(errno, 'ESHUTDOWN', -1)
+        ):
+            return True
+    return False
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -13763,11 +15727,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
         xff = self.headers.get('X-Forwarded-For', '')
         _CLIENT_IP_CTX.ip = xff.split(',')[0].strip() if xff else str(self.client_address[0])
         return dev_id, ua, mob
-    def _current_user(self):
+    def _extract_auth_token(self):
         auth = self.headers.get('Authorization', '')
         if auth.lower().startswith('bearer '):
+            tok = auth[7:].strip()
+            if tok:
+                return tok
+        raw_cookie = self.headers.get('Cookie', '')
+        for part in raw_cookie.split(';'):
+            part = part.strip()
+            if part.startswith('onluyen_session='):
+                return urllib.parse.unquote(part.split('=', 1)[1].strip())
+        return ''
+    def _current_user(self):
+        token = self._extract_auth_token()
+        if token:
             dev_id, ua, mob = self._client_context()
-            return _get_session_info(auth[7:].strip(), dev_id, ua, mob)
+            return _get_session_info(token, dev_id, ua, mob)
         return None
     def _require_licensed_user(self):
         user = self._current_user()
@@ -13776,6 +15752,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return None
         lic = user.get('license') or {}
         if not user.get('is_admin'):
+            if lic.get('deleted_by_admin'):
+                self._json(402, {'ok':False,'code':'key_deleted',
+                                 'delete_reason':str(lic.get('delete_reason') or 'Không có lý do cụ thể.'),
+                                 'deleted_at_str':str(lic.get('deleted_at_str') or ''),
+                                 'message':'Key của bạn đã bị xóa bởi Admin.'})
+                return None
             if lic.get('device_mismatch'):
                 self._json(402, {'ok':False,'code':'license_required','message':'Key này chỉ sử dụng trên 1 thiết bị! Hãy vào Cài đặt bấm "Thay đổi thiết bị".'})
                 return None
@@ -13786,13 +15768,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(402, {'ok':False,'code':'license_required','message':'Chưa kích hoạt khóa hoặc khóa sử dụng đã hết hạn.'})
                 return None
         return user
-    def _send(self, code, body, content_type):
+    def _send(self, code, body, content_type, extra_headers=None):
         raw = body if isinstance(body, bytes) else body.encode('utf-8')
-        self.send_response(code); self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(raw))); self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Content-Type-Options', 'nosniff'); self.end_headers(); self.wfile.write(raw)
-    def _json(self, code, obj):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode('utf-8'), 'application/json; charset=utf-8')
+        try:
+            self.send_response(code); self.send_header('Content-Type', content_type)
+            self.send_header('Content-Length', str(len(raw))); self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            for hk, hv in (extra_headers or ()):
+                self.send_header(hk, hv)
+            self.end_headers()
+            self.wfile.write(raw)
+            self.wfile.flush()
+        except Exception as exc:
+            if _is_client_disconnect_error(exc) or isinstance(exc, ValueError):
+                # The browser closed/refreshed the tab while the dashboard was replying.
+                self.close_connection = True
+                return
+            raise
+    def _json(self, code, obj, extra_headers=None):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode('utf-8'),
+                   'application/json; charset=utf-8', extra_headers=extra_headers)
     def do_GET(self):
         self._remember_public_base()
         self._client_context()
@@ -13878,6 +15873,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(403, {'ok':False,'message':'Chỉ tài khoản admin mới được xem cấu hình khóa.'}); return
             dyn = _current_dynamic_key()
             auth_db = _load_tool_auth()
+            users_out = []
+            for uk, urec in (auth_db.get('users') or {}).items():
+                if uk == ADMIN_ACCOUNT_USERNAME.casefold():
+                    continue
+                lic_info = _user_license_status(urec, '', auth_db)
+                users_out.append({
+                    'username': urec.get('username') or uk,
+                    'status': urec.get('status') or 'active',
+                    'last_login_at_str': urec.get('last_login_at_str') or '',
+                    'license': lic_info,
+                })
             self._json(200, {'ok':True,'dynamic':dyn,
                              'secret':str(get_dashboard_setting('dynamic_key_secret') or ''),
                              'rotate_seconds':int(get_dashboard_setting('dynamic_rotate_seconds') or 300),
@@ -13886,7 +15892,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                              'vip_grant_seconds':int(get_dashboard_setting('vip_grant_seconds') or 0),
                              'key_requests':list(auth_db.get('key_requests') or []),
                              'device_change_requests':list(auth_db.get('device_change_requests') or []),
-                             'issued_keys':list((auth_db.get('issued_keys') or {}).values())})
+                             'issued_keys':list((auth_db.get('issued_keys') or {}).values()),
+                             'users':users_out})
+        elif path_only == '/api/admin/export-excel':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ Admin mới được xuất Excel danh sách tài khoản.'}); return
+            xlsx_bytes = _build_accounts_snapshot_xlsx()
+            fname = 'OnLuyen_danh_sach_%s.xlsx' % time.strftime('%Y%m%d_%H%M%S')
+            self._send(
+                200, xlsx_bytes,
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                extra_headers=[('Content-Disposition', 'attachment; filename="%s"' % fname)],
+            )
         elif path_only == '/api/discord/state':
             user = self._current_user()
             if not user or not user.get('is_admin'):
@@ -13949,6 +15967,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     'discord_configured_2':bool(get_dashboard_setting('discord_webhook_url_2')),
                     'discord_bot_configured':bool(_discord_bot_token()),
                     'discord_channel_id':str(get_dashboard_setting('discord_channel_id') or ''),
+                    'discord_channels':dict(get_dashboard_setting('discord_channels') or {}),
                     'discord_admin_mention':str(get_dashboard_setting('discord_admin_mention') or '@rukya_ria'),
                     'discord_notify_enabled':bool(get_dashboard_setting('discord_notify_enabled')),
                     'dashboard_public_url':str(get_dashboard_setting('dashboard_public_url') or ''),
@@ -14026,41 +16045,122 @@ class DashboardHandler(BaseHTTPRequestHandler):
             ok, msg, user = _register_tool_user(payload.get('username',''), payload.get('password',''), dev_id, ua, is_mob)
             if not ok:
                 self._json(400, {'ok':False,'message':msg}); return
-            self._json(200, {'ok':True,'message':msg,'token':user['token'],'user':user}); return
+            cookie = 'onluyen_session=%s; Path=/; Max-Age=%d; SameSite=Lax; HttpOnly' % (urllib.parse.quote(user['token']), SESSION_TTL_SECONDS)
+            self._json(200, {'ok':True,'message':msg,'token':user['token'],'user':user}, extra_headers=[('Set-Cookie', cookie)]); return
         if self.path == '/api/auth/login':
             ok, msg, user = _login_tool_user(payload.get('username',''), payload.get('password',''), dev_id, ua, is_mob)
             if not ok:
                 self._json(401, {'ok':False,'message':msg}); return
-            self._json(200, {'ok':True,'message':msg,'token':user['token'],'user':user}); return
+            cookie = 'onluyen_session=%s; Path=/; Max-Age=%d; SameSite=Lax; HttpOnly' % (urllib.parse.quote(user['token']), SESSION_TTL_SECONDS)
+            self._json(200, {'ok':True,'message':msg,'token':user['token'],'user':user}, extra_headers=[('Set-Cookie', cookie)]); return
         if self.path == '/api/auth/logout':
-            auth = self.headers.get('Authorization', '')
-            if auth.lower().startswith('bearer '):
-                _logout_tool_user(auth[7:].strip(), dev_id, ua, is_mob)
-            self._json(200, {'ok':True}); return
+            tok = self._extract_auth_token()
+            if tok:
+                _logout_tool_user(tok, dev_id, ua, is_mob)
+            self._json(200, {'ok':True}, extra_headers=[('Set-Cookie', 'onluyen_session=; Path=/; Max-Age=0; SameSite=Lax; HttpOnly')]); return
         if self.path == '/api/auth/unlock-admin':
-            auth = self.headers.get('Authorization', '')
-            token = auth[7:].strip() if auth.lower().startswith('bearer ') else ''
+            token = self._extract_auth_token()
             if not token or _get_session_info(token, dev_id, ua, is_mob) is None:
                 self._json(401, {'ok':False,'message':'Vui lòng đăng nhập tài khoản trước.'}); return
             ok, msg = _unlock_session_admin(token, payload.get('pin',''))
             self._json(200 if ok else 403, {'ok':ok,'message':msg}); return
         if self.path == '/api/license/activate':
-            auth = self.headers.get('Authorization', '')
-            token = auth[7:].strip() if auth.lower().startswith('bearer ') else ''
+            token = self._extract_auth_token()
             if not token or _get_session_info(token, dev_id, ua, is_mob) is None:
                 self._json(401, {'ok':False,'code':'auth_required','message':'Vui lòng đăng nhập tài khoản trước khi nhập khóa.'}); return
             ok, msg, lic = _activate_license_key(token, payload.get('key',''), dev_id, ua, is_mob)
             self._json(200 if ok else 400, {'ok':ok,'message':msg,'license':lic}); return
         if self.path == '/api/license/request':
-            auth = self.headers.get('Authorization', '')
-            token = auth[7:].strip() if auth.lower().startswith('bearer ') else ''
+            token = self._extract_auth_token()
             ok, msg, entry = _request_license_key(token, dev_id, ua, is_mob)
             self._json(200 if ok else 400, {'ok':ok,'message':msg,'entry':entry}); return
         if self.path == '/api/license/request-device-change':
-            auth = self.headers.get('Authorization', '')
-            token = auth[7:].strip() if auth.lower().startswith('bearer ') else ''
+            token = self._extract_auth_token()
             ok, msg, entry = _request_device_change(token, dev_id, ua, is_mob)
             self._json(200 if ok else 400, {'ok':ok,'message':msg,'entry':entry}); return
+        if self.path == '/api/admin/delete-key':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ tài khoản admin mới được xóa key.'}); return
+            ok, msg, res = _admin_delete_license(
+                target=payload.get('username') or payload.get('target') or '',
+                reason=payload.get('reason') or '',
+                deleted_by=user.get('username') or 'Admin',
+            )
+            self._json(200 if ok else 400, {'ok':ok,'message':msg,'result':res}); return
+        if self.path == '/api/admin/send-excel':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ tài khoản admin mới được xuất Excel về Discord.'}); return
+            ok, info = _send_accounts_snapshot_webhook(force=True, reason='web_admin')
+            self._json(200 if ok else 400, {'ok':ok,'message':('Đã gửi file Excel (.xlsx) tới kênh danh sách Discord.' if ok else 'Không gửi được file Excel (%s).' % info)}); return
+        if self.path == '/api/discord-standardize':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ Admin mới được chuẩn hóa tin nhắn Discord.'}); return
+            seen = set()
+            reports = []
+            for cid in list(_discord_listen_channels()):
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    _, msg = _bot_standardize_channel_messages(channel_id=cid)
+                    reports.append(msg)
+            if not reports:
+                self._json(400, {'ok':False,'message':'Chưa cấu hình kênh Discord Bot nào.'}); return
+            self._json(200, {'ok':True,'message':' | '.join(reports)}); return
+        if self.path == '/api/discord-automap':
+            user = self._current_user()
+            if not user or not user.get('is_admin'):
+                self._json(403, {'ok':False,'message':'Chỉ Admin mới được tự ghép kênh Discord.'}); return
+            ok_m, msg_m, cfg_m = _discord_auto_map_guild_channels(force=bool(payload.get('force', True)))
+            self._json(200 if ok_m else 400, {'ok':ok_m,'message':msg_m,'discord_channels':cfg_m}); return
+        if self.path == '/api/support':
+            user = self._current_user()
+            msg_text = clean(str(payload.get('message') or ''))
+            if len(msg_text) < 3 or len(msg_text) > 1500:
+                self._json(400, {'ok':False,'message':'Vui lòng nhập nội dung từ 3 đến 1500 ký tự.'}); return
+            uname = (user.get('username') if user else '') or clean(str(payload.get('username') or '')) or 'Khách trên Web'
+            source_ctx = clean(str(payload.get('source') or 'support_widget'))[:80]
+            dev = _get_device_info()
+            token = _discord_bot_token()
+            ch_id = _resolve_discord_channel('hotro')
+            sent_discord = False
+            send_err = ''
+            embed_payload = {
+                'content': '%s Có yêu cầu hỗ trợ mới từ **`%s`**' % (
+                    str(get_dashboard_setting('discord_admin_mention') or '@rukya_ria'), uname[:80]),
+                'embeds': [{
+                    'title': '🆘 Yêu Cầu Hỗ Trợ / Báo Lỗi Mới',
+                    'description': msg_text[:1500],
+                    'color': 0xEF4444 if source_ctx == 'deleted_key_gate' else 0x3B82F6,
+                    'fields': [
+                        {'name': '👤 Tài khoản', 'value': '`' + uname[:120] + '`', 'inline': True},
+                        {'name': '📍 Nguồn gửi', 'value': source_ctx, 'inline': True},
+                        {'name': '🕒 Thời gian', 'value': time.strftime('%H:%M:%S %d/%m/%Y'), 'inline': True},
+                        {'name': '💻 Thiết bị', 'value': '`%s | ID: %s`' % (dev.get('hostname','?'), dev_id or dev.get('device_id','?')), 'inline': False},
+                    ],
+                    'footer': {'text': 'OnLuyen Support · Phản hồi qua Discord Admin'},
+                }],
+            }
+            if token and ch_id:
+                try:
+                    _discord_bot_api('POST', '/channels/%s/messages' % ch_id, embed_payload, token)
+                    sent_discord = True
+                except Exception as exc:
+                    send_err = type(exc).__name__
+            with _DISCORD_STATE_LOCK:
+                st = _load_discord_state()
+                tickets = st.setdefault('support_tickets', [])
+                tickets.append({'username': uname, 'message': msg_text, 'source': source_ctx,
+                                'time': time.strftime('%H:%M:%S %d/%m/%Y'), 'sent_discord': sent_discord})
+                del tickets[:-50]
+                _save_discord_state(st)
+            _log_event('SUPPORT', 'User support message user=%s sent_discord=%s' % (uname, sent_discord))
+            if sent_discord:
+                self._json(200, {'ok':True,'message':'Đã gửi yêu cầu hỗ trợ của bạn tới Admin trên Discord!'})
+            else:
+                self._json(200, {'ok':True,'message':'Đã ghi nhận yêu cầu hỗ trợ (%s). Bạn cũng có thể bấm vào nhóm Discord để nhắn trực tiếp.' % (send_err or 'chưa gắn kênh hotro')})
+            return
         if self.path == '/api/admin/create-key':
             user = self._current_user()
             if not user or not user.get('is_admin'):
@@ -14237,44 +16337,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.path == '/api/discord-test':
             user = self._current_user()
             if not user or not user.get('is_admin'):
-                self._json(403, {'ok':False,'message':'Chỉ tài khoản admin mới được sử dụng mục Discord Webhook.'}); return
+                self._json(403, {'ok':False,'message':'Chỉ tài khoản admin mới được sử dụng mục Discord Bot.'}); return
             try:
-                urls = []
-                for idx, key_name, cfg_key in (('1', 'webhook_url', 'discord_webhook_url'),
-                                               ('2', 'webhook_url_2', 'discord_webhook_url_2')):
-                    raw_url = payload.get(key_name)
-                    if isinstance(raw_url, str) and raw_url.strip():
-                        urls.append((idx, _validate_discord_webhook_url(raw_url)))
-                    else:
-                        saved = str(get_dashboard_setting(cfg_key) or '').strip()
-                        if saved:
-                            urls.append((idx, saved))
-                if not urls:
-                    self._json(400, {'ok':False,'message':'Hãy dán Discord Webhook URL #1 hoặc #2 trước khi gửi thử.'}); return
+                tok = _discord_bot_token()
+                ch_tiendo = _resolve_discord_channel('tiendo')
+                if not tok or not ch_tiendo:
+                    self._json(400, {'ok':False,'message':'Chưa cấu hình Discord Bot Token hoặc Channel ID (hãy dán Token/Channel ID rồi Lưu cài đặt, hoặc gõ /dat_kenh trên Discord).'}); return
                 sample_account = next((a for a in _accounts_list() if a.username or a.display_name), None) or (_accounts_list()[0] if _accounts_list() else None)
                 snap = sample_account.snapshot() if sample_account else {'id': 1, 'display_name': 'Tài khoản mẫu', 'username': 'student@gmail.com', 'current_section': 'Trắc nghiệm', 'started_at_str': time.strftime('%H:%M:%S %d/%m'), 'completed_questions': 10, 'total_questions': 10, 'progress_percent': 100}
-                if not snap.get('username'):
-                    creds = get_dashboard_setting('account_credentials') or {}
-                    first_cred = creds.get(str(snap['id'])) or next(iter(creds.values()), {})
-                    if isinstance(first_cred, dict) and first_cred.get('username'):
-                        snap['username'] = first_cred['username']
-                if not snap.get('display_name'):
-                    names = get_dashboard_setting('account_names') or {}
-                    snap['display_name'] = names.get(str(snap['id']), '') or ('Tài khoản %d' % snap['id'])
                 if not snap.get('logs'):
-                    snap['logs'] = [{'time': time.strftime('%H:%M:%S'), 'message': '[TEST] Kiểm tra 10 dòng log thay đổi liên tục trên 1 tin nhắn Discord.'}]
-                results = []
-                for idx, u in urls:
-                    ok_one, info_one = _send_discord_webhook(u, snap, 'test', detail='Kiểm tra gửi 1 tin nhắn kèm 10 dòng log & nút bấm.')
-                    results.append((idx, ok_one, info_one))
-                ok = all(r[1] for r in results)
-                summary = ', '.join('WH#%s: %s' % (idx, info if r_ok else 'LỖI %s' % info) for idx, r_ok, info in results)
-                self._json(200 if any(r[1] for r in results) else 400,
-                           {'ok':ok,'message':'Kết quả gửi thử Discord — ' + summary})
-            except ValueError as exc:
-                self._json(400, {'ok':False,'message':str(exc)})
+                    snap['logs'] = [{'time': time.strftime('%H:%M:%S'), 'message': '[TEST] Kiểm tra 1 tin nhắn Bot duy nhất cho mỗi tài khoản.'}]
+                ok_one, info_one = _upsert_bot_channel_message(int(snap.get('id') or 1), snap, 'test', detail='Kiểm tra kết nối Bot & cập nhật 1 tin nhắn.')
+                self._json(200 if ok_one else 400,
+                           {'ok':ok_one,'message':('Bot OK — kênh tiến độ %s (%s).' % (ch_tiendo, info_one)) if ok_one else ('Lỗi gửi qua Bot: %s' % info_one)})
             except Exception as exc:
-                self._json(500, {'ok':False,'message':'Lỗi gửi Discord: %s' % type(exc).__name__})
+                self._json(500, {'ok':False,'message':'Lỗi gửi Discord Bot: %s' % type(exc).__name__})
             return
         if self.path == '/api/settings':
             changes, key_updates, model_updates = {}, {}, {}
@@ -14386,6 +16463,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         if cid and not re.fullmatch(r'\d{15,25}', cid):
                             raise ValueError('Discord Channel ID phải là dãy số ID hợp lệ.')
                         changes['discord_channel_id'] = cid
+                    if 'discord_channels' in payload:
+                        raw_dc = payload.get('discord_channels')
+                        if not isinstance(raw_dc, dict):
+                            raise ValueError('Danh sách kênh Discord Bot không hợp lệ.')
+                        cur_dc = dict(get_dashboard_setting('discord_channels') or {})
+                        for k_cat in _DISCORD_CHANNEL_CATEGORIES:
+                            if k_cat in raw_dc:
+                                v_cid = str(raw_dc.get(k_cat) or '').strip()
+                                if v_cid and not re.fullmatch(r'\d{15,25}', v_cid):
+                                    raise ValueError('Channel ID cho mục %s phải là dãy số hợp lệ.' % k_cat)
+                                cur_dc[k_cat] = v_cid
+                        changes['discord_channels'] = cur_dc
                     if 'discord_admin_mention' in payload:
                         adm = str(payload.get('discord_admin_mention') or '').strip() or '@rukya_ria'
                         changes['discord_admin_mention'] = adm[:80]
@@ -14640,6 +16729,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json(200, {'ok':bool(results) and all(x['ok'] for x in results), 'results':results})
         else: self._json(404, {'ok':False})
 
+class _DashboardHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if _is_client_disconnect_error(exc) or isinstance(exc, ValueError):
+            return
+        super().handle_error(request, client_address)
+
+
 def main():
     global _ACTIVE_SERVER_PORT
     _boot('[BOOT] Dashboard tool started')
@@ -14653,7 +16752,7 @@ def main():
     bind_port = int(os.environ.get('PORT') or '8765')
     # Termux: always bind 0.0.0.0 so phone browser (localhost) can reach it
     bind_address = str(os.environ.get('HOST') or ('0.0.0.0' if (web_hosted or termux_mode or lan_enabled) else '127.0.0.1'))
-    server = ThreadingHTTPServer((bind_address, bind_port), DashboardHandler)
+    server = _DashboardHTTPServer((bind_address, bind_port), DashboardHandler)
     server.daemon_threads = True
     _ACTIVE_SERVER_PORT = int(server.server_port)
     url = 'http://127.0.0.1:%d/' % server.server_port
@@ -14676,6 +16775,7 @@ def main():
             for address in addresses: print('  http://%s:%d/' % (address, server.server_port))
     print('Open the address above in browser. Stop All closes all tool-launched browser sessions; Restart keeps them open.')
     _DISCORD_STOP_EVENT.clear()
+    _schedule_background_cloud_sync()
     threading.Thread(target=_discord_sync_loop, name='discord-sync-loop', daemon=True).start()
     threading.Thread(target=_discord_bot_worker, name='discord-bot-worker', daemon=True).start()
     threading.Thread(target=_discord_boot_recover, name='discord-boot-recover', daemon=True).start()
