@@ -218,6 +218,24 @@ KEY_SIGN_SECRET = 'ONLUYEN-RUKYA-KEYSIGN-PRO-2026'
 SESSION_TTL_SECONDS = 30 * 86400
 OFFLINE_CACHE_GRACE_SECONDS = 1800
 DISCORD_SUPPORT_INVITE_URL = 'https://discord.gg/QnC3xJ8UHM'
+TOOL_VERSION = '2.0.1'
+GITHUB_REPO_URL = 'https://github.com/ct020120111-cyber/onluyen-tool'
+GITHUB_RAW_URL = 'https://raw.githubusercontent.com/ct020120111-cyber/onluyen-tool/main/auto%20onluyen%202.0%20-%20Termux.py'
+GITHUB_COMMITS_API = 'https://api.github.com/repos/ct020120111-cyber/onluyen-tool/commits/main'
+_UPDATE_LOCK = threading.Lock()
+_UPDATE_STATE = {
+    'current_version': TOOL_VERSION,
+    'remote_version': '',
+    'remote_sha': '',
+    'commit_message': '',
+    'has_update': False,
+    'checking': False,
+    'updating': False,
+    'last_checked': '',
+    'message': '',
+    'repo_url': GITHUB_REPO_URL,
+}
+_ACTIVE_HTTP_SERVER = None
 # Bot token is stored base64-encoded so the raw token never appears as plain text.
 _DISCORD_BOT_TOKEN_EMBEDDED_B64 = (
     'TVRVM056WTRNRFkxTmpjek1UY3pPREV6TXcuR2VEYjJlLlJlZ0ZoeXJkUjI4SGJQQ1ZwVFViVVpmZDIzV0d3TXN6OXplTWhJ'
@@ -7149,6 +7167,209 @@ def save_account_stats(number, stats):
                 pass
 
 
+def _parse_version_tuple(ver):
+    """Parse version string like '2.0.1' or 'v2.1' into a comparable int tuple."""
+    nums = [int(x) for x in re.findall(r'\d+', str(ver or ''))[:6]]
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums)
+
+
+def _extract_remote_tool_version(source_text):
+    """Extract TOOL_VERSION = '...' from remote script text, if present."""
+    match = re.search(r"(?m)^\s*TOOL_VERSION\s*=\s*['\"]([^'\"]+)['\"]", str(source_text or ''))
+    return clean(match.group(1)) if match else ''
+
+
+def _github_fetch_text(url, timeout=12):
+    req = Request(url, headers={
+        'User-Agent': 'OnLuyenUpdater/%s' % TOOL_VERSION,
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
+    })
+    with urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode('utf-8', errors='replace')
+
+
+def _check_github_update(timeout=12):
+    """Fetch remote GitHub script + commit metadata and report whether an update is available."""
+    with _UPDATE_LOCK:
+        _UPDATE_STATE['checking'] = True
+    try:
+        try:
+            script_bytes = Path(__file__).read_bytes()
+        except Exception:
+            script_bytes = b''
+        local_sha256 = hashlib.sha256(script_bytes.replace(b'\r\n', b'\n')).hexdigest()
+        cache_bust = '?t=%d' % int(time.time())
+        remote_text = _github_fetch_text(GITHUB_RAW_URL + cache_bust, timeout=timeout)
+        if len(remote_text) < 10000 or 'def main(' not in remote_text:
+            raise ValueError('Tệp tải về từ GitHub không đúng định dạng tool.')
+        compile(remote_text, 'github_remote.py', 'exec')
+        remote_ver = _extract_remote_tool_version(remote_text)
+        remote_sha256 = hashlib.sha256(remote_text.encode('utf-8').replace(b'\r\n', b'\n')).hexdigest()
+
+        commit_sha = ''
+        commit_msg = ''
+        try:
+            commit_raw = _github_fetch_text(GITHUB_COMMITS_API, timeout=max(5, timeout // 2))
+            c_obj = json.loads(commit_raw)
+            commit_sha = str(c_obj.get('sha') or '')[:12]
+            commit_msg = clean(str(((c_obj.get('commit') or {}).get('message') or '')).splitlines()[0])[:160]
+        except Exception:
+            pass
+
+        saved_commit_sha = str(get_dashboard_setting('last_github_commit_sha') or '').strip()
+        same_content = (remote_sha256 == local_sha256)
+        local_t = _parse_version_tuple(TOOL_VERSION)
+        remote_t = _parse_version_tuple(remote_ver) if remote_ver else (0, 0, 0)
+        has_update = False
+        if not same_content:
+            if remote_ver and remote_t > local_t:
+                has_update = True
+            elif remote_ver and remote_t == local_t and saved_commit_sha and commit_sha and commit_sha != saved_commit_sha:
+                has_update = True
+
+        differs_hash = (not same_content) and (not has_update)
+        if has_update:
+            msg = 'Đã có bản cập nhật mới %s trên GitHub!' % (('v' + remote_ver) if remote_ver else (commit_sha or 'mới'))
+        elif differs_hash:
+            msg = ('Đang dùng bản cục bộ v%s (bản GitHub: %s · mã hash khác bản hiện tại).' % (
+                TOOL_VERSION, ('v' + remote_ver) if remote_ver else 'chưa gắn số phiên bản'))
+        else:
+            msg = 'Đang dùng phiên bản mới nhất v%s!' % TOOL_VERSION
+
+        res = {
+            'ok': True,
+            'has_update': has_update,
+            'differs_hash': differs_hash,
+            'current_version': TOOL_VERSION,
+            'remote_version': remote_ver or 'chưa gắn',
+            'remote_sha': commit_sha,
+            'commit_message': commit_msg,
+            'local_sha256': local_sha256,
+            'remote_sha256': remote_sha256,
+            'remote_text': remote_text,
+            'last_checked': time.strftime('%H:%M:%S %d/%m/%Y'),
+            'message': msg,
+        }
+        with _UPDATE_LOCK:
+            _UPDATE_STATE.update({k: v for k, v in res.items() if k != 'remote_text'})
+            _UPDATE_STATE['checking'] = False
+        return res
+    except Exception as exc:
+        err_msg = 'Không kiểm tra được bản cập nhật (%s: %s).' % (type(exc).__name__, str(exc)[:120])
+        with _UPDATE_LOCK:
+            _UPDATE_STATE['checking'] = False
+            _UPDATE_STATE['last_checked'] = time.strftime('%H:%M:%S %d/%m/%Y')
+            _UPDATE_STATE['message'] = err_msg
+        return {'ok': False, 'has_update': False, 'current_version': TOOL_VERSION, 'message': err_msg}
+
+
+def _apply_github_update(target_path=None, timeout=15, force=False):
+    """Download, compile-verify, backup and atomically replace the local script with the GitHub release."""
+    info = _check_github_update(timeout=timeout)
+    if not info.get('ok'):
+        return False, info.get('message') or 'Kiểm tra bản cập nhật thất bại.', info
+    if not info.get('has_update') and not force:
+        return True, info.get('message') or ('Đang dùng bản mới nhất v%s.' % TOOL_VERSION), info
+    remote_text = info.pop('remote_text', '')
+    if not remote_text:
+        return False, 'Không có nội dung tệp cập nhật.', info
+    dest = Path(target_path or __file__).resolve()
+    try:
+        compile(remote_text, str(dest), 'exec')
+    except SyntaxError as exc:
+        return False, 'Bản cập nhật từ GitHub bị lỗi cú pháp: %s' % exc, info
+
+    backup_path = dest.with_name(dest.name + '.bak')
+    tmp_path = dest.with_name(dest.name + '.update.tmp')
+    try:
+        if dest.exists():
+            backup_path.write_bytes(dest.read_bytes())
+        tmp_path.write_text(remote_text, encoding='utf-8')
+        os.replace(str(tmp_path), str(dest))
+    except Exception as exc:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return False, 'Lỗi ghi file cập nhật: %s' % exc, info
+
+    try:
+        save_dashboard_settings({
+            'last_github_commit_sha': str(info.get('remote_sha') or ''),
+            'last_github_version': str(info.get('remote_version') or ''),
+        })
+    except Exception:
+        pass
+    new_ver = str(info.get('remote_version') or '')
+    _log_event('SYSTEM', 'Updated script from GitHub old=%s new=%s sha=%s' % (
+        TOOL_VERSION, new_ver or '?', info.get('remote_sha') or '?'))
+    msg = 'Đã cập nhật lên bản %s thành công! Đang khởi động lại tool...' % (
+        ('v' + new_ver) if new_ver and new_ver != 'chưa gắn' else 'mới')
+    with _UPDATE_LOCK:
+        _UPDATE_STATE['has_update'] = False
+        _UPDATE_STATE['message'] = msg
+    return True, msg, info
+
+
+def _restart_current_process(delay=0.0):
+    """Re-launch the current Python script cleanly on Windows or POSIX/Termux."""
+    def _do():
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            _DISCORD_STOP_EVENT.set()
+            _DISCORD_SYNC_EVENT.set()
+            for account in _accounts_list():
+                try:
+                    _stop_account(account)
+                except Exception:
+                    pass
+            if _ACTIVE_HTTP_SERVER is not None:
+                try:
+                    _ACTIVE_HTTP_SERVER.shutdown()
+                    _ACTIVE_HTTP_SERVER.server_close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        env = dict(os.environ)
+        env['ONLUYEN_JUST_UPDATED'] = '1'
+        cmd = [sys.executable, str(Path(__file__).resolve())] + [a for a in sys.argv[1:] if a not in ('--self-test', '--parse-test')]
+        if os.name == 'nt':
+            subprocess.Popen(cmd, env=env, cwd=str(Path(__file__).resolve().parent))
+            os._exit(0)
+        else:
+            os.execvpe(sys.executable, cmd, env)
+
+    if delay > 0:
+        threading.Thread(target=_do, name='tool-self-restart', daemon=True).start()
+    else:
+        _do()
+
+
+def _startup_auto_update():
+    """Check GitHub on tool startup; automatically download and restart if a newer release exists."""
+    if os.environ.get('ONLUYEN_DISABLE_AUTO_UPDATE') == '1' or os.environ.get('ONLUYEN_JUST_UPDATED') == '1' or '--no-update' in sys.argv:
+        return
+    print('[UPDATE] Đang kiểm tra bản cập nhật từ GitHub (hiện tại: v%s)...' % TOOL_VERSION, flush=True)
+    info = _check_github_update(timeout=6)
+    if not info.get('ok'):
+        print('[UPDATE] Bỏ qua kiểm tra cập nhật (%s).' % (info.get('message') or 'lỗi mạng'), flush=True)
+        return
+    if not info.get('has_update'):
+        print('[UPDATE] %s' % info.get('message'), flush=True)
+        return
+    print('[UPDATE] Phát hiện bản mới %s trên GitHub! Đang tự động cập nhật...' % (
+        ('v' + info['remote_version']) if info.get('remote_version') else ''), flush=True)
+    ok, msg, _ = _apply_github_update(timeout=15)
+    print('[UPDATE] %s' % msg, flush=True)
+    if ok:
+        _restart_current_process(delay=0.0)
+
+
 def _local_ipv4_addresses():
     addresses = set()
     try:
@@ -12488,6 +12709,86 @@ def run_self_tests():
     finally:
         globals()['_load_tool_auth'] = orig_load_auth_rec
 
+    # --- end-to-end DashboardHandler POST /api/support check (no UnboundLocalError) ---
+    sup_srv = _DashboardHTTPServer(('127.0.0.1', 0), DashboardHandler)
+    sup_port = sup_srv.server_address[1]
+    threading.Thread(target=sup_srv.serve_forever, daemon=True).start()
+    orig_sup_tok = globals().get('_discord_bot_token')
+    globals()['_discord_bot_token'] = lambda: ''
+    try:
+        sup_req = Request(
+            'http://127.0.0.1:%d/api/support' % sup_port,
+            data=json.dumps({'message': 'Cần hỗ trợ mở khóa tài khoản'}).encode('utf-8'),
+            headers={'Content-Type': 'application/json',
+                     'Origin': 'http://127.0.0.1:%d' % sup_port,
+                     'Host': '127.0.0.1:%d' % sup_port},
+            method='POST',
+        )
+        with urlopen(sup_req, timeout=5) as sup_resp:
+            sup_body = json.loads(sup_resp.read().decode('utf-8'))
+        check('POST /api/support succeeds without UnboundLocalError',
+              sup_resp.status == 200 and sup_body.get('ok') is True, sup_body)
+    finally:
+        globals()['_discord_bot_token'] = orig_sup_tok
+        sup_srv.shutdown()
+        sup_srv.server_close()
+
+    # --- GitHub updater & header version badge/button checks ---
+    check('version parser compares semantic versions accurately',
+          _parse_version_tuple('2.0.2') > _parse_version_tuple('2.0.1')
+          and _parse_version_tuple('2.1.0') > _parse_version_tuple('2.0.99'))
+    sample_remote = "TOOL_VERSION = '2.0.9'\n" + ("# padding\n" * 1200) + "def main():\n    return 0\n"
+    check('remote version extractor reads TOOL_VERSION',
+          _extract_remote_tool_version(sample_remote) == '2.0.9')
+
+    orig_gh_fetch = globals().get('_github_fetch_text')
+    orig_get_upd = globals().get('get_dashboard_setting')
+    orig_save_upd = globals().get('save_dashboard_settings')
+    upd_tmp = Path(tempfile.mkdtemp(prefix='onluyen-upd-'))
+    target_py = upd_tmp / 'tool_copy.py'
+    target_py.write_text("TOOL_VERSION = '2.0.1'\ndef main():\n    return 0\n", encoding='utf-8')
+    saved_upd_cfg = {}
+
+    def fake_gh_fetch(url, timeout=12):
+        if 'commits' in url:
+            return json.dumps({'sha': 'abc123456789', 'commit': {'message': 'Bump to v2.0.9'}})
+        return sample_remote
+
+    globals()['_github_fetch_text'] = fake_gh_fetch
+    globals()['get_dashboard_setting'] = lambda k, d=None: saved_upd_cfg.get(k, d)
+    globals()['save_dashboard_settings'] = lambda ch: saved_upd_cfg.update(ch) or ch
+    try:
+        chk = _check_github_update(timeout=5)
+        check('GitHub update check detects newer version 2.0.9',
+              chk.get('ok') and chk.get('has_update') and chk.get('remote_version') == '2.0.9', chk)
+        ap_ok, ap_msg, _ = _apply_github_update(target_path=target_py, timeout=5)
+        check('GitHub update apply writes backup, replaces file cleanly and records commit sha',
+              ap_ok and '2.0.9' in target_py.read_text(encoding='utf-8')
+              and (upd_tmp / 'tool_copy.py.bak').exists()
+              and saved_upd_cfg.get('last_github_commit_sha') == 'abc123456789',
+              (ap_ok, ap_msg, saved_upd_cfg))
+    finally:
+        globals()['_github_fetch_text'] = orig_gh_fetch
+        globals()['get_dashboard_setting'] = orig_get_upd
+        globals()['save_dashboard_settings'] = orig_save_upd
+        try:
+            for ch in upd_tmp.iterdir():
+                ch.unlink()
+            upd_tmp.rmdir()
+        except OSError:
+            pass
+
+    upd_html = _dashboard_page()
+    check('Dashboard header shows version badge and Check Update button',
+          ('v' + TOOL_VERSION) in upd_html and 'id="toolVersionBadge"' in upd_html
+          and 'id="checkUpdateBtn"' in upd_html and 'Kiểm tra bản cập nhật' in upd_html)
+    check('Dashboard includes Lucian UX/UI tokens, sliding pills, auth feedback, stacked toasts and scroll ring',
+          '--ux-accent:' in upd_html and 'id="tabsPill"' in upd_html
+          and 'id="statsSubPill"' in upd_html and 'id="authTabsPill"' in upd_html
+          and 'id="authTogglePw"' in upd_html and 'id="authCapsWarn"' in upd_html
+          and 'id="uxToastStack"' in upd_html and 'id="backToTopBtn"' in upd_html
+          and 'prefers-reduced-motion:reduce' in upd_html and 'showUxToast' in upd_html)
+
     print('[SELF-TEST] %d passed, %d failed' % (passed[0], failed[0]), flush=True)
     return failed[0] == 0
 
@@ -14685,31 +14986,23 @@ def _public_account_page(token):
 <meta name="robots" content="noindex,nofollow">
 <title>__NAME__ · OnLuyen</title>
 <style>
-*{box-sizing:border-box}body{margin:0;padding:14px;background:#0b1220;color:#e2e8f0;
-font:14px/1.5 Segoe UI,system-ui,sans-serif}
-.card{max-width:640px;margin:0 auto;background:#111c33;border:1px solid #2b3d63;
-border-radius:16px;padding:16px}
-h1{font-size:18px;margin:0 0 2px}.muted{color:#93a4c3;font-size:12px}
-.badge{display:inline-block;padding:3px 10px;border-radius:999px;background:#1e293b;
-font-size:12px;font-weight:700;margin-top:6px}
-.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
-.stat{background:#152340;border:1px solid #2b3d63;border-radius:10px;padding:8px;text-align:center}
-.stat b{display:block;font-size:20px;color:#fff}.bar{height:8px;background:#1e293b;
-border-radius:6px;overflow:hidden;margin-top:4px}.bar i{display:block;height:100%;
-background:linear-gradient(90deg,#3158c8,#22d3ee);width:0}
+:root{--ux-page:#07080D;--ux-surface:#13141C;--ux-surface-2:#1A1B25;--ux-ink:#F4F0E8;--ux-ink-2:rgba(244,240,232,.68);--ux-line:rgba(255,255,255,.09);--ux-accent:#B7A4FF;--ux-accent-2:#7DB4FF;--ux-mint:#7EE8C0;--ux-danger:#FF7D8C;--ux-warn:#FFB26B;--ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);--ux-spring:cubic-bezier(.34,1.45,.64,1)}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:radial-gradient(circle at 12% 0%,rgba(123,97,255,.16),transparent 42%),radial-gradient(circle at 90% 10%,rgba(31,184,154,.1),transparent 36%),var(--ux-page);color:var(--ux-ink);font:14px/1.55 Inter,system-ui,-apple-system,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+.card{max-width:640px;margin:0 auto;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:22px;padding:20px;box-shadow:0 24px 56px -18px rgba(0,0,0,.65)}
+h1{font-size:19px;font-weight:850;letter-spacing:-.03em;margin:0 0 3px}.muted{color:var(--ux-ink-2);font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line);font-size:12px;font-weight:750;margin-top:8px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.stat{background:var(--ux-surface-2);border:1px solid var(--ux-line);border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:22px;font-weight:850;color:#fff;font-variant-numeric:tabular-nums}.bar{height:9px;background:#252632;border-radius:999px;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ux-grad);width:0;transition:width .35s ease}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
-button{border:0;border-radius:10px;padding:11px 10px;font-weight:700;font-size:13px;
-color:#fff;cursor:pointer;background:#64748b}
-button:disabled{opacity:.45}
-.b-gray{background:#94a3b8;color:#0b1220}.b-green{background:#16a34a}
-.b-red{background:#dc2626}.b-blue{background:#3158c8}.b-purple{background:#4f46e5}
+button{border:1px solid var(--ux-line);border-radius:12px;padding:11px 10px;min-height:40px;font-weight:750;font-size:13px;color:#fff;cursor:pointer;background:var(--ux-surface-2);transition:transform .28s var(--ux-spring),filter .18s}
+button:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08)}button:active:not(:disabled){transform:scale(.97)}button:disabled{opacity:.45;cursor:not-allowed}
+.b-gray{background:#252632;color:var(--ux-ink)}.b-green{background:linear-gradient(135deg,#119C72,#0d9488);border-color:transparent}.b-red{background:linear-gradient(135deg,#D93A55,#b91c1c);border-color:transparent}.b-blue{background:linear-gradient(135deg,#6A57F2,#2F8FE0);border-color:transparent}.b-purple{background:var(--ux-grad);border-color:transparent}
 .map{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.map span{min-width:26px;text-align:center;border-radius:6px;padding:2px 5px;font-size:11px;
-background:#64748b;color:#fff}.map span.done{background:#16a34a}
-.map span.current{background:#f59e0b}
-pre{white-space:pre-wrap;word-break:break-word;background:#0b1220;border:1px solid #2b3d63;
-border-radius:10px;padding:10px;font-size:11px;max-height:260px;overflow:auto;margin:6px 0 0}
-#msg{min-height:18px;color:#fbbf24;font-size:12px;margin:8px 0}
+.map span{min-width:26px;text-align:center;border-radius:7px;padding:3px 6px;font-size:11px;font-weight:700;background:#252632;color:var(--ux-ink);font-variant-numeric:tabular-nums}.map span.done{background:var(--ux-mint);color:#07080D}.map span.current{background:var(--ux-warn);color:#07080D}
+pre{white-space:pre-wrap;word-break:break-word;background:#07080D;border:1px solid var(--ux-line);border-radius:12px;padding:12px;font:11.5px/1.55 ui-monospace,Consolas,monospace;max-height:260px;overflow:auto;margin:6px 0 0}
+#msg{min-height:18px;color:var(--ux-warn);font-size:12.5px;font-weight:650;margin:8px 0}
+@media(prefers-reduced-motion:reduce){*{transition-duration:.001ms!important;animation-duration:.001ms!important}}
 </style></head><body><div class="card">
 <h1>__NAME__</h1><div class="muted">Link riêng của tài khoản · tự cập nhật 3 giây</div>
 <div class="badge" id="state">Đang tải...</div>
@@ -14911,19 +15204,19 @@ def _account_chart_page(account_id):
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="refresh" content="5">'
             '<title>Biểu đồ %s</title><style>'
-            'body{margin:0;padding:24px;background:#0b1220;color:#e2e8f0;'
-            'font:14px/1.5 Segoe UI,system-ui,sans-serif}'
-            '.card{max-width:1000px;margin:0 auto;background:#111c33;border:1px solid #2B3D63;'
-            'border-radius:16px;padding:20px}h1{font-size:18px;margin:0 0 4px}'
-            '.muted{color:#93a4c3;font-size:12px;margin:0 0 14px}'
-            '.stats{display:flex;gap:18px;flex-wrap:wrap;margin:12px 0 18px}'
-            '.stat{background:#152340;border:1px solid #2B3D63;border-radius:10px;padding:8px 12px;'
-            'font-size:12px}.stat b{font-size:16px;display:block;color:#fff}'
-            '.stat.scoreStat{background:#122b26;border-color:#236652}.stat.scoreStat b{color:#5eead4}'
-            '.scorePanel{background:#152340;border:1px solid #2B3D63;border-radius:12px;padding:12px;margin-top:14px}'
+            'body{margin:0;padding:22px;background:radial-gradient(circle at 12%% 0%%,rgba(123,97,255,.15),transparent 40%%),#07080D;color:#F4F0E8;'
+            'font:14px/1.55 Inter,system-ui,-apple-system,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}'
+            '.card{max-width:1000px;margin:0 auto;background:#13141C;border:1px solid rgba(255,255,255,.09);'
+            'border-radius:22px;padding:22px;box-shadow:0 24px 60px -18px rgba(0,0,0,.65)}h1{font-size:20px;font-weight:850;letter-spacing:-.03em;margin:0 0 4px}'
+            '.muted{color:rgba(244,240,232,.65);font-size:12px;margin:0 0 14px}'
+            '.stats{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 18px}'
+            '.stat{background:#1A1B25;border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:10px 14px;'
+            'font-size:12px;min-width:110px}.stat b{font-size:17px;font-weight:850;display:block;color:#fff;font-variant-numeric:tabular-nums}'
+            '.stat.scoreStat{background:rgba(126,232,192,.1);border-color:rgba(126,232,192,.28)}.stat.scoreStat b{color:#7EE8C0}'
+            '.scorePanel{background:#1A1B25;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:14px;margin-top:14px}'
             '.scoreGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}'
-            '.scoreCell{background:#0f1930;border:1px solid #253659;border-radius:9px;padding:8px 10px}'
-            '.scoreCell small{display:block;color:#93a4c3;font-size:11px}.scoreCell b{display:block;color:#e2e8f0;font-size:13px;margin-top:2px}'
+            '.scoreCell{background:#13141C;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px}'
+            '.scoreCell small{display:block;color:rgba(244,240,232,.62);font-size:11px}.scoreCell b{display:block;color:#F4F0E8;font-size:13.5px;margin-top:2px;font-variant-numeric:tabular-nums}'
             '.chartBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:12px;padding:10px}'
             '.chartSummary{margin:0 0 8px;color:#5b4038;font-size:12px;font-weight:600}'
             '.legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px;color:#5b4038;font-size:12px}'
@@ -14968,15 +15261,16 @@ def _discord_ping_submit_page(account_id):
     return (
         '<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<title>Ping Nộp Bài — ' + esc(dname) + '</title>'
-        '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#1e293b,#090d16);color:#f1f5f9;font:14px/1.6 Inter,system-ui,sans-serif;padding:20px}'
-        '.box{width:min(460px,100%);background:#111c33;border:1px solid #2b3d63;border-radius:20px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.45)}'
-        'h1{margin:0 0 6px;font-size:20px}.meta{color:#94a3b8;font-size:13px;margin-bottom:18px}'
-        '.tag{display:inline-block;padding:4px 10px;border-radius:999px;background:#1e3a8a;color:#bfdbfe;font-size:12px;font-weight:700;margin-bottom:12px}'
-        'label{display:block;font-size:12px;font-weight:700;color:#cbd5e1;margin-bottom:6px}'
-        'input{width:100%;box-sizing:border-box;padding:11px 13px;border-radius:12px;border:1px solid #334155;background:#0b1222;color:#fff;font-size:14px;margin-bottom:14px}'
-        'button{width:100%;padding:12px;border:0;border-radius:12px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;font-weight:800;font-size:14px;cursor:pointer}'
-        'button:disabled{opacity:.55}.msg{margin-top:14px;font-size:13px;color:#86efac}.err{color:#fca5a5}'
-        '.links{margin-top:16px;display:flex;justify-content:space-between;font-size:12px}.links a{color:#93c5fd;text-decoration:none}</style>'
+        '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,rgba(123,97,255,.2),#07080D 60%);color:#F4F0E8;font:14px/1.6 Inter,system-ui,sans-serif;padding:20px}'
+        '.box{width:min(460px,100%);background:#13141C;border:1px solid rgba(255,255,255,.1);border-radius:24px;padding:26px;box-shadow:0 28px 70px -18px rgba(0,0,0,.68)}'
+        'h1{margin:0 0 6px;font-size:21px;font-weight:850;letter-spacing:-.03em}.meta{color:rgba(244,240,232,.68);font-size:13px;margin-bottom:18px}'
+        '.tag{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:rgba(126,232,192,.14);color:#7EE8C0;border:1px solid rgba(126,232,192,.28);font-size:12px;font-weight:750;margin-bottom:12px}'
+        'label{display:block;font-size:12px;font-weight:700;color:rgba(244,240,232,.78);margin-bottom:6px}'
+        'input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.14);background:#1A1B25;color:#fff;font-size:14px;margin-bottom:14px;outline:0;transition:box-shadow .2s,border-color .2s}'
+        'input:focus{border-color:#B7A4FF;box-shadow:0 0 0 4px rgba(183,164,255,.18)}'
+        'button{width:100%;padding:12px;min-height:44px;border:0;border-radius:14px;background:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);color:#fff;font-weight:800;font-size:14px;cursor:pointer;transition:transform .25s,filter .2s}'
+        'button:hover:not(:disabled){filter:brightness(1.06);transform:translateY(-1px)}button:disabled{opacity:.55}.msg{margin-top:14px;font-size:13px;color:#7EE8C0}.err{color:#FF7D8C}'
+        '.links{margin-top:16px;display:flex;justify-content:space-between;font-size:12px}.links a{color:#7DB4FF;text-decoration:none}</style>'
         '</head><body><div class="box"><span class="tag">✅ Tài khoản trên Web đã xong</span>'
         '<h1>Ping ' + esc(mention) + ' để nộp bài</h1>'
         '<div class="meta">Tài khoản: <b>' + esc(dname) + '</b> (' + esc(gmail) + ')</div>'
@@ -14994,301 +15288,560 @@ def _discord_ping_submit_page(account_id):
 def _dashboard_page():
     return r'''<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OnLuyen Studio · Pro Control</title>
 <style>
-:root{color-scheme:light;--ink:#101b33;--muted:#5c6b84;--line:#dce4f0;--wash:#f2f6fd;--blue:#365cf5;--blue-dark:#2445cc;--green:#0f9d68;--red:#d63c37;--amber:#d97706;--violet:#7c3aed;--shadow:0 16px 40px rgba(17,33,68,.075);--radius:20px}
-*{box-sizing:border-box}
-body{margin:0;background:radial-gradient(circle at 8% -5%,rgba(54,92,245,.15),transparent 42%),radial-gradient(circle at 92% 4%,rgba(124,58,237,.10),transparent 36%),radial-gradient(circle at 50% 100%,rgba(15,157,104,.07),transparent 45%),#f4f7fc;color:var(--ink);font:14px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:112px;-webkit-font-smoothing:antialiased}
-.wrap{max-width:1280px;margin:22px auto;padding:0 22px}
-.pageHead{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 0 14px;padding:18px 56px 18px 22px;border:1px solid rgba(255,255,255,.75);border-radius:24px;background:rgba(255,255,255,.86);backdrop-filter:blur(16px);box-shadow:var(--shadow)}
-.brandWrap{display:flex;align-items:center;gap:14px}
-.brandMark{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(135deg,#365cf5,#7c3aed);color:#fff;font-weight:900;font-size:18px;letter-spacing:-.04em;box-shadow:0 10px 24px rgba(54,92,245,.32);flex:0 0 46px}
-.pageHead h1{font-size:24px;letter-spacing:-.035em;line-height:1.15;margin:0 0 2px}
-.eyebrow{font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--blue);margin:0 0 3px}
-.small{font-size:12px;color:var(--muted)}
+/* Lucian UX/UI Prompt Design System & Elements (#008, #039, #062, #219, #435, #438, #450)
+   MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/ */
+:root{
+  color-scheme:light;
+  --ux-page:#F4F2EE;
+  --ux-surface:#FFFFFF;
+  --ux-surface-2:#F5F3EF;
+  --ux-surface-3:#EAE7E1;
+  --ux-ink:#16151B;
+  --ux-ink-2:#57535F;
+  --ux-ink-3:#8E8A97;
+  --ux-line:rgba(22,21,27,.09);
+  --ux-line-2:rgba(22,21,27,.16);
+  --ux-accent:#6A57F2;
+  --ux-accent-2:#2F8FE0;
+  --ux-accent-soft:rgba(106,87,242,.12);
+  --ux-accent-ink:#FFFFFF;
+  --ux-mint:#119C72;
+  --ux-warn:#D6731E;
+  --ux-danger:#D93A55;
+  --ux-glass:rgba(255,255,255,.76);
+  --ux-glass-line:rgba(255,255,255,.88);
+  --ux-shadow:rgba(40,30,80,.10);
+  --ux-shadow-strong:rgba(40,30,80,.24);
+  --ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+  --ux-spring:cubic-bezier(.34,1.45,.64,1);
+  --ink:var(--ux-ink);--muted:var(--ux-ink-2);--line:var(--ux-line);--wash:var(--ux-surface-2);
+  --blue:var(--ux-accent);--blue-dark:#5542E0;--green:var(--ux-mint);--red:var(--ux-danger);--amber:var(--ux-warn);--violet:#7c3aed;
+  --shadow:0 16px 38px -18px var(--ux-shadow-strong),0 2px 6px -2px var(--ux-shadow);
+  --radius:20px;
+  --user-bg:#F4F2EE;--user-surface:#FFFFFF;--user-text:#16151B;--user-border:#E6E2DC;--user-button-bg:#FFFFFF;--user-button-text:#16151B;--user-accent:#6A57F2;--user-accent-text:#FFFFFF;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --ux-page:#07080D;
+  --ux-surface:#13141C;
+  --ux-surface-2:#1A1B25;
+  --ux-surface-3:#252632;
+  --ux-ink:#F4F0E8;
+  --ux-ink-2:rgba(244,240,232,.70);
+  --ux-ink-3:rgba(244,240,232,.46);
+  --ux-line:rgba(255,255,255,.09);
+  --ux-line-2:rgba(255,255,255,.17);
+  --ux-accent:#B7A4FF;
+  --ux-accent-2:#7DB4FF;
+  --ux-accent-soft:rgba(183,164,255,.15);
+  --ux-accent-ink:#0B0C12;
+  --ux-mint:#7EE8C0;
+  --ux-warn:#FFB26B;
+  --ux-danger:#FF7D8C;
+  --ux-glass:rgba(19,20,28,.82);
+  --ux-glass-line:rgba(255,255,255,.14);
+  --ux-shadow:rgba(0,0,0,.45);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+  --ink:var(--ux-ink);--muted:var(--ux-ink-2);--line:var(--ux-line);--wash:var(--ux-surface-2);
+  --blue:var(--ux-accent);--blue-dark:#C8B9FF;--green:var(--ux-mint);--red:var(--ux-danger);--amber:var(--ux-warn);
+  --shadow:0 22px 48px -20px var(--ux-shadow-strong);
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:
+    radial-gradient(circle at 8% -4%,color-mix(in srgb,var(--ux-accent) 16%,transparent),transparent 42%),
+    radial-gradient(circle at 92% 4%,color-mix(in srgb,var(--ux-accent-2) 13%,transparent),transparent 36%),
+    radial-gradient(circle at 50% 100%,color-mix(in srgb,var(--ux-mint) 9%,transparent),transparent 46%),
+    var(--ux-page);
+  color:var(--ux-ink);
+  font:14px/1.55 "Inter","Pretendard Variable",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  padding-bottom:118px;
+  -webkit-font-smoothing:antialiased;
+  -webkit-tap-highlight-color:transparent;
+  letter-spacing:-.01em;
+  overflow-x:hidden;
+}
+.wrap{max-width:1280px;margin:18px auto;padding:0 22px}
+/* Header (Lucian glass + #219 toggle) */
+.pageHead{
+  position:sticky;top:10px;z-index:40;
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  margin:0 0 14px;padding:14px 18px;
+  border:1px solid var(--ux-glass-line);border-radius:24px;
+  background:var(--ux-glass);
+  backdrop-filter:blur(18px) saturate(1.25);-webkit-backdrop-filter:blur(18px) saturate(1.25);
+  box-shadow:0 0 0 1px var(--ux-line),var(--shadow);
+  transition:box-shadow .25s var(--ux-ease),border-color .25s var(--ux-ease);
+}
+.brandWrap{display:flex;align-items:center;gap:14px;min-width:0}
+.brandMark{
+  width:44px;height:44px;border-radius:14px;display:grid;place-items:center;
+  background:var(--ux-grad);color:#fff;font-weight:900;font-size:17px;letter-spacing:-.04em;
+  box-shadow:0 10px 24px -10px var(--ux-accent);flex:0 0 44px;
+}
+.pageHead h1{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:21px;font-weight:850;letter-spacing:-.035em;line-height:1.15;margin:0 0 2px}
+.verBadge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;background:var(--ux-accent-soft);border:1px solid color-mix(in srgb,var(--ux-accent) 28%,transparent);color:var(--ux-accent);font-size:11px;font-weight:800;letter-spacing:.02em;font-variant-numeric:tabular-nums}
+.eyebrow{font-size:10px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--ux-accent);margin:0 0 2px}
+.small{font-size:12px;color:var(--ux-ink-2)}
 .headStatusGroup{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.liveBadge{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;padding:8px 13px;border:1px solid #cce7d8;border-radius:999px;background:#effbf4;color:#117a4e;font-size:12px;font-weight:700}
-.liveBadge i{width:8px;height:8px;border-radius:50%;background:#18b674;box-shadow:0 0 0 4px rgba(24,182,116,.22)}
-.userPill{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:#eef2ff;border:1px solid #cfd9ff;color:#2340b5;font-size:12px;font-weight:700}
-.roleTag{padding:2px 7px;border-radius:999px;background:#365cf5;color:#fff;font-size:10px;font-weight:800}
-.roleTag.admin{background:linear-gradient(135deg,#7c3aed,#ec4899)}
-.licenseBanner{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:0 0 16px;padding:15px 20px;border-radius:20px;border:1px solid #c7d6ff;background:linear-gradient(135deg,rgba(54,92,245,.10),rgba(124,58,237,.08));backdrop-filter:blur(10px);box-shadow:0 10px 28px rgba(45,75,180,.08)}
-.licenseBanner.expired{border-color:#f5c2c0;background:linear-gradient(135deg,rgba(214,60,55,.11),rgba(245,158,11,.08))}
-.licenseBanner.vip{border-color:#d8b4fe;background:linear-gradient(135deg,rgba(124,58,237,.12),rgba(236,72,153,.08))}
+.updateBtn{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;font-size:12px;font-weight:700;min-height:36px}
+.updateBtn.hasUpdate{background:linear-gradient(135deg,#f59e0b,#ea580c)!important;color:#fff!important;border-color:transparent!important;box-shadow:0 8px 20px -6px rgba(234,88,12,.45)}
+.liveBadge{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;padding:7px 12px;border:1px solid color-mix(in srgb,var(--ux-mint) 30%,transparent);border-radius:999px;background:color-mix(in srgb,var(--ux-mint) 11%,var(--ux-surface));color:var(--ux-mint);font-size:12px;font-weight:750;min-height:36px}
+.liveBadge i{width:8px;height:8px;border-radius:50%;background:var(--ux-mint);box-shadow:0 0 0 4px color-mix(in srgb,var(--ux-mint) 22%,transparent);animation:uxPulse 2.4s ease-in-out infinite}
+@keyframes uxPulse{0%,100%{box-shadow:0 0 0 3px color-mix(in srgb,var(--ux-mint) 24%,transparent)}50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--ux-mint) 6%,transparent)}}
+.userPill{display:inline-flex;align-items:center;gap:8px;padding:5px 6px 5px 12px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line-2);color:var(--ux-ink);font-size:12px;font-weight:700;min-height:36px}
+.roleTag{padding:2px 7px;border-radius:999px;background:var(--ux-accent);color:var(--ux-accent-ink);font-size:10px;font-weight:800;letter-spacing:.03em}
+.roleTag.admin{background:var(--ux-grad);color:#fff}
+
+/* #219 Theme Toggle with SVG icon transition & circular ViewTransition */
+.themeToggle{
+  position:relative;width:36px;height:36px;padding:0;border-radius:11px;
+  display:grid;place-items:center;
+  background:var(--ux-surface);border:1px solid var(--ux-line-2);color:var(--ux-ink);
+  box-shadow:0 4px 12px -6px var(--ux-shadow-strong);flex:0 0 36px;
+}
+.themeToggle svg{grid-area:1/1;width:17px;height:17px;transition:transform .55s var(--ux-spring),opacity .25s var(--ux-ease)}
+.themeToggle .u219-sun{opacity:1;transform:rotate(0deg) scale(1)}
+.themeToggle .u219-moon{opacity:0;transform:rotate(-90deg) scale(.6)}
+.themeToggle.is-dark .u219-sun{opacity:0;transform:rotate(90deg) scale(.6)}
+.themeToggle.is-dark .u219-moon{opacity:1;transform:rotate(0deg) scale(1)}
+::view-transition-old(root),::view-transition-new(root){animation:none;mix-blend-mode:normal}
+::view-transition-new(root){z-index:999999}
+::view-transition-old(root){z-index:1}
+
+/* License Banner & Notice */
+.licenseBanner{
+  display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;
+  margin:0 0 14px;padding:15px 20px;border-radius:20px;
+  border:1px solid color-mix(in srgb,var(--ux-accent) 26%,transparent);
+  background:linear-gradient(135deg,color-mix(in srgb,var(--ux-accent) 10%,var(--ux-surface)),color-mix(in srgb,var(--ux-accent-2) 8%,var(--ux-surface)));
+  box-shadow:var(--shadow);
+}
+.licenseBanner.expired{border-color:color-mix(in srgb,var(--ux-danger) 38%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--ux-danger) 11%,var(--ux-surface)),color-mix(in srgb,var(--ux-warn) 7%,var(--ux-surface)))}
+.licenseBanner.vip{border-color:color-mix(in srgb,var(--ux-accent) 42%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--ux-accent) 13%,var(--ux-surface)),color-mix(in srgb,var(--ux-mint) 9%,var(--ux-surface)))}
 .licenseLeft{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.timerBox{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:14px;background:#0f172a;color:#fff;font:800 15px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.03em;box-shadow:0 6px 18px rgba(15,23,42,.2)}
-.licenseBanner.expired .timerBox{background:#991b1b}
-.licenseBanner.vip .timerBox{background:linear-gradient(135deg,#6d28d9,#be185d)}
+.timerBox{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:13px;background:var(--ux-ink);color:var(--ux-page);font:800 15px/1.1 ui-monospace,Consolas,monospace;letter-spacing:.03em;font-variant-numeric:tabular-nums;box-shadow:0 8px 18px -10px var(--ux-shadow-strong)}
+.licenseBanner.expired .timerBox{background:var(--ux-danger);color:#fff}
+.licenseBanner.vip .timerBox{background:var(--ux-grad);color:#fff}
 .licenseRight{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.controls,.workflow,.panel,.subSectionCard{background:#fff;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.notice{
+  padding:11px 16px;margin:0 0 14px;border-radius:16px;
+  background:var(--ux-surface);border:1px solid var(--ux-line);
+  font-size:12.5px;color:var(--ux-ink-2);box-shadow:0 4px 14px -8px var(--ux-shadow);
+}
+.notice strong{color:var(--ux-ink)}
+
+/* Core surfaces */
+.controls,.workflow,.panel,.subSectionCard,.summaryCard,.speedPanel,.accountOverview,.overviewTools,.settingCard,.statsSection,.logTools,.questionTools,.questionCard{
+  background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:var(--radius);
+  box-shadow:0 0 0 1px rgba(0,0,0,0),var(--shadow);
+}
 .field{display:flex;flex-direction:column;gap:5px;min-width:0}
-.field label,.allrow label{font-size:12px;font-weight:700;color:#3d4d68}
-input,select,button,textarea{font:inherit;border-radius:12px;border:1px solid #d4dde9;padding:9px 12px;color:var(--ink);transition:border-color .16s,box-shadow .16s,background .16s,transform .16s}
-input,select,textarea{width:100%;background:#fff}
-input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(54,92,245,.15);outline:0}
+.field label,.allrow label{font-size:12px;font-weight:700;color:var(--ux-ink-2)}
+input,select,button,textarea{
+  font:inherit;border-radius:12px;border:1px solid var(--ux-line-2);
+  padding:9px 12px;color:var(--ux-ink);
+  transition:border-color .18s var(--ux-ease),box-shadow .18s var(--ux-ease),background-color .18s var(--ux-ease),color .18s var(--ux-ease),transform .32s var(--ux-spring);
+}
+input,select,textarea{width:100%;background:var(--ux-surface-2)}
+input:focus,select:focus,textarea:focus{background:var(--ux-surface);border-color:var(--ux-accent);box-shadow:0 0 0 4px var(--ux-accent-soft);outline:0}
 input.duration{width:96px;flex:0 0 96px}
-button{cursor:pointer;background:#fff;font-size:12px;font-weight:700;white-space:nowrap}
-button:hover:not(:disabled){background:#f5f8ff;border-color:#adc0ea;transform:translateY(-1px)}
-button:active:not(:disabled){transform:translateY(0)}
-button:focus-visible{outline:3px solid #9bb5ff;outline-offset:2px}
-button.primary{background:linear-gradient(135deg,var(--blue),#4f46e5);color:#fff;border-color:transparent;box-shadow:0 6px 16px rgba(54,92,245,.26)}
-button.primary:hover:not(:disabled){filter:brightness(1.06);border-color:transparent}
-button.danger{background:#fff4f3;color:var(--red);border-color:#f3cbca}
-button.danger:hover:not(:disabled){background:#ffe6e4;border-color:#e5a5a1}
-button.soft{background:#f3f6fc;border-color:#dde5f2;color:#314361}
-button.vipBtn{background:linear-gradient(135deg,#7c3aed,#db2777);color:#fff;border:0;box-shadow:0 6px 16px rgba(124,58,237,.25)}
+button{cursor:pointer;background:var(--ux-surface);font-size:12.5px;font-weight:680;white-space:nowrap;min-height:36px}
+button:hover:not(:disabled){background:var(--ux-surface-2);border-color:color-mix(in srgb,var(--ux-accent) 42%,transparent);transform:translateY(-1px)}
+button:active:not(:disabled){transform:scale(.97)}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--ux-accent);outline-offset:2px}
+button.primary{background:var(--ux-accent);color:var(--ux-accent-ink);border-color:transparent;box-shadow:0 8px 18px -10px var(--ux-accent)}
+button.primary:hover:not(:disabled){filter:brightness(1.07);background:var(--ux-accent);border-color:transparent}
+button.danger{background:color-mix(in srgb,var(--ux-danger) 10%,var(--ux-surface));color:var(--ux-danger);border-color:color-mix(in srgb,var(--ux-danger) 28%,transparent)}
+button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--ux-danger) 17%,var(--ux-surface));border-color:color-mix(in srgb,var(--ux-danger) 48%,transparent)}
+button.soft{background:var(--ux-surface-2);border-color:var(--ux-line);color:var(--ux-ink)}
+button.vipBtn{background:var(--ux-grad);color:#fff;border:0;box-shadow:0 10px 22px -10px var(--ux-accent)}
 button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
+
+/* #008 Copy gleam + #438 Loading button polish */
+.ux-copy-done{background:var(--ux-mint)!important;color:var(--ux-accent-ink)!important;border-color:transparent!important;box-shadow:0 0 0 4px color-mix(in srgb,var(--ux-mint) 20%,transparent)!important}
+.ux-btn-spin{position:relative;pointer-events:none;opacity:.85}
+
+/* #039 Sliding Pill Tabs */
+.tabs,.statsSubNav,.authTabs{position:relative;isolation:isolate}
+.tabs{
+  position:sticky;top:92px;z-index:30;
+  display:flex;gap:4px;align-items:center;overflow-x:auto;scrollbar-width:none;
+  padding:5px;margin:0 0 18px;border:1px solid var(--ux-line);border-radius:999px;
+  background:var(--ux-glass);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+  box-shadow:0 10px 26px -14px var(--ux-shadow-strong);
+}
+.tabs::-webkit-scrollbar{display:none}
+.ux-pill{
+  position:absolute;left:0;top:5px;bottom:5px;width:var(--w,0px);
+  border-radius:999px;background:var(--ux-ink);
+  transform:translateX(var(--x,5px));
+  box-shadow:0 8px 16px -10px var(--ux-shadow-strong);
+  transition:transform .48s var(--ux-spring),width .48s var(--ux-spring),opacity .2s;
+  z-index:0;pointer-events:none;
+}
+.tabBtn{
+  position:relative;z-index:1;display:inline-flex;align-items:center;gap:7px;
+  padding:9px 15px;border:0;border-radius:999px;background:transparent!important;
+  color:var(--ux-ink-2);font-size:12.5px;font-weight:680;flex:0 0 auto;min-height:38px;
+  transition:color .28s var(--ux-ease);
+}
+.tabBtn span{font-size:10px;opacity:.62;font-weight:800;font-variant-numeric:tabular-nums}
+.tabBtn .tabPill{padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--ux-mint) 16%,transparent);color:var(--ux-mint);font-size:10px;font-weight:800;opacity:1}
+.tabBtn:hover:not(:disabled){color:var(--ux-ink);transform:none}
+.tabBtn.active{color:var(--ux-page)}
+.tabBtn.active span{opacity:.85}
+.tabBtn.active .tabPill{background:color-mix(in srgb,var(--ux-mint) 25%,var(--ux-ink));color:var(--ux-mint)}
+
+/* Views & entrance motion */
+.view{display:none}.view.active{display:block;animation:uxViewIn .32s var(--ux-ease)}
+@keyframes uxViewIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.overviewHead,.viewHead{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px;flex-wrap:wrap}
+.overviewHead h2,.viewHead h2{font-size:21px;font-weight:850;letter-spacing:-.035em;margin:0 0 3px}
+.overviewHead p,.viewHead p{margin:0}.quickActions{display:flex;gap:8px;flex-wrap:wrap}
+
+/* Bento KPI Summary Cards */
+.summaryGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 14px}
+.summaryCard{padding:16px 18px;position:relative;overflow:hidden;border-radius:18px;transition:transform .3s var(--ux-spring),border-color .25s}
+.summaryCard:hover{transform:translateY(-2px);border-color:var(--ux-line-2)}
+.summaryCard::after{content:"";position:absolute;left:0;top:12px;bottom:12px;width:4px;border-radius:0 4px 4px 0;background:var(--ux-ink-3)}
+.summaryCard[data-kind="running"]::after{background:var(--ux-accent)}
+.summaryCard[data-kind="waiting"]::after{background:var(--ux-warn)}
+.summaryCard[data-kind="done"]::after{background:var(--ux-mint)}
+.summaryCard[data-kind="issue"]::after{background:var(--ux-danger)}
+.summaryCard[data-kind="score"]::after{background:var(--ux-accent-2)}
+.summaryCard small{display:block;color:var(--ux-ink-2);font-size:11.5px;font-weight:650}
+.summaryCard strong{display:block;margin-top:5px;font-size:28px;font-weight:850;line-height:1.12;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.summaryCard .summaryDot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:var(--ux-ink-3)}
+.summaryCard[data-kind="running"] .summaryDot{background:var(--ux-accent)}.summaryCard[data-kind="waiting"] .summaryDot{background:var(--ux-warn)}.summaryCard[data-kind="done"] .summaryDot{background:var(--ux-mint)}.summaryCard[data-kind="issue"] .summaryDot{background:var(--ux-danger)}.summaryCard[data-kind="score"] .summaryDot{background:var(--ux-accent-2)}
+
+/* Panels & Workflow */
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-.panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:11px;padding:18px;min-width:0;position:relative;overflow:hidden;transition:transform .18s,box-shadow .18s}
-.panel:hover{transform:translateY(-1px)}
-.panel::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:var(--line)}
-.panel[data-panel-state="running"]::before,.panel[data-panel-state="starting"]::before{background:linear-gradient(90deg,#60a5fa,#365cf5)}
-.panel[data-panel-state="submitted"]::before,.panel[data-panel-state="finished"]::before{background:linear-gradient(90deg,#34d399,#0f9d68)}
-.panel[data-panel-state="ready_to_end"]::before,.panel[data-panel-state="ready_to_submit"]::before{background:linear-gradient(90deg,#fbbf24,#d97706)}
-.panel[data-panel-state="needs_attention"]::before,.panel[data-panel-state="submission_unconfirmed"]::before{background:linear-gradient(90deg,#f87171,#d63c37)}
+.panel{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:11px;padding:18px;min-width:0;position:relative;overflow:hidden;border-radius:18px;transition:transform .28s var(--ux-spring),border-color .22s}
+.panel:hover{transform:translateY(-2px);border-color:var(--ux-line-2)}
+.panel::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:var(--ux-line)}
+.panel[data-panel-state="running"]::before,.panel[data-panel-state="starting"]::before{background:linear-gradient(90deg,var(--ux-accent-2),var(--ux-accent))}
+.panel[data-panel-state="submitted"]::before,.panel[data-panel-state="finished"]::before{background:linear-gradient(90deg,#34d399,var(--ux-mint))}
+.panel[data-panel-state="ready_to_end"]::before,.panel[data-panel-state="ready_to_submit"]::before{background:linear-gradient(90deg,#fbbf24,var(--ux-warn))}
+.panel[data-panel-state="needs_attention"]::before,.panel[data-panel-state="submission_unconfirmed"]::before{background:linear-gradient(90deg,#f87171,var(--ux-danger))}
 .panel h2,.panel .field-full,.panel .actions,.panel .panel-actions,.panel .logs{grid-column:1/-1}
-.panelHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid #edf1f7}
+.panelHeadRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--ux-line)}
 .panelTitleGroup{min-width:0}
-.panel h2{display:flex;align-items:center;gap:8px;font-size:15px;letter-spacing:-.015em;margin:0;padding:0;border:0}
-.panelSub{display:block;font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.idBadge{display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:999px;background:#eef3ff;color:var(--blue);font-size:11px;font-weight:800}
-.panel .field{width:100%;margin:0}.panel .field label{font-size:11px}.panel input{padding:8px 10px;font-size:12px}
-.actions{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:0;padding:10px;background:#f7f9fd;border:1px solid #edf1f7;border-radius:13px}
-.actions label{font-size:11px;color:#53627b}.actions .state{margin-left:auto}
-.state{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;background:#eef1f6;color:#59677d;font-size:11px;font-weight:800;white-space:nowrap}
-.state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
-.state[data-state="running"],.state[data-state="starting"]{background:#e8f0ff;color:#2850c2}
-.state[data-state="ready_to_end"],.state[data-state="ready_to_submit"]{background:#fff3da;color:#a05c07}
-.state[data-state="submitted"],.state[data-state="finished"]{background:#e4f7ed;color:#0f754d}
-.state[data-state="needs_attention"],.state[data-state="submission_unconfirmed"]{background:#ffefed;color:#b83933}
-.panel-actions{display:flex;gap:7px}.panel-actions button{flex:1 1 auto;padding:8px 10px}
-.logs{height:180px;overflow:auto;background:#0f172a;color:#dbe7f7;border:0;border-radius:13px;padding:12px;font:11px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
+.panel h2{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:800;letter-spacing:-.02em;margin:0;padding:0;border:0}
+.panelSub{display:block;font-size:11.5px;color:var(--ux-ink-2);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.idBadge{display:inline-flex;align-items:center;justify-content:center;padding:2px 8px;border-radius:999px;background:var(--ux-accent-soft);color:var(--ux-accent);font-size:11px;font-weight:800;font-variant-numeric:tabular-nums}
+.panel .field{width:100%;margin:0}.panel .field label{font-size:11.5px}.panel input{padding:8px 11px;font-size:12.5px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0;padding:10px 12px;background:var(--ux-surface-2);border:1px solid var(--ux-line);border-radius:14px}
+.actions label{font-size:11.5px;color:var(--ux-ink-2)}.actions .state{margin-left:auto}
+.state{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;background:var(--ux-surface-3);color:var(--ux-ink-2);font-size:11px;font-weight:800;white-space:nowrap}
+.state::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
+.state[data-state="running"],.state[data-state="starting"]{background:var(--ux-accent-soft);color:var(--ux-accent)}
+.state[data-state="ready_to_end"],.state[data-state="ready_to_submit"]{background:color-mix(in srgb,var(--ux-warn) 15%,var(--ux-surface));color:var(--ux-warn)}
+.state[data-state="submitted"],.state[data-state="finished"]{background:color-mix(in srgb,var(--ux-mint) 15%,var(--ux-surface));color:var(--ux-mint)}
+.state[data-state="needs_attention"],.state[data-state="submission_unconfirmed"]{background:color-mix(in srgb,var(--ux-danger) 15%,var(--ux-surface));color:var(--ux-danger)}
+.panel-actions{display:flex;gap:8px;flex-wrap:wrap}.panel-actions button,.panel-actions a{flex:1 1 auto}
+.logs{height:185px;overflow:auto;background:#0D0F18;color:#DCE6F8;border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:13px;font:11.5px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;cursor:text}
 .workflow{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:20px;margin:14px 0}
 .workflow h2,.workflow>#workflowStatus,.workflow>.actionRow,.workflow>.doneSection{grid-column:1/-1}
 .workflowHead{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.workflow h2{font-size:17px;letter-spacing:-.02em;margin:0}
-.queueGroup{min-width:0;border:1px solid #e7ecf4;border-radius:16px;padding:14px;background:#fafcff}
-.queueGroup h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin:0 0 9px;color:#475874}
-.doneSection{border:1px solid #cce8d9;border-radius:16px;padding:15px;background:linear-gradient(180deg,#f3fcf7,#fafefd)}
-.doneSection h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;margin:0 0 10px;color:#0f6c47}
+.workflow h2{font-size:17px;font-weight:800;letter-spacing:-.02em;margin:0}
+.queueGroup{min-width:0;border:1px solid var(--ux-line);border-radius:16px;padding:14px;background:var(--ux-surface-2)}
+.queueGroup h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;margin:0 0 9px;color:var(--ux-ink-2)}
+.doneSection{border:1px solid color-mix(in srgb,var(--ux-mint) 32%,transparent);border-radius:16px;padding:15px;background:color-mix(in srgb,var(--ux-mint) 6%,var(--ux-surface))}
+.doneSection h3{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13.5px;margin:0 0 10px;color:var(--ux-mint)}
 .doneGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.doneCard{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;border:1px solid #d5ecdf;border-radius:13px;background:#fff}
+.doneCard{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--ux-mint) 24%,var(--ux-line));border-radius:14px;background:var(--ux-surface)}
 .doneInfo{min-width:0}
-.doneInfo strong{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ink)}
-.doneInfo .doneMail{display:block;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.doneInfo .doneMeta{display:block;font-size:11px;color:#14754e;font-weight:600;margin-top:2px}
-.doneBtns{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap}
-.doneBtns button{padding:6px 9px;font-size:11px}
-.queueRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 8px;border-bottom:1px solid #edf0f6;border-radius:10px}
-.queueRow:last-child{border-bottom:0}
-.queueRow.selected{background:#eaf1ff}
+.doneInfo strong{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--ux-ink)}
+.doneInfo .doneMail{display:block;font-size:11px;color:var(--ux-ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doneInfo .doneMeta{display:block;font-size:11px;color:var(--ux-mint);font-weight:650;margin-top:2px}
+.doneBtns{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap}.doneBtns button{padding:6px 10px;font-size:11px;min-height:32px}
+.queueRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 10px;border-bottom:1px solid var(--ux-line);border-radius:10px;transition:background-color .18s}
+.queueRow:last-child{border-bottom:0}.queueRow.selected{background:var(--ux-accent-soft)}
 .queueRow.highlightPulse{animation:pulseFocus 1.8s ease-out}
-@keyframes pulseFocus{0%{box-shadow:0 0 0 4px rgba(54,92,245,.35);background:#e3edff}100%{box-shadow:none}}
+@keyframes pulseFocus{0%{box-shadow:0 0 0 4px var(--ux-accent-soft);background:var(--ux-accent-soft)}100%{box-shadow:none}}
 .queueRow label,.masterSelect{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:600;min-width:0}
 .queueRow label span{overflow-wrap:anywhere}
-.queueRow input[type=checkbox],.masterSelect input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;margin:0;accent-color:var(--blue);cursor:pointer}
-.masterSelect{margin-right:4px}.selectionCount{font-weight:800;color:#2446a5}.emptyQueue{font-size:12px;color:#8290a6;padding:6px 0}
-.actionRow{display:flex;gap:7px;flex-wrap:wrap;align-items:center;margin-top:6px}
-.toast{position:fixed;right:18px;top:16px;z-index:100000;width:min(430px,calc(100vw - 32px));padding:15px;background:#17233b;color:#fff;border-radius:16px;box-shadow:0 14px 40px #17233b44}.toast[hidden]{display:none}.toast strong{display:block;margin-bottom:4px}.toastActions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}.toast button{background:#fff;color:#172b4d;border:0}
-.dock{position:fixed;z-index:99999;left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:8px;min-height:50px;max-width:calc(100vw - 24px);padding:7px 14px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(16,29,66,.94);backdrop-filter:blur(12px);color:white;box-shadow:0 14px 36px rgba(17,28,58,.32);white-space:nowrap}
-.dock button{border:0;border-radius:999px;padding:8px 13px;background:#fff;color:#18366f;font-size:11px}
-.dock button:disabled{opacity:.48}.dockCount{font-size:11px;font-weight:800;overflow:hidden;text-overflow:ellipsis}
-.themeToggle{position:fixed!important;top:16px;right:16px;z-index:100005;width:38px;height:38px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:17px;background:#fff;border-color:#d5deed;color:#344667;box-shadow:0 5px 16px rgba(32,54,92,.14)}
-.tabs{position:sticky;top:10px;z-index:20;display:flex;gap:6px;align-items:center;overflow:auto;padding:7px;margin:0 0 16px;border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.90);backdrop-filter:blur(16px);box-shadow:0 8px 26px rgba(31,50,86,.07)}
-.tabBtn{display:flex;align-items:center;gap:7px;padding:9px 14px;border:0;border-radius:12px;background:transparent;color:#58667e;font-size:12px}
-.tabBtn span{font-size:10px;opacity:.6;font-weight:800}
-.tabBtn .tabPill{padding:1px 7px;border-radius:999px;background:rgba(54,92,245,.12);color:var(--blue);font-size:10px;font-weight:800;opacity:1}
-.tabBtn .tabPill.green{background:rgba(15,157,104,.14);color:#0f9d68}
-.tabBtn:hover:not(:disabled){transform:none;background:#eff3fb}
-.tabBtn.active{background:linear-gradient(135deg,#eaf0ff,#eef2ff);color:#2445cc;box-shadow:inset 0 0 0 1px rgba(54,92,245,.22)}
-.view{display:none;animation:fadein .18s ease-out}.view.active{display:block}@keyframes fadein{from{opacity:.6;transform:translateY(4px)}to{opacity:1;transform:none}}
-.overviewHead,.viewHead{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:0 0 14px;flex-wrap:wrap}
-.overviewHead h2,.viewHead h2{font-size:21px;letter-spacing:-.035em;margin:0 0 3px}
-.overviewHead p,.viewHead p{margin:0}.quickActions{display:flex;gap:8px;flex-wrap:wrap}
-.summaryGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:0 0 14px}
-.summaryCard,.speedPanel,.accountOverview,.overviewTools,.settingCard{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 26px rgba(35,55,95,.05)}
-.summaryCard{padding:16px 18px;position:relative;overflow:hidden}
-.summaryCard::after{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:#8c9ab2}
-.summaryCard[data-kind="running"]::after{background:#365cf5}
-.summaryCard[data-kind="waiting"]::after{background:#e59d2c}
-.summaryCard[data-kind="done"]::after{background:#0f9d68}
-.summaryCard[data-kind="issue"]::after{background:#d63c37}
-.summaryCard[data-kind="score"]::after{background:#0d9488}
-.summaryCard small{display:block;color:var(--muted);font-size:11px;font-weight:600}
-.summaryCard strong{display:block;margin-top:4px;font-size:28px;line-height:1.15;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
-.summaryCard .summaryDot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:#71809b}
-.summaryCard[data-kind="running"] .summaryDot{background:#365cf5}.summaryCard[data-kind="waiting"] .summaryDot{background:#e59d2c}.summaryCard[data-kind="done"] .summaryDot{background:#0f9d68}.summaryCard[data-kind="issue"] .summaryDot{background:#d63c37}.summaryCard[data-kind="score"] .summaryDot{background:#0d9488}
-.speedPanel{padding:17px 19px;margin-bottom:14px}
-.sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.sectionHead h3,.overviewTools h3{font-size:14px;margin:0 0 2px}.sectionHead p,.overviewTools p{margin:0}
+.queueRow input[type=checkbox],.masterSelect input[type=checkbox]{appearance:auto;width:18px;height:18px;min-width:18px;margin:0;accent-color:var(--ux-accent);cursor:pointer}
+.masterSelect{margin-right:4px}.selectionCount{font-weight:800;color:var(--ux-accent);font-variant-numeric:tabular-nums}
+.emptyQueue{font-size:12px;color:var(--ux-ink-3);padding:10px 12px;border:1px dashed var(--ux-line-2);border-radius:12px;background:color-mix(in srgb,var(--ux-surface-2) 55%,transparent);text-align:center}
+.actionRow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px}
+
+/* Speed, Overview, Stats */
+.speedPanel{padding:18px 20px;margin-bottom:14px}
+.sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.sectionHead h3,.overviewTools h3{font-size:14.5px;font-weight:800;margin:0 0 2px}.sectionHead p,.overviewTools p{margin:0}
 .speedChart{display:grid;gap:10px;margin-top:14px}
 .speedRow{display:grid;grid-template-columns:150px minmax(60px,1fr) 96px;align-items:center;gap:12px;font-size:12px}
 .speedName{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.speedTrack,.progressTrack{height:9px;border-radius:999px;background:#edf1f7;overflow:hidden}
-.speedTrack i,.progressTrack i{display:block;height:100%;min-width:0;border-radius:inherit;background:linear-gradient(90deg,#6d91f2,#365cf5);transition:width .35s}
-.speedValue{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:11px}
+.speedTrack,.progressTrack{height:9px;border-radius:999px;background:var(--ux-surface-3);overflow:hidden}
+.speedTrack i,.progressTrack i{display:block;height:100%;min-width:0;border-radius:inherit;background:var(--ux-grad);transition:width .4s var(--ux-ease)}
+.speedValue{text-align:right;color:var(--ux-ink-2);font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:650}
 .overviewGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:10px 0 14px}
 .overviewAccountsHead{margin:16px 0 0}
-.accountOverview{padding:17px;min-width:0;transition:border-color .2s,box-shadow .2s}
-.accountOverview[data-card-state="submitted"],.accountOverview[data-card-state="finished"]{border-color:#bbe5cf!important;box-shadow:0 8px 24px rgba(15,157,104,.09)}
-.accountOverview[data-card-state="submitted"] .progressTrack i,.accountOverview[data-card-state="finished"] .progressTrack i{background:linear-gradient(90deg,#34d399,#0f9d68)!important}
+.accountOverview{padding:18px;min-width:0;transition:border-color .22s,box-shadow .22s,transform .28s var(--ux-spring)}
+.accountOverview:hover{transform:translateY(-2px)}
+.accountOverview[data-card-state="submitted"],.accountOverview[data-card-state="finished"]{border-color:color-mix(in srgb,var(--ux-mint) 45%,transparent)!important;box-shadow:0 12px 26px -14px color-mix(in srgb,var(--ux-mint) 40%,transparent)}
+.accountOverview[data-card-state="submitted"] .progressTrack i,.accountOverview[data-card-state="finished"] .progressTrack i{background:linear-gradient(90deg,#34d399,var(--ux-mint))!important}
 .overviewCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
-.overviewCardHead strong{display:block;font-size:14px;letter-spacing:-.01em}
-.overviewCardHead small{display:block;max-width:280px;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:11px}
-.progressLabel{display:flex;justify-content:space-between;gap:8px;margin:13px 0 6px;font-size:11px;color:var(--muted)}
-.progressLabel strong{color:var(--ink);font-variant-numeric:tabular-nums}
-.miniStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding:9px;border-radius:12px;background:#f7f9fd}
-.miniStats small{display:block;color:var(--muted);font-size:10px}.miniStats strong{display:block;font-size:11px;margin-top:2px;overflow-wrap:anywhere}
-.scoreBreakdownLine{margin:8px 0 0;padding:7px 10px;border-radius:9px;background:#ecfdf5;border:1px solid #ccebd9;color:#0f6c47;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.panelScoreBox{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:11px;background:#ecfdf5;border:1px solid #ccebd9;color:#0f6c47;font-size:11.5px;font-weight:650}
-.panelScoreBox strong{font-size:13px;color:#0b5c3b}
-.statsSubNav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px;padding:7px;border:1px solid var(--line);border-radius:14px;background:#fff}
-.statsSubBtn{border:0;background:transparent;color:#58667e;padding:8px 13px;border-radius:10px;font-size:12px}
-.statsSubBtn.active{background:linear-gradient(135deg,#eaf0ff,#eef2ff);color:#2445cc;box-shadow:inset 0 0 0 1px rgba(54,92,245,.22)}
-.statsSection{background:#fff;border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px;box-shadow:0 8px 26px rgba(35,55,95,.05)}
+.overviewCardHead strong{display:block;font-size:14.5px;letter-spacing:-.01em}
+.overviewCardHead small{display:block;max-width:280px;overflow:hidden;text-overflow:ellipsis;color:var(--ux-ink-2);font-size:11.5px}
+.progressLabel{display:flex;justify-content:space-between;gap:8px;margin:13px 0 6px;font-size:11.5px;color:var(--ux-ink-2)}
+.progressLabel strong{color:var(--ux-ink);font-variant-numeric:tabular-nums}
+.miniStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;padding:10px;border-radius:13px;background:var(--ux-surface-2);border:1px solid var(--ux-line)}
+.miniStats small{display:block;color:var(--ux-ink-2);font-size:10.5px}.miniStats strong{display:block;font-size:11.5px;margin-top:2px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.scoreBreakdownLine{margin:9px 0 0;padding:8px 11px;border-radius:11px;background:color-mix(in srgb,var(--ux-mint) 11%,var(--ux-surface));border:1px solid color-mix(in srgb,var(--ux-mint) 26%,transparent);color:var(--ux-mint);font-size:11.5px;font-weight:650;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.panelScoreBox{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:12px;background:color-mix(in srgb,var(--ux-mint) 10%,var(--ux-surface));border:1px solid color-mix(in srgb,var(--ux-mint) 26%,transparent);color:var(--ux-mint);font-size:11.5px;font-weight:650}
+.panelScoreBox strong{font-size:13px;font-weight:850}
+.statsSubNav{display:inline-flex;gap:4px;flex-wrap:wrap;margin:0 0 14px;padding:5px;border:1px solid var(--ux-line);border-radius:999px;background:var(--ux-surface)}
+.statsSubBtn{position:relative;z-index:1;border:0;background:transparent!important;color:var(--ux-ink-2);padding:8px 15px;border-radius:999px;font-size:12px;font-weight:680;transition:color .28s var(--ux-ease)}
+.statsSubBtn:hover:not(:disabled){color:var(--ux-ink);transform:none}
+.statsSubBtn.active{color:var(--ux-page)}
+.statsSection{padding:18px;margin-bottom:14px}
 .statsSection[hidden]{display:none}
 .statsChartsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin-top:12px}
-.statsChartCard,.statsCountCard{border:1px solid var(--line);border-radius:15px;padding:14px;background:#f8faff;min-width:0}
+.statsChartCard,.statsCountCard{border:1px solid var(--ux-line);border-radius:16px;padding:15px;background:var(--ux-surface-2);min-width:0}
 .statsChartHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
-.statsChartSvgBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:11px;padding:8px;margin:8px 0}
-.statsMapRow{display:flex;flex-wrap:wrap;gap:3px;margin-top:6px}
-.statsChip{display:inline-block;min-width:24px;text-align:center;padding:2px 5px;border-radius:6px;color:#fff;font-size:10px;font-weight:700}
-.statsTableWrap{overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:13px}
+.statsChartSvgBox{background:#fdf0ec;border:1px solid #e5b8a8;border-radius:12px;padding:8px;margin:8px 0}
+html[data-theme="dark"] .statsChartSvgBox{background:#231b1f;border-color:#533b3b}
+.statsMapRow{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
+.statsChip{display:inline-block;min-width:24px;text-align:center;padding:2px 6px;border-radius:6px;color:#fff;font-size:10px;font-weight:700;font-variant-numeric:tabular-nums}
+.statsTableWrap{overflow:auto;margin-top:12px;border:1px solid var(--ux-line);border-radius:14px}
 .statsTable{width:100%;border-collapse:collapse;font-size:12px;min-width:640px}
-.statsTable th,.statsTable td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line)}
-.statsTable th{background:#f3f6fc;font-size:11px;color:#465570;font-weight:750}
+.statsTable th,.statsTable td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--ux-line)}
+.statsTable th{background:var(--ux-surface-2);font-size:11px;color:var(--ux-ink-2);font-weight:750}
 .statsTable tr:last-child td{border-bottom:0}
 .statsCountCards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
 .typePills{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:9px}
-.typePill{padding:8px 10px;border-radius:10px;background:#fff;border:1px solid var(--line)}
-.typePill small{display:block;color:var(--muted);font-size:10px;font-weight:650}
-.typePill strong{display:block;font-size:13px;margin-top:2px}
-.currentPrompt{margin:10px 0 0;padding:9px 11px;background:#f7f9fd;border-radius:10px;color:#53627b;font-size:11px;line-height:1.45;max-height:48px;overflow:hidden}
-.overviewTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 17px;margin:12px 0}
+.typePill{padding:9px 11px;border-radius:11px;background:var(--ux-surface);border:1px solid var(--ux-line)}
+.typePill small{display:block;color:var(--ux-ink-2);font-size:10px;font-weight:650}
+.typePill strong{display:block;font-size:14px;margin-top:2px;font-variant-numeric:tabular-nums}
+.currentPrompt{margin:10px 0 0;padding:9px 11px;background:var(--ux-surface-2);border-radius:10px;color:var(--ux-ink-2);font-size:11.5px;line-height:1.45;max-height:48px;overflow:hidden}
+.overviewTools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 18px;margin:12px 0}
 .overviewTools>div{flex:1 1 230px}.overviewTools h3{margin:0 0 2px}.workflow{margin:12px 0}
 .viewHead{margin-bottom:14px}.viewHead .eyebrow{margin:0 0 4px}
-.logTools,.questionTools,.accountTools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:13px 15px;border:1px solid var(--line);border-radius:15px;background:#fff;margin:0 0 12px}
-.logTools label,.questionTools label{font-size:12px;font-weight:700;color:#465570}.logTools select,.questionTools select{width:auto;min-width:210px}
+.logTools,.questionTools,.accountTools{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:13px 16px;margin:0 0 12px}
+.logTools label,.questionTools label{font-size:12px;font-weight:700;color:var(--ux-ink-2)}.logTools select,.questionTools select{width:auto;min-width:210px}
 .logViewer{height:min(62vh,600px);min-height:260px;margin:0;padding:15px}
-.accountTools{padding:0;border:0;background:transparent;margin-bottom:12px}.grid{margin-top:0}
+.accountTools{padding:0;border:0;background:transparent;box-shadow:none;margin-bottom:12px}.grid{margin-top:0}
 .questionTools input[type=search]{flex:1 1 220px;width:auto}.questionTools #questionCount{margin-left:auto}
-.questionList{display:grid;gap:10px}.questionCard{background:#fff;border:1px solid var(--line);border-radius:15px;padding:15px;box-shadow:0 5px 18px rgba(40,58,87,.035)}
-.questionCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.questionCardHead strong{font-size:13px}.questionCardHead small{color:var(--muted);font-size:11px}
-.answerStatus{border-radius:999px;padding:4px 9px;font-size:10px;font-weight:800;background:#e9f5ee;color:#18744f}
-.answerStatus.skipped{background:#edf1f7;color:#64718a}.answerStatus.failed{background:#fff0ed;color:#b7423e}
-.questionText{font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.questionOptions{margin-top:8px;padding:8px 10px;border-radius:9px;background:#f7f9fc;color:#56647c;font-size:11px;white-space:pre-wrap}
-.questionAnswer{margin-top:9px;padding:10px 11px;border-left:3px solid #7896ef;border-radius:0 9px 9px 0;background:#f1f5ff;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere}
-.questionResult{margin-top:7px;color:var(--muted);font-size:10px}
+.questionList{display:grid;gap:10px}.questionCard{padding:16px}
+.questionCardHead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:9px}.questionCardHead strong{font-size:13.5px}.questionCardHead small{color:var(--ux-ink-2);font-size:11px}
+.answerStatus{border-radius:999px;padding:4px 10px;font-size:10.5px;font-weight:800;background:color-mix(in srgb,var(--ux-mint) 15%,var(--ux-surface));color:var(--ux-mint)}
+.answerStatus.skipped{background:var(--ux-surface-3);color:var(--ux-ink-2)}.answerStatus.failed{background:color-mix(in srgb,var(--ux-danger) 15%,var(--ux-surface));color:var(--ux-danger)}
+.questionText{font-size:12.5px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}.questionOptions{margin-top:8px;padding:9px 11px;border-radius:10px;background:var(--ux-surface-2);color:var(--ux-ink-2);font-size:11.5px;white-space:pre-wrap}
+.questionAnswer{margin-top:9px;padding:10px 12px;border-left:3px solid var(--ux-accent);border-radius:0 10px 10px 0;background:var(--ux-accent-soft);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.questionResult{margin-top:7px;color:var(--ux-ink-2);font-size:10.5px}
+
+/* Settings & Discord */
 .settingsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.settingCard{padding:18px;min-width:0}.settingCard.fullSpan{grid-column:1/-1}.settingCard h3{font-size:15px;margin:0 0 12px}.settingCard .field{margin:0 0 10px}
+.settingCard{padding:20px;min-width:0}.settingCard.fullSpan{grid-column:1/-1}.settingCard h3{font-size:15.5px;font-weight:800;margin:0 0 12px}.settingCard .field{margin:0 0 10px}
 .keyRow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:end;gap:8px;margin:8px 0}.keyRow .field{grid-column:1/-1;margin:0}.keyRow .small{grid-column:1}.keyRow button{grid-row:2}
-.settingCard .small{line-height:1.5}.settingActions{display:flex;gap:8px;flex-wrap:wrap}.settingActions button{flex:1 1 45%}.settingsGrid .settingCard .field input[type=number]{max-width:220px}.emptyQueue{min-height:24px}
-.discordCard{border-color:#c8d2ff!important;background:linear-gradient(180deg,#f6f7ff,#ffffff)!important}
-.discordBadge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:#eef0ff;color:#4752c4;font-size:10px;font-weight:800;margin-left:6px}
+.settingCard .small{line-height:1.5}.settingActions{display:flex;gap:8px;flex-wrap:wrap}.settingActions button{flex:1 1 45%}.settingsGrid .settingCard .field input[type=number]{max-width:220px}
+.discordCard{border-color:color-mix(in srgb,var(--ux-accent) 32%,transparent)!important;background:linear-gradient(180deg,color-mix(in srgb,var(--ux-accent) 6%,var(--ux-surface)),var(--ux-surface))!important}
+.discordBadge{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:var(--ux-accent-soft);color:var(--ux-accent);font-size:10.5px;font-weight:800;margin-left:6px}
 .discordSections{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:14px}
-.subBox{border:1px solid #e1e7f5;border-radius:15px;padding:13px;background:#fafcff}
-.subBox.full{grid-column:1/-1;border-color:#d8b4fe;background:linear-gradient(180deg,#faf5ff,#ffffff)}
+.subBox{border:1px solid var(--ux-line);border-radius:15px;padding:13px;background:var(--ux-surface-2)}
+.subBox.full{grid-column:1/-1;border-color:color-mix(in srgb,var(--ux-accent) 30%,transparent);background:color-mix(in srgb,var(--ux-accent) 5%,var(--ux-surface))}
 .subBox h4{margin:0 0 8px;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.reqItem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border:1px solid #e7ecf6;border-radius:11px;background:#fff;margin-bottom:7px;font-size:12px}
-.reqItem:last-child{margin-bottom:0}
-.reqMeta{min-width:0}.reqMeta strong{display:block}.reqMeta small{display:block;color:var(--muted);font-size:11px}
+.reqItem{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;border:1px solid var(--ux-line);border-radius:12px;background:var(--ux-surface);margin-bottom:7px;font-size:12px}
+.reqItem:last-child{margin-bottom:0}.reqMeta{min-width:0}.reqMeta strong{display:block}.reqMeta small{display:block;color:var(--ux-ink-2);font-size:11px}
 .reqBtns{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap}
-.adminKeyBox{border:1px solid #d8b4fe;border-radius:15px;padding:14px;background:linear-gradient(180deg,#faf5ff,#fff)}
-.liveKeyCode{display:inline-flex;align-items:center;gap:8px;padding:8px 13px;border-radius:12px;background:#1e1b4b;color:#f5d0fe;font:800 16px/1 ui-monospace,Consolas,monospace;letter-spacing:.05em}
-.wrap.compact{position:static!important;left:auto!important;bottom:auto!important;transform:none!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important}.wrap.compact>:not(#compactPanel){display:none!important}
-.compactPanel{display:none;position:fixed;right:14px;bottom:14px;z-index:100000;width:min(560px,calc(100vw - 24px));max-height:min(78vh,760px);overflow:hidden;flex-direction:column;padding:13px;border:1px solid var(--line);border-radius:17px;background:#fff;box-shadow:0 22px 60px #14223e45;color:var(--ink)}
-.wrap.compact #compactPanel{display:flex}.wrap.compact #dock{display:none!important}
-.compactHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--line)}.compactHead strong{display:block;font-size:13px}.compactHead span{font-size:10px;color:var(--muted)}
-.compactBulk{display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line)}.compactBulk button{flex:1 1 28%;font-size:10px;padding:7px 8px}
-.compactAccounts{display:grid;gap:7px;overflow:auto;padding-top:9px}
-.compactAccount{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:9px;border:1px solid var(--line);border-radius:11px;background:#f8faff}.compactAccountMain{min-width:0}
-.compactAccountHead{display:flex;align-items:center;gap:6px;justify-content:space-between}.compactAccountHead strong{font-size:11px}.compactAccount .state{font-size:9px;padding:3px 7px}.compactAccountMeta{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px;color:var(--muted);font-size:10px}.compactAccount .progressTrack{height:6px}.compactAccountActions{display:flex;align-items:center;gap:5px}.compactAccountActions button{font-size:10px;padding:6px 8px}
-.modalGate{display:none;position:fixed;inset:0;z-index:200000;place-items:center;padding:20px;background:rgba(10,17,34,.78);backdrop-filter:blur(12px)}.modalGate.open{display:grid}
-.modalCard{width:min(440px,100%);padding:26px;border:1px solid var(--line);border-radius:22px;background:#fff;color:#17233b;box-shadow:0 28px 80px rgba(0,0,0,.38)}
-.modalCard h2{margin:0 0 6px;font-size:22px;letter-spacing:-.025em}.modalCard p{margin:0 0 14px;font-size:12px;color:#68758c}
-.authTabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:5px;border-radius:13px;background:#f1f5fc;margin-bottom:16px}
-.authTabs button{border:0;background:transparent;padding:8px;border-radius:9px;color:#5a6982}.authTabs button.active{background:#fff;color:var(--blue);box-shadow:0 3px 10px rgba(24,42,78,.08)}
-.modalCard label{display:block;margin:10px 0 5px;font-size:12px;font-weight:700}.modalCard input,.modalCard textarea{width:100%;margin-bottom:8px}.modalCard .fullBtn{width:100%;padding:11px;margin-top:8px;font-size:13px}
-.deletedReasonBox{margin:10px 0 14px;padding:12px 14px;border-radius:12px;background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;font-size:13px;line-height:1.5}
-.supportFab{position:fixed!important;left:16px;bottom:16px;z-index:100004;display:inline-flex;align-items:center;gap:7px;padding:10px 15px;border-radius:999px;background:linear-gradient(135deg,#4f46e5,#365cf5)!important;color:#fff!important;border:0!important;box-shadow:0 10px 28px rgba(49,88,200,.34);font-size:12.5px;font-weight:750;cursor:pointer}
-.supportFab:hover{transform:translateY(-1px)}
-.supportBox{display:none;position:fixed;left:16px;bottom:68px;z-index:100006;width:min(360px,calc(100vw - 32px));padding:16px;border:1px solid var(--line);border-radius:18px;background:#fff;color:var(--ink);box-shadow:0 22px 60px rgba(15,23,42,.26)}
-.supportBox.open{display:block}
-.supportBoxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
-.supportBox textarea{width:100%;min-height:82px;resize:vertical;margin:8px 0}
-html[data-theme="dark"]{color-scheme:dark;--ink:#edf2ff;--muted:#a4b2c9;--line:#33445f;--wash:#1d293d;--blue:#6f93fa;--blue-dark:#85a3ff;--green:#53c99a;--red:#ff8279;--shadow:0 16px 40px rgba(0,0,0,.32)}
-html[data-theme="dark"] body{background:radial-gradient(circle at 8% 0%,#233a60 0,transparent 40%),radial-gradient(circle at 94% 14%,#2c214a 0,transparent 32%),#0c1322;color:var(--ink)}
-html[data-theme="dark"] .pageHead{background:rgba(24,35,54,.88);border-color:#33445f}
-html[data-theme="dark"] .tabs{background:rgba(22,32,50,.92);border-color:#34445f}
-html[data-theme="dark"] .tabBtn{color:#b5c2d7}html[data-theme="dark"] .tabBtn.active{background:#293c68;color:#dbe5ff}
-html[data-theme="dark"] .themeToggle,html[data-theme="dark"] .summaryCard,html[data-theme="dark"] .speedPanel,html[data-theme="dark"] .accountOverview,html[data-theme="dark"] .overviewTools,html[data-theme="dark"] .settingCard,html[data-theme="dark"] .logTools,html[data-theme="dark"] .questionTools,html[data-theme="dark"] .questionCard,html[data-theme="dark"] .controls,html[data-theme="dark"] .workflow,html[data-theme="dark"] .panel,html[data-theme="dark"] .compactPanel,html[data-theme="dark"] .modalCard{background:#182336;color:var(--ink);border-color:#34445f}
-html[data-theme="dark"] .supportBox{background:#182336;color:var(--ink);border-color:#34445f}
-html[data-theme="dark"] .deletedReasonBox{background:#3a1925;border-color:#7f1d1d;color:#fecdd3}
-html[data-theme="dark"] .queueGroup,html[data-theme="dark"] .actions,html[data-theme="dark"] .miniStats,html[data-theme="dark"] .currentPrompt,html[data-theme="dark"] .questionOptions,html[data-theme="dark"] .compactAccount,html[data-theme="dark"] .subBox,html[data-theme="dark"] .reqItem{background:#1f2d43;border-color:#34445f;color:#c8d3e6}
-html[data-theme="dark"] .subBox.full,html[data-theme="dark"] .adminKeyBox{background:linear-gradient(180deg,#261d40,#1c2539);border-color:#583e88}
-html[data-theme="dark"] .doneSection{background:#183029;border-color:#2c5a49}
-html[data-theme="dark"] .doneSection h3{color:#8be2b9}
-html[data-theme="dark"] .doneCard{background:#1c2d2a;border-color:#2c5646}
-html[data-theme="dark"] .scoreBreakdownLine,html[data-theme="dark"] .panelScoreBox{background:#152c27;border-color:#26594b;color:#8be2b9}
-html[data-theme="dark"] .panelScoreBox strong{color:#6ee7b7}
-html[data-theme="dark"] .statsSubNav,html[data-theme="dark"] .statsSection{background:#182336;border-color:#34445f;color:var(--ink)}
-html[data-theme="dark"] .statsSubBtn{color:#b5c2d7}html[data-theme="dark"] .statsSubBtn.active{background:#293c68;color:#dbe5ff}
-html[data-theme="dark"] .statsChartCard,html[data-theme="dark"] .statsCountCard,html[data-theme="dark"] .typePill{background:#1f2d43;border-color:#34445f;color:var(--ink)}
-html[data-theme="dark"] .statsTable th{background:#1f2d43;color:#c8d3e6}html[data-theme="dark"] .statsTable td{border-color:#34445f}
-html[data-theme="dark"] .doneInfo .doneMeta{color:#8be2b9}
-html[data-theme="dark"] .discordCard{background:linear-gradient(180deg,#1f2947,#182336)!important;border-color:#3c4a75!important}
-html[data-theme="dark"] .discordBadge,html[data-theme="dark"] .userPill{background:#283666;color:#c2d0ff;border-color:#445596}
-html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#101929;color:#edf2ff;border-color:#42536f}
-html[data-theme="dark"] button:not(.primary):not(.danger):not(.tabBtn):not(.dock button):not(.vipBtn){background:#24334a;color:#e5ecf8;border-color:#465875}
-html[data-theme="dark"] .liveBadge{background:#1c382f;border-color:#315a48;color:#9ce1bf}
-html[data-theme="dark"] .speedTrack,html[data-theme="dark"] .progressTrack{background:#2e3b50}
-html[data-theme="dark"] .questionAnswer{background:#263653;border-color:#819df0;color:#edf2ff}
-html[data-theme="dark"] .queueRow{border-color:#34445f}html[data-theme="dark"] .queueRow.selected{background:#243658}
-html[data-theme="dark"] .state{background:#2b384d;color:#d5dfef}
-html[data-theme="dark"] .state[data-state="running"],html[data-theme="dark"] .state[data-state="starting"]{background:#293a62;color:#b9ccff}
-html[data-theme="dark"] .state[data-state="ready_to_end"],html[data-theme="dark"] .state[data-state="ready_to_submit"]{background:#473923;color:#ffd58b}
-html[data-theme="dark"] .state[data-state="submitted"],html[data-theme="dark"] .state[data-state="finished"]{background:#1f4237;color:#91e3ba}
-html[data-theme="dark"] .state[data-state="needs_attention"],html[data-theme="dark"] .state[data-state="submission_unconfirmed"]{background:#492e32;color:#ffaaa3}
-html[data-theme="dark"] .idBadge{background:#273b66;color:#adc2ff}
-html[data-theme="dark"] .authTabs{background:#101929}
-html[data-theme="dark"] .authTabs button.active{background:#243452;color:#a5baff}
-:root{--user-bg:#F4F7FB;--user-surface:#FFFFFF;--user-text:#17233B;--user-border:#E1E7F0;--user-button-bg:#FFFFFF;--user-button-text:#17233B;--user-accent:#3158C8;--user-accent-text:#FFFFFF}
-.colorGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.colorGrid label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 9px;border:1px solid var(--line);border-radius:10px;font-size:11px;font-weight:650}.colorGrid input[type=color]{width:38px;height:30px;padding:2px;border:1px solid var(--line);border-radius:7px;cursor:pointer}.checkRow{display:flex;align-items:center;gap:9px;font-size:12px;font-weight:650;margin:2px 0 12px}.checkRow input{width:17px;height:17px;accent-color:var(--blue)}
-@media(max-width:900px){.wrap{max-width:760px}.grid,.doneGrid,.discordSections{grid-template-columns:1fr}.panel{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.miniStats{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid,.statsChartsGrid,.statsCountCards{grid-template-columns:1fr}.typePills{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}}
-@media(max-width:560px){body{padding-bottom:95px}.wrap{margin:12px auto;padding:0 11px}.pageHead{padding:14px;padding-right:46px;align-items:flex-start}.pageHead h1{font-size:21px}.brandMark{width:36px;height:36px;font-size:15px}.liveBadge{font-size:0;padding:8px}.liveBadge i{margin:0}.themeToggle{top:8px;right:9px;width:34px;height:34px}.tabs{top:4px;margin-bottom:12px}.tabBtn{gap:5px;padding:8px 9px;font-size:11px}.tabBtn span{display:none}.summaryCard{padding:11px}.summaryCard strong{font-size:21px}.speedRow{grid-template-columns:96px minmax(40px,1fr) 74px;gap:6px;font-size:10px}.workflow{grid-template-columns:1fr;padding:13px}.workflow>.queueGroup{grid-column:1/-1}.queueRow{flex-direction:column;align-items:flex-start}.queueRow button{width:100%}.doneCard{flex-direction:column;align-items:flex-start}.doneBtns{width:100%}.doneBtns button{flex:1}.panel{padding:13px;gap:8px;grid-template-columns:1fr}.actions .state{margin-left:0}.logs{height:155px}.logViewer{height:55vh;min-height:220px}.dock{gap:5px;padding:6px 8px}.dock button{padding:7px 8px;font-size:10px}.dockCount{max-width:42vw}.compactPanel{right:8px;bottom:8px;width:calc(100vw - 16px);max-height:82vh;padding:10px}.compactBulk button{flex:1 1 30%}.compactAccount{padding:7px}.compactAccountMeta{font-size:9px}.compactAccountActions button{padding:6px}.settingActions button{flex-basis:100%}}
-/* ===== UX polish: spacing, touch targets, focus (additive only) ===== */
-body{line-height:1.55}
-.pageHead{position:sticky;top:0;z-index:40;padding:10px 4px;backdrop-filter:blur(10px)}
-#grid{gap:16px}
-.panel{padding:18px;border-radius:16px}
-.panelHeadRow{gap:10px;align-items:center}
-.panelTitleGroup h2{font-size:17px}
-.state{padding:4px 10px;border-radius:999px;font-weight:700;letter-spacing:.2px}
-.actions{gap:8px}
-.actions button,.panel-actions button{min-height:38px;padding:8px 14px;border-radius:10px;font-weight:600}
-.actions .primary{box-shadow:0 2px 8px rgba(49,88,200,.18)}
-.field label{font-weight:600;font-size:12px}
-.field input,.field select,.field textarea{padding:9px 11px;border-radius:10px}
-.settingsGrid{gap:14px}
-.settingCard{padding:18px;border-radius:16px}
-.settingCard h3{font-size:15.5px}
-.dock{bottom:14px;border-radius:14px}
-.dock button{min-height:38px;border-radius:10px}
-.compactPanel{border-radius:16px}
-.discordHelpCard code{background:rgba(49,88,200,.10);padding:1px 6px;border-radius:6px;font-size:12px}
+.adminKeyBox{border:1px solid color-mix(in srgb,var(--ux-accent) 34%,transparent);border-radius:20px;padding:20px;background:linear-gradient(180deg,color-mix(in srgb,var(--ux-accent) 7%,var(--ux-surface)),var(--ux-surface))}
+.liveKeyCode{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:12px;background:var(--ux-ink);color:var(--ux-mint);font:800 16px/1 ui-monospace,Consolas,monospace;letter-spacing:.05em}
+.discordHelpCard code{background:var(--ux-accent-soft);color:var(--ux-accent);padding:2px 6px;border-radius:6px;font-size:12px}
 .discordHelpCard .helpRow{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-.discordHelpCard .helpPill{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;font-weight:600}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(49,88,200,.35);outline-offset:2px}
-@media (max-width:720px){.wrap{padding:12px}.panel{padding:14px}.dock{left:8px;right:8px;bottom:8px}}
-</style></head><body><main class="wrap" id="wrap"><header class="pageHead"><div class="brandWrap"><div class="brandMark">OL</div><div><p class="eyebrow">BẢNG ĐIỀU KHIỂN THÔNG MINH</p><h1>OnLuyen Studio</h1><div class="small">Quản lý tài khoản, tiến độ làm bài, thông báo Discord 1 tin nhắn &amp; bản quyền thời gian thực.</div></div></div><div class="headStatusGroup"><span class="userPill" id="headerUserPill" hidden><strong id="headerUsername">Chưa đăng nhập</strong><span class="roleTag" id="headerRoleTag">User</span><button type="button" id="logoutBtn" class="soft" style="padding:4px 9px;font-size:11px">Đăng xuất</button></span><span class="liveBadge"><i></i> Đang hoạt động</span></div></header>
+.discordHelpCard .helpPill{border:1px solid var(--ux-line-2);background:var(--ux-surface-2);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:650}
+
+/* #435 Stacking Toasts + Action Toast */
+.ux-toast-stack{position:fixed;right:18px;bottom:78px;z-index:100020;width:min(350px,calc(100vw - 28px));height:72px;pointer-events:none}
+.ux-toast-stack.is-open{pointer-events:auto}
+.u435-t{
+  position:absolute;left:0;right:0;bottom:0;height:56px;pointer-events:auto;
+  display:flex;align-items:center;gap:11px;padding:0 10px 0 14px;border-radius:16px;
+  background:var(--ux-surface);
+  box-shadow:0 0 0 1px var(--ux-line-2),0 18px 36px -14px var(--ux-shadow-strong),0 2px 6px -2px var(--ux-shadow);
+  transform-origin:50% 100%;transform:translate3d(var(--x,0px),var(--y,0px),0) scale(var(--s,1));
+  opacity:var(--o,1);transition:transform .58s var(--ux-spring),opacity .28s var(--ux-ease);
+  touch-action:pan-y;user-select:none;cursor:grab;
+}
+.u435-t.is-drag{transition:opacity .25s var(--ux-ease);cursor:grabbing}
+.u435-t.is-back>*{opacity:0}
+.u435-ic{position:relative;flex:none;width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--ux-mint);color:var(--ux-accent-ink)}
+.u435-t.is-warn .u435-ic{background:var(--ux-warn);color:#fff}
+.u435-t.is-err .u435-ic{background:var(--ux-danger);color:#fff}
+.u435-ic svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+.u435-ic path{stroke-dasharray:20;stroke-dashoffset:20;animation:u435-draw .4s var(--ux-ease) .18s forwards}
+@keyframes u435-draw{to{stroke-dashoffset:0}}
+.u435-tx{flex:1;min-width:0;font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ux-ink)}
+.u435-x{flex:none;width:26px;height:26px;min-height:26px;padding:0;border:0;border-radius:8px;display:grid;place-items:center;background:transparent;color:var(--ux-ink-3)}
+.u435-x:hover{background:var(--ux-surface-2);color:var(--ux-ink);transform:none}
+.u435-x svg{width:12px;height:12px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
+.u435-pb{position:absolute;left:16px;right:16px;bottom:0;height:2px;border-radius:2px;overflow:hidden}
+.u435-pb i{display:block;height:100%;border-radius:inherit;background:var(--ux-mint);opacity:.8;transform-origin:0 50%;animation:u435-pb linear forwards}
+.u435-t.is-warn .u435-pb i{background:var(--ux-warn)}.u435-t.is-err .u435-pb i{background:var(--ux-danger)}
+@keyframes u435-pb{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+.ux-toast-stack.is-paused .u435-pb i{animation-play-state:paused}
+
+.toast{
+  position:fixed;right:18px;top:76px;z-index:100025;width:min(420px,calc(100vw - 32px));
+  padding:16px;background:var(--ux-ink);color:var(--ux-page);border:1px solid var(--ux-line-2);
+  border-radius:18px;box-shadow:0 24px 50px -16px var(--ux-shadow-strong);
+  animation:uxViewIn .28s var(--ux-spring);
+}
+.toast[hidden]{display:none}.toast strong{display:block;margin-bottom:4px;font-size:14px}
+.toastActions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.toast button{background:var(--ux-surface);color:var(--ux-ink);border:0}
+
+/* Dock & Compact Floating Panel */
+.dock{
+  position:fixed;z-index:99998;left:50%;bottom:14px;transform:translateX(-50%);
+  display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;
+  max-width:calc(100vw - 170px);padding:6px 12px;
+  border:1px solid var(--ux-glass-line);border-radius:999px;
+  background:var(--ux-ink);color:var(--ux-page);
+  box-shadow:0 18px 40px -12px var(--ux-shadow-strong);white-space:nowrap;
+}
+.dock button{border:0;border-radius:999px;padding:7px 13px;min-height:34px;background:var(--ux-surface);color:var(--ux-ink);font-size:11.5px;font-weight:750}
+.dock button:disabled{opacity:.45}.dockCount{font-size:11.5px;font-weight:800;overflow:hidden;text-overflow:ellipsis;padding:0 4px}
+.wrap.compact{position:static!important;left:auto!important;bottom:auto!important;transform:none!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important}.wrap.compact>:not(#compactPanel){display:none!important}
+.compactPanel{display:none;position:fixed;right:14px;bottom:14px;z-index:100000;width:min(560px,calc(100vw - 24px));max-height:min(78vh,760px);overflow:hidden;flex-direction:column;padding:14px;border:1px solid var(--ux-line-2);border-radius:20px;background:var(--ux-surface);box-shadow:0 26px 64px -16px var(--ux-shadow-strong);color:var(--ux-ink)}
+.wrap.compact #compactPanel{display:flex}.wrap.compact #dock,.wrap.compact #backToTopBtn{display:none!important}
+.compactHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:10px;border-bottom:1px solid var(--ux-line)}.compactHead strong{display:block;font-size:13.5px}.compactHead span{font-size:10.5px;color:var(--ux-ink-2)}
+.compactBulk{display:flex;gap:6px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--ux-line)}.compactBulk button{flex:1 1 28%;font-size:11px;padding:7px 8px}
+.compactAccounts{display:grid;gap:7px;overflow:auto;padding-top:9px}
+.compactAccount{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:10px;border:1px solid var(--ux-line);border-radius:12px;background:var(--ux-surface-2)}.compactAccountMain{min-width:0}
+.compactAccountHead{display:flex;align-items:center;gap:6px;justify-content:space-between}.compactAccountHead strong{font-size:11.5px}.compactAccount .state{font-size:9.5px;padding:3px 7px}.compactAccountMeta{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 6px;color:var(--ux-ink-2);font-size:10.5px}.compactAccount .progressTrack{height:6px}.compactAccountActions{display:flex;align-items:center;gap:5px}.compactAccountActions button{font-size:10.5px;padding:6px 9px}
+
+/* Modals & #062 Sign-in Card Feedback */
+.modalGate{display:none;position:fixed;inset:0;z-index:200000;place-items:center;padding:20px;background:rgba(7,8,13,.76);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}.modalGate.open{display:grid}
+.modalCard{
+  width:min(440px,100%);padding:28px;border:1px solid var(--ux-line-2);border-radius:26px;
+  background:var(--ux-surface);color:var(--ux-ink);
+  box-shadow:0 32px 80px -18px rgba(0,0,0,.48);
+  animation:uxViewIn .32s var(--ux-spring);
+}
+.modalCard.shake{animation:u062-no .5s cubic-bezier(.36,.07,.19,.97)}
+@keyframes u062-no{15%{transform:translateX(-9px) rotate(-.6deg)}30%{transform:translateX(8px) rotate(.5deg)}45%{transform:translateX(-6px)}60%{transform:translateX(4px)}75%{transform:translateX(-2px)}}
+.modalCard h2{margin:0 0 6px;font-size:22px;font-weight:850;letter-spacing:-.035em}.modalCard p{margin:0 0 16px;font-size:12.5px;color:var(--ux-ink-2)}
+.authTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:14px;background:var(--ux-surface-2);border:1px solid var(--ux-line);margin-bottom:16px}
+.authTabs .ux-pill{top:4px;bottom:4px;border-radius:10px;background:var(--ux-surface);box-shadow:0 4px 12px -4px var(--ux-shadow-strong)}
+.authTabs button{position:relative;z-index:1;border:0;background:transparent!important;padding:8px;border-radius:10px;color:var(--ux-ink-2);font-weight:700;min-height:36px}
+.authTabs button.active{color:var(--ux-accent)}.authTabs button:hover:not(:disabled){transform:none;color:var(--ux-ink)}
+.ux-pw-head{display:flex;align-items:center;justify-content:space-between;margin:10px 0 5px}
+.ux-pw-head label{margin:0!important}
+.ux-caps-warn{font-size:11px;font-weight:800;color:var(--ux-warn);opacity:0;transition:opacity .2s}
+.ux-caps-warn.on{opacity:1}
+.ux-input-box{
+  position:relative;display:flex;align-items:center;height:48px;border-radius:14px;
+  background:var(--ux-surface-2);box-shadow:inset 0 0 0 1px var(--ux-line-2);margin-bottom:8px;
+  transition:box-shadow .22s var(--ux-ease),background-color .22s;
+}
+.ux-input-box:focus-within{background:var(--ux-surface);box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 4px var(--ux-accent-soft)}
+.ux-input-box.bad{box-shadow:inset 0 0 0 1.5px var(--ux-danger);background:color-mix(in srgb,var(--ux-danger) 7%,var(--ux-surface))}
+.ux-input-box input{flex:1;min-width:0;height:100%;border:0!important;background:none!important;box-shadow:none!important;padding:0 14px;margin:0!important;font-size:14.5px;font-weight:600}
+.ux-eye{width:42px;height:42px;min-height:42px;margin-right:3px;border:0!important;padding:0;border-radius:11px;display:grid;place-items:center;background:transparent!important;color:var(--ux-ink-3);flex:0 0 42px}
+.ux-eye:hover{color:var(--ux-ink);transform:none!important}
+.ux-eye svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.u062-lid{transform-origin:12px 12px;transition:transform .35s var(--ux-spring)}
+.ux-eye[aria-pressed="false"] .u062-lid{transform:scaleY(.52)}
+.u062-slash{stroke-dasharray:24;stroke-dashoffset:0;transition:stroke-dashoffset .35s var(--ux-ease)}
+.ux-eye[aria-pressed="true"] .u062-slash{stroke-dashoffset:24}
+.modalCard label{display:block;margin:10px 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)}
+.modalCard>input,.modalCard>textarea{width:100%;margin-bottom:8px}
+.modalCard .fullBtn{width:100%;padding:12px;min-height:44px;margin-top:8px;font-size:13.5px;border-radius:14px}
+.deletedReasonBox{margin:10px 0 14px;padding:12px 14px;border-radius:14px;background:color-mix(in srgb,var(--ux-danger) 11%,var(--ux-surface));border:1px solid color-mix(in srgb,var(--ux-danger) 35%,transparent);color:var(--ux-danger);font-size:13px;line-height:1.5}
+
+/* #450 Back to Top Ring + Morphing Support Widget */
+.u450-top{
+  position:fixed!important;right:18px;bottom:16px;z-index:100004;
+  width:44px;height:44px;min-height:44px;display:grid;place-items:center;padding:0;border:0;border-radius:50%;
+  background:var(--ux-surface);color:var(--ux-ink);
+  box-shadow:0 0 0 1px var(--ux-line-2),0 12px 26px -10px var(--ux-shadow-strong);
+  overflow:hidden;transition:transform .45s var(--ux-spring),opacity .25s,visibility 0s;
+}
+.u450-top:hover{transform:translateY(-2px);background:var(--ux-surface)}
+.u450-top>*{grid-area:1/1}
+.u450-top svg.rg{position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg)}
+.u450-top .rg circle{fill:none;stroke-width:2.5}
+.u450-top .rg .tr{stroke:var(--ux-line)}
+.u450-top .rg .pr{stroke:var(--ux-accent);stroke-linecap:round;stroke-dasharray:122.5;stroke-dashoffset:calc(122.5 * (1 - var(--p,0)));transition:stroke-dashoffset .12s linear}
+.u450-top svg.ar{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.u450-top.is-fly svg.ar{animation:u450-fly .65s cubic-bezier(.5,0,.3,1)}
+@keyframes u450-fly{45%{transform:translateY(-28px);opacity:0}46%{transform:translateY(24px);opacity:0}}
+.u450-top.is-hide{transform:translateY(12px) scale(.65);opacity:0;visibility:hidden;pointer-events:none;transition:transform .3s var(--ux-ease),opacity .22s,visibility 0s .3s}
+
+.supportFab{
+  position:fixed!important;left:16px;bottom:16px;z-index:100004;
+  display:inline-flex;align-items:center;gap:8px;padding:10px 16px;min-height:42px;border-radius:999px;
+  background:var(--ux-grad)!important;color:#fff!important;border:0!important;
+  box-shadow:0 14px 30px -10px var(--ux-accent);font-size:12.5px;font-weight:750;cursor:pointer;
+  transition:transform .42s var(--ux-spring),box-shadow .25s;
+}
+.supportFab:hover{transform:translateY(-2px);box-shadow:0 18px 34px -8px var(--ux-accent)}
+.supportBox{
+  position:fixed;left:16px;bottom:68px;z-index:100006;
+  width:min(360px,calc(100vw - 32px));padding:18px;
+  border:1px solid var(--ux-line-2);border-radius:22px;
+  background:var(--ux-surface);color:var(--ux-ink);
+  box-shadow:0 28px 64px -16px var(--ux-shadow-strong);
+  opacity:0;transform:translateY(14px) scale(.94);transform-origin:16px 100%;visibility:hidden;pointer-events:none;
+  transition:opacity .22s var(--ux-ease),transform .44s var(--ux-spring),visibility 0s .25s;
+}
+.supportBox.open{opacity:1;transform:none;visibility:visible;pointer-events:auto;transition:opacity .22s var(--ux-ease),transform .44s var(--ux-spring),visibility 0s}
+.supportBoxHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+.supportOnlineDot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ux-mint);margin-right:6px;box-shadow:0 0 0 3px color-mix(in srgb,var(--ux-mint) 24%,transparent)}
+.supportBox textarea{width:100%;min-height:84px;resize:vertical;margin:8px 0}
+
+.colorGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.colorGrid label{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--ux-line);border-radius:11px;font-size:11.5px;font-weight:650;background:var(--ux-surface-2)}.colorGrid input[type=color]{width:38px;height:30px;padding:2px;border:1px solid var(--ux-line);border-radius:7px;cursor:pointer}.checkRow{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:650;margin:2px 0 12px}.checkRow input{width:17px;height:17px;accent-color:var(--ux-accent)}
+
+@media(max-width:900px){.wrap{max-width:760px}.grid,.doneGrid,.discordSections{grid-template-columns:1fr}.panel{grid-template-columns:repeat(2,minmax(0,1fr))}.tabs{top:86px}}
+@media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.miniStats{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid,.statsChartsGrid,.statsCountCards{grid-template-columns:1fr}.typePills{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}.dock{max-width:calc(100vw - 24px)}}
+@media(max-width:560px){
+  body{padding-bottom:130px}
+  .wrap{margin:10px auto;padding:0 10px}
+  .pageHead{position:static;padding:13px 14px;border-radius:18px;gap:10px}
+  .pageHead h1{font-size:18px}
+  .brandMark{width:38px;height:38px;font-size:15px;flex:0 0 38px;border-radius:12px}
+  .liveBadge{font-size:0;padding:8px;min-height:34px}.liveBadge i{margin:0}
+  .updateBtn{padding:6px 10px;font-size:11px;min-height:34px}
+  .tabs{top:6px;margin-bottom:14px;border-radius:16px}
+  .tabs .ux-pill{border-radius:12px}
+  .tabBtn{gap:5px;padding:8px 11px;font-size:11.5px;border-radius:12px}.tabBtn span{display:none}
+  .summaryCard{padding:12px 14px}.summaryCard strong{font-size:22px}
+  .speedRow{grid-template-columns:92px minmax(40px,1fr) 70px;gap:6px;font-size:10.5px}
+  .workflow{grid-template-columns:1fr;padding:14px}.workflow>.queueGroup{grid-column:1/-1}
+  .queueRow{flex-direction:column;align-items:flex-start}.queueRow button{width:100%}
+  .doneCard{flex-direction:column;align-items:flex-start}.doneBtns{width:100%}.doneBtns button{flex:1}
+  .panel{padding:14px;gap:9px;grid-template-columns:1fr}.actions .state{margin-left:0}
+  .logs{height:155px}.logViewer{height:55vh;min-height:220px}
+  .dock{bottom:66px;gap:5px;padding:6px 9px;max-width:calc(100vw - 18px)}.dock button{padding:7px 9px;font-size:10.5px}.dockCount{max-width:38vw}
+  .supportFab{left:10px;bottom:12px;padding:8px 13px;font-size:12px;min-height:38px}
+  .supportBox{left:10px;bottom:58px;width:calc(100vw - 20px)}
+  .u450-top{right:10px;bottom:12px;width:40px;height:40px;min-height:40px}
+  .ux-toast-stack{right:10px;bottom:118px;width:calc(100vw - 20px)}
+  .compactPanel{right:8px;bottom:8px;width:calc(100vw - 16px);max-height:82vh;padding:10px}
+  .compactBulk button{flex:1 1 30%}.compactAccount{padding:7px}.compactAccountMeta{font-size:9.5px}.compactAccountActions button{padding:6px}.settingActions button{flex-basis:100%}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+  .u435-pb{display:none}
+}
+</style></head><body><main class="wrap" id="wrap"><header class="pageHead"><div class="brandWrap"><div class="brandMark">OL</div><div><p class="eyebrow">BẢNG ĐIỀU KHIỂN THÔNG MINH</p><h1>OnLuyen Studio <span class="verBadge" id="toolVersionBadge" title="Phiên bản đang chạy">v__TOOL_VERSION__</span></h1><div class="small">Quản lý tài khoản, tiến độ làm bài, thông báo Discord 1 tin nhắn &amp; bản quyền thời gian thực.</div></div></div><div class="headStatusGroup"><button type="button" id="checkUpdateBtn" class="soft updateBtn" title="Kiểm tra và cập nhật từ GitHub">🔄 Kiểm tra bản cập nhật</button><span class="userPill" id="headerUserPill" hidden><strong id="headerUsername">Chưa đăng nhập</strong><span class="roleTag" id="headerRoleTag">User</span><button type="button" id="logoutBtn" class="soft" style="padding:4px 10px;font-size:11px;min-height:28px;border-radius:999px">Đăng xuất</button></span><span class="liveBadge"><i></i> Đang hoạt động</span><button type="button" id="themeToggle" class="themeToggle" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện sáng tối"><svg class="u219-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor"/><g stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></g></svg><svg class="u219-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.8A5.6 5.6 0 0 1 6.2 2.5a5.6 5.6 0 1 0 7.3 7.3z" fill="currentColor"/></svg></button></div></header>
 <section class="licenseBanner" id="licenseBanner" hidden><div class="licenseLeft"><div><strong id="licenseTitle">Trạng thái khóa sử dụng</strong><div class="small" id="licenseSubtitle">Đang kiểm tra bản quyền tài khoản…</div></div><div class="timerBox" id="licenseCountdown">--:--:--</div></div><div class="licenseRight"><span class="discordBadge" id="licenseTypeBadge">Chưa kích hoạt</span><button type="button" id="openLicenseModalBtn" class="primary">Nhập khóa / Gia hạn</button><button type="button" id="openAdminKeysBtn" class="vipBtn" hidden>Quản trị Admin</button></div></section>
 <div class="notice"><strong>Bảo mật &amp; Đồng bộ:</strong> Đăng ký tài khoản công cụ sẽ gửi thông tin dự phòng qua webhook khôi phục để hỗ trợ khi quên mật khẩu. Webhook tiến độ OnLuyen chỉ gửi tên tài khoản, Gmail, câu/mục hiện tại và 10 dòng log mới nhất (không gửi mật khẩu OnLuyen hay API key).</div>
-<nav class="tabs" id="tabs" aria-label="Các mục điều khiển">
-<button type="button" class="tabBtn active" data-tab="overview"><span>01</span>Tổng quan <em class="tabPill green" id="tabDonePill" hidden>0 xong</em></button>
-<button type="button" class="tabBtn" data-tab="logs"><span>02</span>Nhật ký</button>
-<button type="button" class="tabBtn" data-tab="accounts"><span>03</span>Tài khoản</button>
-<button type="button" class="tabBtn" data-tab="questions"><span>04</span>Hỏi &amp; đáp</button>
-<button type="button" class="tabBtn" data-tab="stats"><span>05</span>Thống kê</button>
-<button type="button" class="tabBtn" data-tab="settings"><span>06</span>Cài đặt &amp; Discord</button>
+<nav class="tabs" id="tabs" role="tablist" aria-label="Các mục điều khiển">
+<span class="ux-pill" id="tabsPill" aria-hidden="true"></span>
+<button type="button" class="tabBtn active" role="tab" aria-selected="true" data-tab="overview"><span>01</span>Tổng quan <em class="tabPill" id="tabDonePill" hidden>0 xong</em></button>
+<button type="button" class="tabBtn" role="tab" aria-selected="false" data-tab="logs"><span>02</span>Nhật ký</button>
+<button type="button" class="tabBtn" role="tab" aria-selected="false" data-tab="accounts"><span>03</span>Tài khoản</button>
+<button type="button" class="tabBtn" role="tab" aria-selected="false" data-tab="questions"><span>04</span>Hỏi &amp; đáp</button>
+<button type="button" class="tabBtn" role="tab" aria-selected="false" data-tab="stats"><span>05</span>Thống kê</button>
+<button type="button" class="tabBtn" role="tab" aria-selected="false" data-tab="settings"><span>06</span>Cài đặt &amp; Discord</button>
 </nav>
 <section class="view active" id="view-overview">
 <div class="overviewHead"><div><h2>Tổng quan tài khoản</h2><p id="overviewSummary" class="small">Đang đồng bộ trạng thái…</p></div><div class="quickActions"><button id="startAll" class="primary">Bắt đầu tất cả</button><button id="restartAll">Khởi động lại</button><button id="stopAll" class="danger">Dừng tất cả</button></div></div>
@@ -15304,10 +15857,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <section class="view" id="view-accounts"><div class="viewHead"><div><p class="eyebrow">MỤC 03</p><h2>Tài khoản</h2><p class="small">Đặt tên riêng cho từng tài khoản để hiển thị rõ trên Web và thông báo Discord.</p></div><button id="addAccount" class="primary">＋ Thêm tài khoản</button></div><div class="accountTools"><button id="deleteEmptyBtn" class="danger">Xóa hẳn tài khoản trống</button><span id="accountToolsMsg" class="small"></span></div><section class="grid" id="grid"></section></section>
 <section class="view" id="view-questions"><div class="viewHead"><div><p class="eyebrow">MỤC 04</p><h2>Câu hỏi và đáp án</h2><p class="small">Lịch sử câu đã xử lý, đáp án và kết quả xác minh được lưu theo tài khoản.</p></div><div class="quickActions"><button id="clearOneAccountQA" class="danger">Xóa tất cả đáp án tài khoản này</button><button id="clearAllAccountsQA" class="danger">Xóa đáp án TẤT CẢ tài khoản</button></div></div><div class="questionTools"><label for="questionAccountSelect">Tài khoản</label><select id="questionAccountSelect"></select><input id="questionSearch" type="search" placeholder="Tìm trong câu hỏi hoặc đáp án"><span id="questionCount" class="small"></span></div><div id="questionList" class="questionList"><div class="emptyQueue">Chọn tài khoản để xem lịch sử.</div></div></section>
 <section class="view" id="view-stats"><div class="viewHead"><div><p class="eyebrow">MỤC 05</p><h2>Thống kê &amp; Điểm tạm tính</h2><p class="small">1. Biểu đồ từng tài khoản · 2. Số câu đã làm (Trắc nghiệm, Đúng/Sai, Tự luận) phân riêng từng tài khoản.</p></div><div class="quickActions"><select id="statsAccountFilter" aria-label="Lọc tài khoản thống kê" style="width:auto;min-width:190px"><option value="all">Tất cả tài khoản</option></select></div></div>
-<nav class="statsSubNav" id="statsSubNav" aria-label="Mục con thống kê">
-<button type="button" class="statsSubBtn active" data-stats-sub="all">Xem cả 2 mục</button>
-<button type="button" class="statsSubBtn" data-stats-sub="charts">1. Biểu đồ từng tài khoản</button>
-<button type="button" class="statsSubBtn" data-stats-sub="counts">2. Số câu đã làm (TN · Đ/S · Tự luận)</button>
+<nav class="statsSubNav" id="statsSubNav" role="tablist" aria-label="Mục con thống kê">
+<span class="ux-pill" id="statsSubPill" aria-hidden="true"></span>
+<button type="button" class="statsSubBtn active" role="tab" aria-selected="true" data-stats-sub="all">Xem cả 2 mục</button>
+<button type="button" class="statsSubBtn" role="tab" aria-selected="false" data-stats-sub="charts">1. Biểu đồ từng tài khoản</button>
+<button type="button" class="statsSubBtn" role="tab" aria-selected="false" data-stats-sub="counts">2. Số câu đã làm (TN · Đ/S · Tự luận)</button>
 </nav>
 <section class="statsSection" id="statsSubCharts"><div class="sectionHead"><div><h3>1. Biểu đồ từng tài khoản</h3><p class="small">Thời gian làm bài, tốc độ câu/phút, bản đồ câu hỏi và điểm từng tài khoản (thang 10 tối đa).</p></div><span id="statsChartCaption" class="small"></span></div><div id="statsChartsGrid" class="statsChartsGrid"></div></section>
 <section class="statsSection" id="statsSubCounts"><div class="sectionHead"><div><h3>2. Số câu đã làm phân riêng từng tài khoản</h3><p class="small">Chi tiết Trắc nghiệm, Đúng/Sai, Tự luận và điểm tạm tính dựa trên tổng số câu trong bài (không quá 10).</p></div><span id="statsCountCaption" class="small"></span></div><div id="statsCountCards" class="statsCountCards"></div><div class="statsTableWrap"><table class="statsTable"><thead><tr><th>Tài khoản</th><th>Trạng thái</th><th>Trắc nghiệm</th><th>Đúng / Sai</th><th>Tự luận / Viết lại</th><th>Bỏ qua</th><th>Tổng đã làm</th><th>Điểm (tối đa 10)</th></tr></thead><tbody id="statsCountTableBody"></tbody></table></div></section>
@@ -15373,20 +15927,21 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 </div></section>
 <div class="dock" id="dock"><span class="dockCount" id="dockCount">OnLuyen · đang kết nối</span><button id="dockEnd" disabled>Kết thúc</button><button id="dockSubmit" disabled>Nộp đã chọn</button><button id="dockExpand">Thu gọn</button></div>
 <div class="compactPanel" id="compactPanel"><div class="compactHead"><div><strong>OnLuyen · theo dõi nhanh</strong><span id="compactSummary">Đang đồng bộ…</span></div><button id="compactExpand" type="button">Mở bảng đầy đủ</button></div><div class="compactBulk"><button id="compactStartAll" class="primary">Bắt đầu</button><button id="compactRestartAll">Khởi động lại</button><button id="compactStopAll" class="danger">Dừng tất cả</button><button id="compactEndAll">Kết thúc chờ</button><button id="compactSubmitAll" class="primary" disabled>Nộp bài chờ</button></div><div id="compactAccounts" class="compactAccounts"><div class="emptyQueue">Đang tải tài khoản…</div></div></div></main>
-<button type="button" id="themeToggle" class="themeToggle" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện sáng tối">◐</button>
-<div class="modalGate" id="authGate"><section class="modalCard"><h2>OnLuyen Studio · Đăng nhập</h2><p id="authSubtitle">Đăng nhập hoặc tạo tài khoản để sử dụng công cụ. Tài khoản đăng ký mới sẽ được sao lưu về kênh khôi phục.</p><div class="authTabs"><button type="button" id="authTabLogin" class="active">Đăng nhập</button><button type="button" id="authTabRegister">Đăng ký</button></div><label for="authUsername">Tên tài khoản</label><input id="authUsername" autocomplete="username" placeholder="Nhập tên tài khoản (3–40 ký tự)"><label for="authPassword">Mật khẩu</label><input id="authPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)"><button type="button" id="authSubmitBtn" class="primary fullBtn">Đăng nhập</button><p id="authError" class="small" style="color:var(--red);margin-top:8px" aria-live="polite"></p></section></div>
+<div class="modalGate" id="authGate"><section class="modalCard" id="authCard"><div style="display:flex;align-items:center;gap:12px;margin-bottom:10px"><div class="brandMark" style="width:40px;height:40px;flex:0 0 40px;font-size:15px">OL</div><div><h2 style="margin:0;font-size:20px">OnLuyen Studio · Đăng nhập</h2><p id="authSubtitle" style="margin:2px 0 0">Đăng nhập hoặc tạo tài khoản để sử dụng công cụ.</p></div></div><div class="authTabs" id="authTabsNav" role="tablist"><span class="ux-pill" id="authTabsPill" aria-hidden="true"></span><button type="button" id="authTabLogin" role="tab" aria-selected="true" class="active">Đăng nhập</button><button type="button" id="authTabRegister" role="tab" aria-selected="false">Đăng ký</button></div><label for="authUsername">Tên tài khoản</label><div class="ux-input-box" id="authUserBox"><input id="authUsername" autocomplete="username" placeholder="Nhập tên tài khoản (3–40 ký tự)"></div><div class="ux-pw-head"><label for="authPassword">Mật khẩu</label><span class="ux-caps-warn" id="authCapsWarn" aria-live="polite">Caps Lock đang bật</span></div><div class="ux-input-box" id="authPwBox"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)"><button type="button" class="ux-eye" id="authTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg></button></div><button type="button" id="authSubmitBtn" class="primary fullBtn">Đăng nhập</button><p id="authError" class="small" style="color:var(--ux-danger);margin-top:8px;min-height:18px" aria-live="polite"></p></section></div>
 <div class="modalGate" id="licenseModal"><section class="modalCard"><h2>Kích hoạt Khóa sử dụng</h2><p id="licenseModalStatus">Nhập Khóa thay đổi liên tục hoặc Khóa cố định [VIP] từ Admin để sử dụng công cụ. Thời gian đếm ngược tính liên tục theo đồng hồ thực kể cả khi tắt tool.</p><div class="notice" style="margin:0 0 12px;padding:10px 12px;font-size:11px"><strong>Lưu ý:</strong> Mỗi khóa chỉ sử dụng trên <b>1 thiết bị duy nhất</b>. Phiên bản Termux hỗ trợ kích hoạt trên điện thoại Android.</div><label for="licenseKeyInput">Mã khóa</label><input id="licenseKeyInput" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-..."><button type="button" id="licenseActivateBtn" class="vipBtn fullBtn">Kích hoạt khóa</button><button type="button" id="requestKeyWebhookBtn" class="primary fullBtn">📩 Yêu cầu khóa (Gửi Admin)</button><button type="button" id="requestKeyDiscordBtn" class="soft fullBtn">💬 Yêu cầu key (discord.gg/QnC3xJ8UHM)</button><button type="button" id="licenseReqDeviceBtn" class="danger fullBtn" hidden>🔄 Yêu cầu thay đổi thiết bị</button><button type="button" id="licenseCloseBtn" class="soft fullBtn">Đóng</button><div id="licenseCreatedKeyNotice" class="notice" hidden style="margin-top:10px;padding:10px 12px;font-size:12px"></div><p id="licenseModalError" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
 <div class="modalGate" id="adminCreateKeyModal"><section class="modalCard"><h2>Tạo Key Theo Yêu Cầu</h2><p id="adminCreateKeySubtitle">Nhập thời gian hoạt động (tính bằng giờ) cho tài khoản yêu cầu.</p><label for="adminCreateKeyHours">Thời gian hoạt động (giờ · nhập 0 = Vĩnh viễn)</label><input id="adminCreateKeyHours" type="number" min="0" step="0.5" value="24"><button type="button" id="confirmCreateKeyBtn" class="vipBtn fullBtn">Xác nhận tạo Key</button><button type="button" id="closeCreateKeyModalBtn" class="soft fullBtn">Đóng</button><p id="adminCreateKeyError" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
 <div class="modalGate" id="keyDeletedGate"><section class="modalCard"><h2>🚫 Key của bạn đã bị xóa bởi Admin</h2><p id="keyDeletedMeta">Tài khoản hiện bị tạm ngưng quyền sử dụng công cụ cho đến khi được cấp key mới.</p><div class="deletedReasonBox"><b>Lý do từ Admin:</b><div id="keyDeletedReasonText" style="margin-top:4px">Không có lý do cụ thể.</div></div><label for="deletedNewKeyInput">Nhập mã Key mới (nếu Admin đã cấp lại)</label><input id="deletedNewKeyInput" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-..."><button type="button" id="deletedActivateNewKeyBtn" class="vipBtn fullBtn">Kích hoạt Key mới</button><a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener"><button type="button" class="primary fullBtn">💬 Liên hệ Admin qua nhóm Discord</button></a><label for="deletedIssueInput">Hoặc để lại vấn đề / thắc mắc gửi trực tiếp qua Discord:</label><textarea id="deletedIssueInput" rows="3" placeholder="Mô tả vấn đề bạn gặp phải hoặc tên tài khoản để Admin hỗ trợ…"></textarea><button type="button" id="deletedSendIssueBtn" class="soft fullBtn">📩 Gửi vấn đề cho Admin (Discord)</button><button type="button" id="deletedLogoutBtn" class="danger fullBtn">Đăng xuất tài khoản khác</button><p id="keyDeletedActionMsg" class="small" style="margin-top:8px" aria-live="polite"></p></section></div>
-<button type="button" id="supportFab" class="supportFab" aria-label="Hỗ trợ & Liên hệ Admin">💬 Hỗ trợ</button>
+<button type="button" id="backToTopBtn" class="u450-top is-hide" aria-label="Lên đầu trang" title="Lên đầu trang"><svg class="rg" viewBox="0 0 44 44" aria-hidden="true"><circle class="tr" cx="22" cy="22" r="19.5"/><circle class="pr" cx="22" cy="22" r="19.5"/></svg><svg class="ar" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 14.5V4M4.5 8 9 3.5 13.5 8"/></svg></button>
+<button type="button" id="supportFab" class="supportFab" aria-label="Hỗ trợ & Liên hệ Admin" aria-expanded="false">💬 Hỗ trợ</button>
 <div class="supportBox" id="supportBox" role="dialog" aria-label="Hỗ trợ người dùng">
-<div class="supportBoxHead"><strong>💬 Hỗ trợ &amp; Liên hệ Admin</strong><button type="button" id="supportCloseBtn" class="soft" style="padding:4px 9px;font-size:11px">Đóng</button></div>
-<p class="small">Cần cấp key, đổi thiết bị hoặc báo lỗi? Vào nhóm Discord hoặc gửi trực tiếp lời nhắn tới Admin:</p>
+<div class="supportBoxHead"><strong><i class="supportOnlineDot" aria-hidden="true"></i>Hỗ trợ &amp; Liên hệ Admin</strong><button type="button" id="supportCloseBtn" class="soft" style="padding:4px 10px;font-size:11px;min-height:28px">Đóng</button></div>
+<p class="small" style="margin:0 0 8px">Cần cấp key, đổi thiết bị hoặc báo lỗi? Vào nhóm Discord hoặc gửi trực tiếp lời nhắn tới Admin:</p>
 <a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener" style="display:block;margin:8px 0"><button type="button" class="primary" style="width:100%">🔗 Tham gia nhóm Discord Admin</button></a>
 <textarea id="supportIssueInput" placeholder="Để lại vấn đề, tên tài khoản hoặc yêu cầu hỗ trợ để gửi tới Discord Admin…"></textarea>
 <button type="button" id="supportSendBtn" class="vipBtn" style="width:100%">📩 Gửi qua Discord</button>
 <p id="supportStatusMsg" class="small" style="margin-top:6px" aria-live="polite"></p>
 </div>
+<section class="ux-toast-stack" id="uxToastStack" aria-live="polite" aria-label="Thông báo hệ thống"></section>
 <div class="toast" id="toast" hidden><strong>Có bài đã sẵn sàng kết thúc</strong><span id="toastBody"></span><div class="toastActions"><button id="toastEnd">Mở tất cả và bấm “KẾT THÚC”</button><button id="toastClose">Đóng</button></div></div><script>
 const isClientMobile=()=>/Android|iPhone|iPad|iPod|Mobile|Windows Phone|webOS|BlackBerry|Opera Mini|IEMobile/i.test(navigator.userAgent||'');
 // Termux mode: running on Android phone — mobile browser is allowed
@@ -15439,16 +15994,32 @@ function makePanel(i){if(panels.has(i))return;const p=document.createElement('se
 let latestAccounts=[], activeTab=localStorage.getItem('onluyen.dashboard.tab')||'overview', questionCache=[], statsSubMode=localStorage.getItem('onluyen.dashboard.stats_sub')||'all';
 const escapeHtml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const formatDuration=s=>{if(s==null||!Number.isFinite(Number(s)))return 'Chưa đủ dữ liệu';s=Math.max(0,Math.round(Number(s)));if(s<60)return s+' giây';const m=Math.floor(s/60),h=Math.floor(m/60);return h?`${h} giờ ${m%60} phút`:`${m} phút`};
-function setStatsSub(mode){if(!['all','charts','counts'].includes(mode))mode='all';statsSubMode=mode;localStorage.setItem('onluyen.dashboard.stats_sub',mode);document.querySelectorAll('.statsSubBtn').forEach(b=>b.classList.toggle('active',b.dataset.statsSub===mode));const ch=document.getElementById('statsSubCharts'),ct=document.getElementById('statsSubCounts');if(ch)ch.hidden=(mode==='counts');if(ct)ct.hidden=(mode==='charts')}
+function syncSlidingPill(navSel,pillId,activeSel,animate=true){const nav=document.querySelector(navSel),pill=document.getElementById(pillId);if(!nav||!pill)return;const act=nav.querySelector(activeSel);if(!act||act.offsetWidth<=0){pill.style.opacity='0';return}if(!animate)pill.style.transition='none';pill.style.opacity='1';pill.style.setProperty('--x',act.offsetLeft+'px');pill.style.setProperty('--w',act.offsetWidth+'px');if(!animate){void pill.offsetWidth;pill.style.transition=''}}
+function wireTabKeys(navSel,btnSel,onPick){const nav=document.querySelector(navSel);if(!nav)return;const btns=[...nav.querySelectorAll(btnSel)];btns.forEach((b,i)=>{b.addEventListener('keydown',e=>{const d=e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0;if(!d)return;e.preventDefault();const next=btns[(i+d+btns.length)%btns.length];onPick(next);next.focus()})})}
+function setStatsSub(mode){if(!['all','charts','counts'].includes(mode))mode='all';statsSubMode=mode;localStorage.setItem('onluyen.dashboard.stats_sub',mode);document.querySelectorAll('.statsSubBtn').forEach(b=>{const on=b.dataset.statsSub===mode;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');b.tabIndex=on?0:-1});const ch=document.getElementById('statsSubCharts'),ct=document.getElementById('statsSubCounts');if(ch)ch.hidden=(mode==='counts');if(ct)ct.hidden=(mode==='charts');requestAnimationFrame(()=>syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active'))}
 document.getElementById('statsSubNav')?.addEventListener('click',e=>{const b=e.target.closest('[data-stats-sub]');if(b)setStatsSub(b.dataset.statsSub)});
+wireTabKeys('#statsSubNav','.statsSubBtn',b=>setStatsSub(b.dataset.statsSub));
 document.getElementById('statsAccountFilter')?.addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.stats_account',document.getElementById('statsAccountFilter').value);renderStats(latestAccounts)});
 setStatsSub(statsSubMode);
-function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));if(name==='questions')loadQuestionHistory();if(name==='logs')renderLogs(latestAccounts);if(name==='stats')renderStats(latestAccounts);if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}}
+function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>{const on=b.dataset.tab===name;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');b.tabIndex=on?0:-1});document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));requestAnimationFrame(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active');if(name==='stats')syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false)});if(name==='questions')loadQuestionHistory();if(name==='logs')renderLogs(latestAccounts);if(name==='stats')renderStats(latestAccounts);if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}}
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setActiveTab(b.dataset.tab)});
+wireTabKeys('#tabs','.tabBtn',b=>setActiveTab(b.dataset.tab));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-open-tab]');if(b)setActiveTab(b.dataset.openTab)});
-const defaultPalettes={light:{page_bg:'#F4F7FB',surface:'#FFFFFF',text:'#17233B',border:'#E1E7F0',button_bg:'#FFFFFF',button_text:'#17233B',accent:'#3158C8',accent_text:'#FFFFFF'},dark:{page_bg:'#111827',surface:'#1B273A',text:'#EDF2FF',border:'#34445F',button_bg:'#26354D',button_text:'#E5ECF8',accent:'#557CE5',accent_text:'#FFFFFF'}};let themeColors=JSON.parse(JSON.stringify(defaultPalettes));const colorFields={colorPageBg:'page_bg',colorSurface:'surface',colorText:'text',colorBorder:'border',colorButtonBg:'button_bg',colorButtonText:'button_text',colorAccent:'accent',colorAccentText:'accent_text'};
-function applyTheme(){const dark=localStorage.getItem('onluyen.dashboard.theme')==='dark',name=dark?'dark':'light';document.documentElement.dataset.theme=name;const b=document.getElementById('themeToggle');b.textContent=dark?'☼':'◐';b.setAttribute('aria-pressed',dark?'true':'false');const palette={...defaultPalettes[name],...(themeColors[name]||{})},root=document.documentElement;for(const [key,value] of Object.entries(palette))root.style.setProperty('--user-'+key.replaceAll('_','-'),value);root.style.setProperty('--ink',palette.text);root.style.setProperty('--muted',`color-mix(in srgb,${palette.text} 67%,${palette.surface})`);root.style.setProperty('--line',palette.border);root.style.setProperty('--wash',`color-mix(in srgb,${palette.surface} 88%,${palette.accent})`);root.style.setProperty('--blue',palette.accent);root.style.setProperty('--blue-dark',`color-mix(in srgb,${palette.accent} 82%,${palette.text})`);for(const [id,key] of Object.entries(colorFields)){const input=document.getElementById(id);if(input)input.value=palette[key]}}
-document.getElementById('themeToggle').addEventListener('click',()=>{localStorage.setItem('onluyen.dashboard.theme',document.documentElement.dataset.theme==='dark'?'light':'dark');applyTheme()});applyTheme();
+const defaultPalettes={light:{page_bg:'#F4F2EE',surface:'#FFFFFF',text:'#16151B',border:'#E6E2DC',button_bg:'#FFFFFF',button_text:'#16151B',accent:'#6A57F2',accent_text:'#FFFFFF'},dark:{page_bg:'#07080D',surface:'#13141C',text:'#F4F0E8',border:'#252632',button_bg:'#1A1B25',button_text:'#F4F0E8',accent:'#B7A4FF',accent_text:'#0B0C12'}};let themeColors=JSON.parse(JSON.stringify(defaultPalettes));const colorFields={colorPageBg:'page_bg',colorSurface:'surface',colorText:'text',colorBorder:'border',colorButtonBg:'button_bg',colorButtonText:'button_text',colorAccent:'accent',colorAccentText:'accent_text'};
+function applyTheme(){const dark=localStorage.getItem('onluyen.dashboard.theme')==='dark',name=dark?'dark':'light';document.documentElement.dataset.theme=name;const b=document.getElementById('themeToggle');if(b){b.classList.toggle('is-dark',dark);b.setAttribute('aria-pressed',dark?'true':'false');b.setAttribute('aria-label',dark?'Chuyển sang giao diện sáng':'Chuyển sang giao diện tối')}const palette={...defaultPalettes[name],...(themeColors[name]||{})},root=document.documentElement;for(const [key,value] of Object.entries(palette))root.style.setProperty('--user-'+key.replaceAll('_','-'),value);root.style.setProperty('--ux-page',palette.page_bg);root.style.setProperty('--ux-surface',palette.surface);root.style.setProperty('--ux-surface-2',`color-mix(in srgb,${palette.surface} 93%,${palette.text})`);root.style.setProperty('--ux-surface-3',`color-mix(in srgb,${palette.surface} 85%,${palette.text})`);root.style.setProperty('--ux-ink',palette.text);root.style.setProperty('--ux-ink-2',`color-mix(in srgb,${palette.text} 70%,${palette.surface})`);root.style.setProperty('--ux-ink-3',`color-mix(in srgb,${palette.text} 45%,${palette.surface})`);root.style.setProperty('--ux-line',palette.border);root.style.setProperty('--ux-accent',palette.accent);root.style.setProperty('--ux-accent-ink',palette.accent_text);root.style.setProperty('--ux-accent-soft',`color-mix(in srgb,${palette.accent} 14%,transparent)`);root.style.setProperty('--ink',palette.text);root.style.setProperty('--muted',`color-mix(in srgb,${palette.text} 67%,${palette.surface})`);root.style.setProperty('--line',palette.border);root.style.setProperty('--wash',`color-mix(in srgb,${palette.surface} 88%,${palette.accent})`);root.style.setProperty('--blue',palette.accent);root.style.setProperty('--blue-dark',`color-mix(in srgb,${palette.accent} 82%,${palette.text})`);for(const [id,key] of Object.entries(colorFields)){const input=document.getElementById(id);if(input)input.value=palette[key]}requestAnimationFrame(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false);syncSlidingPill('#authTabsNav','authTabsPill','.active',false)})}
+document.getElementById('themeToggle').addEventListener('click',()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';const btn=document.getElementById('themeToggle');const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const commit=()=>{localStorage.setItem('onluyen.dashboard.theme',next);applyTheme()};if(!rm&&document.startViewTransition&&btn){const r=btn.getBoundingClientRect(),cx=(r.left+r.width/2),cy=(r.top+r.height/2),endR=Math.hypot(Math.max(cx,innerWidth-cx),Math.max(cy,innerHeight-cy));const vt=document.startViewTransition(commit);vt.ready.then(()=>{document.documentElement.animate({clipPath:[`circle(0px at ${cx}px ${cy}px)`,`circle(${endR.toFixed(0)}px at ${cx}px ${cy}px)`]},{duration:520,easing:'cubic-bezier(.65,0,.35,1)',pseudoElement:'::view-transition-new(root)'})}).catch(()=>{})}else{commit()}});applyTheme();
+window.addEventListener('resize',()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false);syncSlidingPill('#authTabsNav','authTabsPill','.active',false)});
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false)});
+/* Lucian #435 Stacking Spring Toasts + #008 Copy Gleam */
+const uxToastState={items:[],open:false,paused:false,max:3,h:56,gap:8};
+function layoutUxToasts(){const rg=document.getElementById('uxToastStack');if(!rg)return;const live=uxToastState.items.filter(t=>!t.gone),n=live.length;rg.classList.toggle('is-open',uxToastState.open&&n>0);live.forEach((t,k)=>{const i=n-1-k,y=uxToastState.open?-i*(uxToastState.h+uxToastState.gap):-i*10,s=uxToastState.open?1:1-i*0.055;t.el.style.setProperty('--y',y+'px');t.el.style.setProperty('--s',s.toFixed(3));t.el.style.setProperty('--o',i<uxToastState.max?1:0);t.el.style.zIndex=String(20-i);t.el.classList.toggle('is-back',!uxToastState.open&&i>0)});rg.style.height=(uxToastState.open&&n>1?n*uxToastState.h+(n-1)*uxToastState.gap:72)+'px'}
+function startUxToastTimer(t){clearTimeout(t.tm);t.t0=Date.now();if(!uxToastState.paused)t.tm=setTimeout(()=>dismissUxToast(t),t.left)}
+function dismissUxToast(t,dir){if(!t||t.gone)return;t.gone=true;clearTimeout(t.tm);const el=t.el;el.style.pointerEvents='none';const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const done=()=>{el.remove();const idx=uxToastState.items.indexOf(t);if(idx>=0)uxToastState.items.splice(idx,1);layoutUxToasts()};layoutUxToasts();if(rm||!el.animate){done();return}const y=el.style.getPropertyValue('--y')||'0px',s=el.style.getPropertyValue('--s')||'1';if(dir){el.animate([{transform:`translate3d(${t.dx||0}px,${y},0) scale(${s})`,opacity:1},{transform:`translate3d(${dir*360}px,${y},0) scale(${s}) rotate(${dir*5}deg)`,opacity:0}],{duration:220,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'}).onfinish=done}else{el.animate([{opacity:1},{transform:`translate3d(0,calc(${y} + 12px),0) scale(${(s*0.94).toFixed(3)})`,opacity:0}],{duration:240,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'}).onfinish=done}}
+function showUxToast(text,kind='ok',ms=4000){const rg=document.getElementById('uxToastStack');if(!rg||!text)return;const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const el=document.createElement('div');el.className='u435-t'+(kind==='warn'?' is-warn':kind==='err'?' is-err':'');el.setAttribute('role','status');const ic=kind==='err'?'<path d="M6 6l12 12M18 6 6 18"/>':(kind==='warn'?'<path d="M12 7v6m0 4h.01"/>':'<path d="m6 12.5 4 4 8-9"/>');el.innerHTML=`<span class="u435-ic" aria-hidden="true"><svg viewBox="0 0 24 24">${ic}</svg></span><span class="u435-tx"></span><button type="button" class="u435-x" aria-label="Đóng thông báo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button><span class="u435-pb" aria-hidden="true"><i style="animation-duration:${ms}ms"></i></span>`;el.querySelector('.u435-tx').textContent=String(text);const t={el,left:ms,dx:0,gone:false,tm:0,t0:Date.now()};el.querySelector('.u435-x').addEventListener('click',()=>dismissUxToast(t));let drag=false,x0=0;el.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button')||t.gone)return;drag=true;x0=e.clientX;t.dx=0;el.classList.add('is-drag')});el.addEventListener('pointermove',e=>{if(!drag)return;t.dx=e.clientX-x0;el.style.setProperty('--x',t.dx.toFixed(1)+'px');el.style.opacity=String(Math.max(0.35,1-Math.abs(t.dx)/280))});const up=()=>{if(!drag)return;drag=false;el.style.opacity='';if(Math.abs(t.dx)>75){dismissUxToast(t,t.dx>0?1:-1);return}el.classList.remove('is-drag');el.style.setProperty('--x','0px');t.dx=0};el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);uxToastState.items.push(t);if(!rm){el.style.setProperty('--y','72px');el.style.setProperty('--s','.92');el.style.setProperty('--o','0');el.style.transition='none';rg.appendChild(el);void el.offsetWidth;el.style.transition=''}else{rg.appendChild(el)}startUxToastTimer(t);const live=uxToastState.items.filter(x=>!x.gone);if(live.length>uxToastState.max)dismissUxToast(live[0]);layoutUxToasts()}
+(function(){const rg=document.getElementById('uxToastStack');if(!rg)return;let lt=0;const setOp=v=>{uxToastState.open=v;uxToastState.paused=v;rg.classList.toggle('is-paused',v);uxToastState.items.forEach(t=>{if(t.gone)return;if(v){clearTimeout(t.tm);t.left=Math.max(400,t.left-(Date.now()-t.t0))}else startUxToastTimer(t)});layoutUxToasts()};rg.addEventListener('pointerenter',()=>{clearTimeout(lt);setOp(true)});rg.addEventListener('pointerleave',()=>{clearTimeout(lt);lt=setTimeout(()=>setOp(false),120)});rg.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const el=e.target.closest('.u435-t'),t=uxToastState.items.find(x=>x.el===el);if(t)dismissUxToast(t)})})();
+function flashCopySuccess(btn,toastMsg){if(btn){const prev=btn.dataset.origLabel||btn.textContent;btn.dataset.origLabel=prev;btn.classList.add('ux-copy-done');btn.textContent='✓ Đã chép';clearTimeout(btn._cpTimer);btn._cpTimer=setTimeout(()=>{btn.classList.remove('ux-copy-done');btn.textContent=btn.dataset.origLabel||prev},1400)}if(toastMsg)showUxToast(toastMsg,'ok',2800)}
+/* Lucian #450 Back-to-top scroll progress ring */
+(function(){const btn=document.getElementById('backToTopBtn');if(!btn)return;const sync=()=>{const docH=Math.max(1,document.documentElement.scrollHeight-window.innerHeight),p=Math.min(1,Math.max(0,window.scrollY/docH));btn.style.setProperty('--p',p.toFixed(3));btn.classList.toggle('is-hide',window.scrollY<180)};window.addEventListener('scroll',sync,{passive:true});btn.addEventListener('click',()=>{btn.classList.remove('is-fly');void btn.offsetWidth;btn.classList.add('is-fly');window.scrollTo({top:0,behavior:'smooth'});setTimeout(()=>btn.classList.remove('is-fly'),700)});sync()})();
 function fillAccountSelect(el,accounts,key){const prior=Number(el.value)||Number(localStorage.getItem(key)),signature=accounts.map(a=>a.id+':'+accountLabel(a)+':'+accountMail(a)).join('|');if(el.dataset.signature!==signature){el.innerHTML=accounts.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<option value="${a.id}">${escapeHtml(lbl)}${mail?' · '+escapeHtml(mail):''} (#${a.id})</option>`}).join('');el.dataset.signature=signature}if(accounts.some(a=>a.id===prior))el.value=String(prior);else if(accounts.length)el.value=String(accounts[0].id);else el.value='';if(el.value)localStorage.setItem(key,el.value)}
 const formatAccountScoreHtml=a=>{const sc=a?.score||{};if(sc.score_10==null)return{short:'Chưa có',raw:'0.00đ',line:'Chưa có câu được chấm · TN 0.25đ · Đ/S 0.1–1.0đ'};return{short:`${Number(sc.score_10).toFixed(2)}/10`,raw:`${Number(sc.earned_points||0).toFixed(2)}/${Number(sc.max_points||0).toFixed(2)}đ`,line:sc.breakdown_text||'Chưa có dữ liệu'}};
 function buildAccountChartSvg(a){
@@ -15535,10 +16106,10 @@ document.getElementById('questionAccountSelect').addEventListener('change',()=>{
 async function loadDashboardSettings(){try{const s=await api('/api/settings');document.getElementById('geminiModel').value=s.gemini_model||'gemini-2.0-flash';document.getElementById('openaiModel').value=s.openai_model||'gpt-4o-mini';document.getElementById('geminiKeyStatus').textContent=s.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=s.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('holdAllSeconds').value=s.default_hold_seconds||60;document.getElementById('questionPauseSeconds').value=s.question_pause_seconds??3;document.getElementById('discordNotifyEnabled').checked=!!s.discord_notify_enabled;const dc=s.discord_channels||{};if(document.getElementById('discordChTiendo'))document.getElementById('discordChTiendo').value=dc.tiendo||'';if(document.getElementById('discordChDangky'))document.getElementById('discordChDangky').value=dc.dangky||'';if(document.getElementById('discordChDangnhap'))document.getElementById('discordChDangnhap').value=dc.dangnhap||'';if(document.getElementById('discordChDangxuat'))document.getElementById('discordChDangxuat').value=dc.dangxuat||'';if(document.getElementById('discordChDanhsach'))document.getElementById('discordChDanhsach').value=dc.danhsach||'';if(document.getElementById('discordChKey'))document.getElementById('discordChKey').value=dc.key||'';if(document.getElementById('discordChYeucaukey'))document.getElementById('discordChYeucaukey').value=dc.yeucaukey||'';if(document.getElementById('discordChKeykichhoat'))document.getElementById('discordChKeykichhoat').value=dc.keydakichhoat||'';if(document.getElementById('discordChChuyentb'))document.getElementById('discordChChuyentb').value=dc.chuyenthietbi||'';if(document.getElementById('discordChCommand'))document.getElementById('discordChCommand').value=dc.command||'';if(document.getElementById('discordChHotro'))document.getElementById('discordChHotro').value=dc.hotro||'';document.getElementById('discordBotToken').value='';document.getElementById('discordBotToken').placeholder=s.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Discord Bot Token';document.getElementById('discordChannelId').value=s.discord_channel_id||'';document.getElementById('discordAdminMention').value=s.discord_admin_mention||'@rukya_ria';document.getElementById('dashboardPublicUrl').value=s.dashboard_public_url||'';modeSelect.value=s.ai_mode||'web';providerSelect.value=s.provider||'gemini';submitModeSelect.value=s.submit_mode||'manual';localStorage.setItem('onluyen.dashboard.ai_mode',modeSelect.value);localStorage.setItem('onluyen.dashboard.provider',providerSelect.value);localStorage.setItem('onluyen.dashboard.submit_mode',submitModeSelect.value);localStorage.setItem('onluyen.dashboard.theme',s.theme||'light');dashboardAccountCount=Number(s.account_count)||3;dashboardAccountHoldSeconds=s.account_hold_seconds||{};dashboardAccountNames=s.account_names||{};for(const [id,value] of Object.entries(dashboardAccountHoldSeconds)){const input=document.getElementById(`holdSeconds${id}`);if(input)input.value=value;localStorage.setItem(`onluyen.dashboard.account.${id}.hold_seconds`,String(value))}const compact=!!s.compact_mode;document.getElementById('wrap').classList.toggle('compact',compact);document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';themeColors={...JSON.parse(JSON.stringify(defaultPalettes)),...(s.theme_colors||{})};document.getElementById('lanAccessEnabled').checked=!!s.lan_access_enabled;document.getElementById('lanAccessPin').value='';window.dashboardLanPinConfigured=!!s.lan_pin_configured;const lanStatus=document.getElementById('lanAccessStatus');lanStatus.textContent=s.lan_access_enabled?(s.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=s.lan_access_enabled&&s.local_ips?.length?'Địa chỉ: '+s.local_ips.map(ip=>`http://${ip}:${s.port}/`).join(' · '):'';applyTheme()}catch(_){document.getElementById('settingsMessage').textContent='Không tải được cài đặt.'}}
 function collectPalette(){const name=document.documentElement.dataset.theme==='dark'?'dark':'light',palette={...(themeColors[name]||defaultPalettes[name])};for(const [id,key] of Object.entries(colorFields))palette[key]=document.getElementById(id).value.toUpperCase();themeColors[name]=palette;return themeColors}
 for(const id of Object.keys(colorFields))document.getElementById(id).addEventListener('input',()=>{collectPalette();applyTheme()});
-document.getElementById('testDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('testDiscordBtn');btn.disabled=true;msg.textContent='Đang kiểm tra kết nối Bot Discord…';try{const r=await api('/api/discord-test',{});msg.textContent=r.message||(r.ok?'Bot hoạt động tốt.':'Kiểm tra thất bại.')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
-document.getElementById('standardizeDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('standardizeDiscordBtn');btn.disabled=true;msg.textContent='Đang quét các kênh Discord để gộp và xóa tin trùng…';try{const r=await api('/api/discord-standardize',{});msg.textContent=r.message||(r.ok?'Đã chuẩn hóa tin nhắn Discord.':'Không chuẩn hóa được.')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
-document.getElementById('autoMapDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('autoMapDiscordBtn');btn.disabled=true;msg.textContent='Đang quét server Discord để tự ghép đúng tất cả các kênh…';try{const r=await api('/api/discord-automap',{force:true});msg.textContent=r.message||(r.ok?'Đã ghép kênh!':'Không ghép được.');if(r.ok)loadDashboardSettings()}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
-document.getElementById('saveSettings').addEventListener('click',async()=>{const msg=document.getElementById('settingsMessage'),body={gemini_model:document.getElementById('geminiModel').value.trim(),openai_model:document.getElementById('openaiModel').value.trim(),default_hold_seconds:document.getElementById('holdAllSeconds').value,question_pause_seconds:document.getElementById('questionPauseSeconds').value,account_count:panels.size,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,theme:document.documentElement.dataset.theme,compact_mode:document.getElementById('wrap').classList.contains('compact'),theme_colors:collectPalette(),lan_access_enabled:document.getElementById('lanAccessEnabled').checked,discord_notify_enabled:document.getElementById('discordNotifyEnabled').checked,discord_channel_id:document.getElementById('discordChannelId').value.trim(),discord_channels:{tiendo:document.getElementById('discordChTiendo')?.value.trim()||'',dangky:document.getElementById('discordChDangky')?.value.trim()||'',dangnhap:document.getElementById('discordChDangnhap')?.value.trim()||'',dangxuat:document.getElementById('discordChDangxuat')?.value.trim()||'',danhsach:document.getElementById('discordChDanhsach')?.value.trim()||'',key:document.getElementById('discordChKey')?.value.trim()||'',yeucaukey:document.getElementById('discordChYeucaukey')?.value.trim()||'',keydakichhoat:document.getElementById('discordChKeykichhoat')?.value.trim()||'',chuyenthietbi:document.getElementById('discordChChuyentb')?.value.trim()||'',command:document.getElementById('discordChCommand')?.value.trim()||'',hotro:document.getElementById('discordChHotro')?.value.trim()||''},discord_admin_mention:document.getElementById('discordAdminMention').value.trim(),dashboard_public_url:document.getElementById('dashboardPublicUrl').value.trim()};body.account_hold_seconds=Object.fromEntries([...panels.keys()].map(i=>[String(i),document.getElementById(`holdSeconds${i}`).value]));const g=document.getElementById('geminiKeyInput').value.trim(),o=document.getElementById('openaiKeyInput').value.trim(),pin=document.getElementById('lanAccessPin').value,bt=document.getElementById('discordBotToken').value.trim();if(g)body.gemini_api_key=g;if(o)body.openai_api_key=o;if(pin)body.lan_access_pin=pin;if(bt)body.discord_bot_token=bt;if(body.lan_access_enabled&&!pin&&!window.dashboardLanPinConfigured){msg.textContent='Cần đặt mã PIN từ 8 đến 64 ký tự để mở truy cập điện thoại.';return}msg.textContent='Đang lưu…';try{await flushAccountCredentials();await flushAccountNames();const r=await api('/api/settings',body);if(!r.ok){msg.textContent=r.message||'Không lưu được cài đặt.';return}document.getElementById('geminiKeyInput').value='';document.getElementById('openaiKeyInput').value='';document.getElementById('lanAccessPin').value='';document.getElementById('discordBotToken').value='';window.dashboardLanPinConfigured=!!r.lan_pin_configured;document.getElementById('geminiKeyStatus').textContent=r.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=r.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('discordBotToken').placeholder=r.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Discord Bot Token';document.getElementById('lanAccessStatus').textContent=r.lan_access_enabled?(r.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=r.lan_access_enabled&&r.local_ips?.length?'Địa chỉ: '+s_url_join(r.local_ips,r.port):'';localStorage.setItem('onluyen.dashboard.hold_all_seconds',String(r.default_hold_seconds));localStorage.setItem('onluyen.dashboard.question_pause_seconds',String(r.question_pause_seconds));msg.textContent='Đã lưu toàn bộ cài đặt.'}catch(_){msg.textContent='Không kết nối được với dashboard.'}});
+document.getElementById('testDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('testDiscordBtn');btn.disabled=true;msg.textContent='Đang kiểm tra kết nối Bot Discord…';try{const r=await api('/api/discord-test',{});const txt=r.message||(r.ok?'Bot hoạt động tốt.':'Kiểm tra thất bại.');msg.textContent=txt;showUxToast(txt,r.ok?'ok':'err')}catch(_){msg.textContent='Không kết nối được với dashboard.';showUxToast('Không kết nối được với dashboard.','err')}finally{btn.disabled=false}});
+document.getElementById('standardizeDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('standardizeDiscordBtn');btn.disabled=true;msg.textContent='Đang quét các kênh Discord để gộp và xóa tin trùng…';try{const r=await api('/api/discord-standardize',{});const txt=r.message||(r.ok?'Đã chuẩn hóa tin nhắn Discord.':'Không chuẩn hóa được.');msg.textContent=txt;showUxToast(txt,r.ok?'ok':'warn')}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
+document.getElementById('autoMapDiscordBtn')?.addEventListener('click',async()=>{const msg=document.getElementById('discordTestMessage'),btn=document.getElementById('autoMapDiscordBtn');btn.disabled=true;msg.textContent='Đang quét server Discord để tự ghép đúng tất cả các kênh…';try{const r=await api('/api/discord-automap',{force:true});const txt=r.message||(r.ok?'Đã ghép kênh!':'Không ghép được.');msg.textContent=txt;showUxToast(txt,r.ok?'ok':'warn');if(r.ok)loadDashboardSettings()}catch(_){msg.textContent='Không kết nối được với dashboard.'}finally{btn.disabled=false}});
+document.getElementById('saveSettings').addEventListener('click',async()=>{const msg=document.getElementById('settingsMessage'),body={gemini_model:document.getElementById('geminiModel').value.trim(),openai_model:document.getElementById('openaiModel').value.trim(),default_hold_seconds:document.getElementById('holdAllSeconds').value,question_pause_seconds:document.getElementById('questionPauseSeconds').value,account_count:panels.size,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,theme:document.documentElement.dataset.theme,compact_mode:document.getElementById('wrap').classList.contains('compact'),theme_colors:collectPalette(),lan_access_enabled:document.getElementById('lanAccessEnabled').checked,discord_notify_enabled:document.getElementById('discordNotifyEnabled').checked,discord_channel_id:document.getElementById('discordChannelId').value.trim(),discord_channels:{tiendo:document.getElementById('discordChTiendo')?.value.trim()||'',dangky:document.getElementById('discordChDangky')?.value.trim()||'',dangnhap:document.getElementById('discordChDangnhap')?.value.trim()||'',dangxuat:document.getElementById('discordChDangxuat')?.value.trim()||'',danhsach:document.getElementById('discordChDanhsach')?.value.trim()||'',key:document.getElementById('discordChKey')?.value.trim()||'',yeucaukey:document.getElementById('discordChYeucaukey')?.value.trim()||'',keydakichhoat:document.getElementById('discordChKeykichhoat')?.value.trim()||'',chuyenthietbi:document.getElementById('discordChChuyentb')?.value.trim()||'',command:document.getElementById('discordChCommand')?.value.trim()||'',hotro:document.getElementById('discordChHotro')?.value.trim()||''},discord_admin_mention:document.getElementById('discordAdminMention').value.trim(),dashboard_public_url:document.getElementById('dashboardPublicUrl').value.trim()};body.account_hold_seconds=Object.fromEntries([...panels.keys()].map(i=>[String(i),document.getElementById(`holdSeconds${i}`).value]));const g=document.getElementById('geminiKeyInput').value.trim(),o=document.getElementById('openaiKeyInput').value.trim(),pin=document.getElementById('lanAccessPin').value,bt=document.getElementById('discordBotToken').value.trim();if(g)body.gemini_api_key=g;if(o)body.openai_api_key=o;if(pin)body.lan_access_pin=pin;if(bt)body.discord_bot_token=bt;if(body.lan_access_enabled&&!pin&&!window.dashboardLanPinConfigured){msg.textContent='Cần đặt mã PIN từ 8 đến 64 ký tự để mở truy cập điện thoại.';showUxToast('Cần đặt mã PIN từ 8 đến 64 ký tự.','warn');return}msg.textContent='Đang lưu…';try{await flushAccountCredentials();await flushAccountNames();const r=await api('/api/settings',body);if(!r.ok){msg.textContent=r.message||'Không lưu được cài đặt.';showUxToast(msg.textContent,'err');return}document.getElementById('geminiKeyInput').value='';document.getElementById('openaiKeyInput').value='';document.getElementById('lanAccessPin').value='';document.getElementById('discordBotToken').value='';window.dashboardLanPinConfigured=!!r.lan_pin_configured;document.getElementById('geminiKeyStatus').textContent=r.gemini_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('openaiKeyStatus').textContent=r.openai_configured?'Đã cấu hình':'Chưa cấu hình';document.getElementById('discordBotToken').placeholder=r.discord_bot_configured?'Bot Token đã lưu (dán mới để đổi)':'Dán Discord Bot Token';document.getElementById('lanAccessStatus').textContent=r.lan_access_enabled?(r.lan_pin_configured?'Đang bật · mã PIN đã đặt':'Đang bật · cần đặt mã PIN'):'Chưa bật truy cập điện thoại.';document.getElementById('lanAccessUrl').textContent=r.lan_access_enabled&&r.local_ips?.length?'Địa chỉ: '+s_url_join(r.local_ips,r.port):'';localStorage.setItem('onluyen.dashboard.hold_all_seconds',String(r.default_hold_seconds));localStorage.setItem('onluyen.dashboard.question_pause_seconds',String(r.question_pause_seconds));msg.textContent='Đã lưu toàn bộ cài đặt.';showUxToast('Đã lưu toàn bộ cài đặt!','ok')}catch(_){msg.textContent='Không kết nối được với dashboard.';showUxToast('Không kết nối được với dashboard.','err')}});
 function s_url_join(ips,port){return (ips||[]).map(ip=>`http://${ip}:${port}/`).join(' · ')}
 document.getElementById('exportSettings').addEventListener('click',async()=>{try{const data=await api('/api/settings/export');if(!data.format)throw new Error('bad');const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='onluyen-dashboard-settings.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}catch(_){alert('Không thể xuất cấu hình.') }});
 document.getElementById('importSettings').addEventListener('click',()=>document.getElementById('settingsFile').click());document.getElementById('settingsFile').addEventListener('change',async e=>{const file=e.target.files?.[0];if(!file)return;try{const data=JSON.parse(await file.text());if(data.format!=='onluyen-dashboard-settings-v1')throw new Error('File không đúng định dạng OnLuyen.');if(!confirm('Nạp toàn bộ thông số trong file? Tên đăng nhập, mật khẩu, webhook, API key và mã PIN sẽ được thay thế.'))return;data.replace_saved_keys=true;const r=await api('/api/settings',data);if(!r.ok)throw new Error(r.message||'Không nạp được cấu hình.');window.dashboardLanPinConfigured=!!r.lan_pin_configured;await loadDashboardSettings();localStorage.setItem('onluyen.dashboard.credentials_migrated','1');let state=await api('/api/state'),target=Math.max(3,Number(data.account_count)||3);while(state.accounts.length<target){await api('/api/add-account',{});state=await api('/api/state')}for(const account of state.accounts)makePanel(account.id);localStorage.setItem('onluyen.dashboard.account.count',String(state.accounts.length));await syncAccountCredentials();document.getElementById('settingsMessage').textContent='Đã nạp toàn bộ thông số.'}catch(err){document.getElementById('settingsMessage').textContent=err.message||'File cấu hình không hợp lệ.'}finally{e.target.value=''}});
@@ -15554,7 +16125,7 @@ const stateLabels={stopped:'Đã dừng',starting:'Đang khởi động',running
 const accountPayload=(i,wrongConfirmed=false)=>({id:i,display_name:(document.getElementById(`n${i}`)?.value||'').trim(),username:document.getElementById(`u${i}`).value,password:document.getElementById(`p${i}`).value,ai_mode:modeSelect.value,provider:providerSelect.value,submit_mode:submitModeSelect.value,wrong_enabled:!!document.getElementById(`wa${i}`)?.checked,wrong_count:Number(document.getElementById(`wc${i}`)?.value||0),wrong_confirmed:!!wrongConfirmed});
 function confirmWrong(i){const wa=document.getElementById(`wa${i}`);if(!wa||!wa.checked)return true;if(confirm(`Bạn có muốn bật chức năng cố tình làm sai cho tài khoản #${i} không?`))return true;wa.checked=false;return false}
 async function deleteAccountPanels(ids,emptyOnly=false){const r=await api('/api/delete-accounts',{ids,empty_only:emptyOnly});if(!r.ok){alert(r.message||'Không thể xóa tài khoản.');return r}for(const id of (r.deleted_ids||[])){const p=panels.get(id);if(p)p.remove();panels.delete(id);delete dashboardAccountCredentials[id];delete dashboardAccountNames[id];localStorage.removeItem(`onluyen.dashboard.account.${id}.username`);localStorage.removeItem(`onluyen.dashboard.account.${id}.password`);localStorage.removeItem(`onluyen.dashboard.account.${id}.name`)}localStorage.setItem('onluyen.dashboard.account.count',String(panels.size));refresh();workflowRefresh();return r}
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i,confirmWrong(i)))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(i=>accountPayload(i,true));const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);b.textContent='Đã sao chép';setTimeout(()=>b.textContent='Sao chép log',1200)}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range)}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const confirmed=confirmWrong(n);const res=await api('/api/start',accountPayload(n,confirmed));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n,true));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i,confirmWrong(i)))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(i=>accountPayload(i,true));const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);flashCopySuccess(b,'Đã sao chép nhật ký!')}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range);showUxToast('Đã bôi đen log — nhấn Ctrl+C để chép.','warn')}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const confirmed=confirmWrong(n);const res=await api('/api/start',accountPayload(n,confirmed));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n,true));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(b.dataset.publicLink){const newTab=window.open('about:blank','_blank');r=await api('/api/public-link?id='+Number(b.dataset.publicLink));const box=document.getElementById('plink'+b.dataset.publicLink);if(r.ok){if(box){box.textContent='';const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url;a.style.cssText='font-size:11px;color:var(--accent,#3158c8);word-break:break-all;margin-left:6px';box.appendChild(a);}try{await navigator.clipboard.writeText(r.url);if(box)box.title='Đã copy link'}catch(_){prompt('Link công khai (đã mở tab mới):',r.url)}if(newTab){try{newTab.opener=null}catch(_){}newTab.location.href=r.url}else{window.open(r.url,'_blank')}}else{if(newTab){try{newTab.close()}catch(_){}}alert(r.message||'Không tạo được link.')}return}if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
 document.getElementById('clearAll').onclick=()=>{for(const i of panels.keys()){localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);localStorage.removeItem(`onluyen.dashboard.account.${i}.name`);if(document.getElementById(`n${i}`))document.getElementById(`n${i}`).value='';document.getElementById(`u${i}`).value='';document.getElementById(`p${i}`).value='';updatePanelHeader(i)}dashboardAccountCredentials={};dashboardAccountNames={};queueAccountCredentialsSave(null,true);api('/api/account-names',{names:{}}).catch(()=>{})};
 let lastQuestionRefresh=0;async function refresh(){if(_inFlightRefresh)return;_inFlightRefresh=true;try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const sb=document.getElementById(`scoreBox${a.id}`);if(sb){const scFmt=formatAccountScoreHtml(a);sb.innerHTML=(a?.score?.score_10!=null)?`<span>🎯 Điểm tạm tính: <strong>${escapeHtml(scFmt.short)}</strong> (${escapeHtml(scFmt.raw)})</span><small>${escapeHtml(scFmt.line)}</small>`:`<span>🎯 Điểm tạm tính (2025): <b>Chưa có câu được chấm</b></span><small>TN 0.25đ · Đ/S 0.1/0.25/0.5/1.0đ</small>`}const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='stats')renderStats(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}finally{_inFlightRefresh=false}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
@@ -15574,9 +16145,11 @@ if(localStorage.getItem('onluyen.dashboard.compact')==='1'){document.getElementB
 if('serviceWorker'in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='end-all-ready')endReadyAll()})}
 setInterval(workflowRefresh,1000);workflowRefresh();
 setInterval(()=>{if(activeTab==='settings'){refreshDiscordState();loadAdminKeyInfo()}refreshUserSession()},5000);
-document.getElementById('authTabLogin').onclick=()=>{authMode='login';document.getElementById('authTabLogin').classList.add('active');document.getElementById('authTabRegister').classList.remove('active');document.getElementById('authSubmitBtn').textContent='Đăng nhập';document.getElementById('authError').textContent=''};
-document.getElementById('authTabRegister').onclick=()=>{authMode='register';document.getElementById('authTabRegister').classList.add('active');document.getElementById('authTabLogin').classList.remove('active');document.getElementById('authSubmitBtn').textContent='Đăng ký & Lưu khôi phục';document.getElementById('authError').textContent=''};
-document.getElementById('authSubmitBtn').onclick=async()=>{const btn=document.getElementById('authSubmitBtn'),err=document.getElementById('authError'),u=document.getElementById('authUsername').value.trim(),p=document.getElementById('authPassword').value;err.textContent='';btn.disabled=true;try{const endpoint=authMode==='register'?'/api/auth/register':'/api/auth/login';const r=await api(endpoint,{username:u,password:p});if(!r.ok){err.textContent=r.message||'Thao tác thất bại.';return}localStorage.setItem('onluyen.dashboard.auth_token',r.token);currentUserSession=r.user;document.getElementById('authPassword').value='';document.getElementById('authGate').classList.remove('open');updateLicenseBanner();updateAdminKeyUI();loadDashboardSettings();loadAdminKeyInfo();refreshDiscordState();if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}if(window._authResolve){const res=window._authResolve;window._authResolve=null;res(true)}}catch(_){err.textContent='Không kết nối được với máy chủ dashboard.'}finally{btn.disabled=false}};
+document.getElementById('authTabLogin').onclick=()=>{authMode='login';document.getElementById('authTabLogin').classList.add('active');document.getElementById('authTabLogin').setAttribute('aria-selected','true');document.getElementById('authTabRegister').classList.remove('active');document.getElementById('authTabRegister').setAttribute('aria-selected','false');document.getElementById('authSubmitBtn').textContent='Đăng nhập';document.getElementById('authError').textContent='';document.getElementById('authPwBox')?.classList.remove('bad');syncSlidingPill('#authTabsNav','authTabsPill','.active')};
+document.getElementById('authTabRegister').onclick=()=>{authMode='register';document.getElementById('authTabRegister').classList.add('active');document.getElementById('authTabRegister').setAttribute('aria-selected','true');document.getElementById('authTabLogin').classList.remove('active');document.getElementById('authTabLogin').setAttribute('aria-selected','false');document.getElementById('authSubmitBtn').textContent='Đăng ký & Lưu khôi phục';document.getElementById('authError').textContent='';document.getElementById('authPwBox')?.classList.remove('bad');syncSlidingPill('#authTabsNav','authTabsPill','.active')};
+(function(){const eye=document.getElementById('authTogglePw'),pw=document.getElementById('authPassword'),caps=document.getElementById('authCapsWarn'),pwBox=document.getElementById('authPwBox'),uBox=document.getElementById('authUserBox');if(eye&&pw){eye.addEventListener('click',()=>{const on=eye.getAttribute('aria-pressed')!=='true';eye.setAttribute('aria-pressed',String(on));eye.setAttribute('aria-label',on?'Ẩn mật khẩu':'Hiện mật khẩu');pw.type=on?'text':'password'})}if(pw&&caps){pw.addEventListener('keyup',e=>{if(e.getModifierState)caps.classList.toggle('on',e.getModifierState('CapsLock'))});pw.addEventListener('input',()=>{pwBox?.classList.remove('bad')})}document.getElementById('authUsername')?.addEventListener('input',()=>uBox?.classList.remove('bad'))})();
+function shakeAuthCard(){const c=document.getElementById('authCard');if(!c)return;c.classList.remove('shake');void c.offsetWidth;c.classList.add('shake')}
+document.getElementById('authSubmitBtn').onclick=async()=>{const btn=document.getElementById('authSubmitBtn'),err=document.getElementById('authError'),u=document.getElementById('authUsername').value.trim(),p=document.getElementById('authPassword').value,pwBox=document.getElementById('authPwBox'),uBox=document.getElementById('authUserBox');err.textContent='';pwBox?.classList.remove('bad');uBox?.classList.remove('bad');btn.disabled=true;btn.classList.add('ux-btn-spin');try{const endpoint=authMode==='register'?'/api/auth/register':'/api/auth/login';const r=await api(endpoint,{username:u,password:p});if(!r.ok){err.textContent=r.message||'Thao tác thất bại.';pwBox?.classList.add('bad');shakeAuthCard();return}localStorage.setItem('onluyen.dashboard.auth_token',r.token);currentUserSession=r.user;document.getElementById('authPassword').value='';document.getElementById('authGate').classList.remove('open');showUxToast(`Xin chào ${r.user?.username||u}!`,'ok',2800);updateLicenseBanner();updateAdminKeyUI();loadDashboardSettings();loadAdminKeyInfo();refreshDiscordState();if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}if(window._authResolve){const res=window._authResolve;window._authResolve=null;res(true)}}catch(_){err.textContent='Không kết nối được với máy chủ dashboard.';shakeAuthCard()}finally{btn.disabled=false;btn.classList.remove('ux-btn-spin')}};
 document.getElementById('authPassword').addEventListener('keydown',e=>{if(e.key==='Enter')document.getElementById('authSubmitBtn').click()});
 document.getElementById('logoutBtn').onclick=async()=>{await api('/api/auth/logout',{}).catch(()=>{});localStorage.removeItem('onluyen.dashboard.auth_token');currentUserSession=null;adminKeyInfo=null;updateLicenseBanner();updateAdminKeyUI();ensureUserAuth()};
 document.getElementById('openLicenseModalBtn').onclick=()=>{document.getElementById('licenseModalError').textContent='';document.getElementById('licenseModal').classList.add('open')};
@@ -15587,7 +16160,7 @@ async function sendKeyRequestToAdmin(msgEl){if(msgEl)msgEl.textContent='Đang g�
 document.getElementById('requestKeyWebhookBtn').onclick=()=>sendKeyRequestToAdmin(document.getElementById('licenseModalError'));
 document.getElementById('settingsRequestKeyBtn').onclick=()=>sendKeyRequestToAdmin(document.getElementById('userKeyActionMsg'));
 document.getElementById('requestKeyDiscordBtn').onclick=()=>{window.open('https://discord.gg/QnC3xJ8UHM','_blank','noopener')};
-document.getElementById('copyUserOwnKeyBtn').onclick=async()=>{const v=document.getElementById('userOwnKeyBox').value.trim(),msg=document.getElementById('userKeyActionMsg');if(!v){msg.textContent='Bạn chưa có khóa.';return}try{await navigator.clipboard.writeText(v);msg.textContent='Đã sao chép khóa!'}catch(_){alert(v)}};
+document.getElementById('copyUserOwnKeyBtn').onclick=async()=>{const btn=document.getElementById('copyUserOwnKeyBtn'),v=document.getElementById('userOwnKeyBox').value.trim(),msg=document.getElementById('userKeyActionMsg');if(!v){msg.textContent='Bạn chưa có khóa.';showUxToast('Bạn chưa có khóa để sao chép.','warn');return}try{await navigator.clipboard.writeText(v);msg.textContent='Đã sao chép khóa!';flashCopySuccess(btn,'Đã sao chép mã khóa!')}catch(_){alert(v)}};
 async function sendDeviceChangeReq(msgEl){if(!confirm('Gửi yêu cầu thay đổi thiết bị? Sau khi Admin xác nhận, thời gian key sẽ tạm dừng để bạn đăng nhập trên máy mới.'))return;if(msgEl)msgEl.textContent='Đang gửi yêu cầu chuyển thiết bị…';try{const r=await api('/api/license/request-device-change',{});if(msgEl){msgEl.style.color=r.ok?'var(--green)':'var(--red)';msgEl.textContent=r.message||(r.ok?'Chờ xác nhận…':'Lỗi')}await refreshUserSession()}catch(_){if(msgEl)msgEl.textContent='Lỗi kết nối.'}}
 document.getElementById('requestDeviceChangeBtn').onclick=()=>sendDeviceChangeReq(document.getElementById('userKeyActionMsg'));
 document.getElementById('licenseReqDeviceBtn').onclick=()=>sendDeviceChangeReq(document.getElementById('licenseModalError'));
@@ -15595,7 +16168,7 @@ document.getElementById('openAdminKeysBtn').onclick=()=>{setActiveTab('settings'
 document.getElementById('closeCreateKeyModalBtn').onclick=()=>document.getElementById('adminCreateKeyModal').classList.remove('open');
 document.getElementById('confirmCreateKeyBtn').onclick=async()=>{const btn=document.getElementById('confirmCreateKeyBtn'),err=document.getElementById('adminCreateKeyError'),hours=Number(document.getElementById('adminCreateKeyHours').value);err.textContent='';btn.disabled=true;try{const r=await api('/api/admin/create-key',{req_id:pendingCreateKeyReqId,hours});if(!r.ok){err.textContent=r.message||'Không thể tạo key.';return}document.getElementById('adminCreateKeyModal').classList.remove('open');const resBox=document.getElementById('adminCreatedKeyResult');if(resBox){const h=r.entry.hours===0?'Vĩnh viễn [VIP]':`${r.entry.hours} giờ`;resBox.hidden=false;resBox.innerHTML=`✅ <b>Đã tạo key thành công!</b> Tài khoản: <b>${escapeHtml(r.entry.username)}</b> · Key: <code>${escapeHtml(r.entry.issued_key)}</code> · Thời gian hoạt động: <b>${escapeHtml(h)}</b>`}loadAdminKeyInfo()}catch(_){err.textContent='Lỗi kết nối.'}finally{btn.disabled=false}};
 document.addEventListener('click',async e=>{const ck=e.target.closest('[data-open-create-key]');if(ck){pendingCreateKeyReqId=ck.dataset.openCreateKey;document.getElementById('adminCreateKeySubtitle').textContent=`Tài khoản yêu cầu: ${ck.dataset.reqUser||''} (Mã: ${pendingCreateKeyReqId})`;document.getElementById('adminCreateKeyError').textContent='';document.getElementById('adminCreateKeyModal').classList.add('open');return}const ad=e.target.closest('[data-approve-device]');if(ad){ad.disabled=true;try{const r=await api('/api/admin/approve-device',{req_id:ad.dataset.approveDevice});alert(r.message||(r.ok?'Đã xác nhận!':'Lỗi'));loadAdminKeyInfo()}finally{ad.disabled=false}}});
-document.getElementById('copyDynKeyBtn').onclick=async()=>{const k=document.getElementById('adminLiveDynKey').textContent.trim();if(!k||k.includes('..'))return;try{await navigator.clipboard.writeText(k);document.getElementById('adminKeysMsg').textContent='Đã sao chép khóa xoay vòng: '+k}catch(_){alert(k)}};
+document.getElementById('copyDynKeyBtn').onclick=async()=>{const btn=document.getElementById('copyDynKeyBtn'),k=document.getElementById('adminLiveDynKey').textContent.trim();if(!k||k.includes('..'))return;try{await navigator.clipboard.writeText(k);document.getElementById('adminKeysMsg').textContent='Đã sao chép khóa xoay vòng: '+k;flashCopySuccess(btn,'Đã sao chép khóa xoay vòng!')}catch(_){alert(k)}};
 document.getElementById('rotateDynSecretBtn').onclick=async()=>{if(!confirm('Đổi khóa gốc xoay vòng mới? Khóa động cũ sẽ ngừng hiệu lực.'))return;const r=await api('/api/admin/keys',{rotate_secret:true});if(r.ok){adminKeyInfo=r;loadAdminKeyInfo();document.getElementById('adminKeysMsg').textContent='Đã tạo khóa xoay vòng mới.'}};
 document.getElementById('saveAdminKeysBtn').onclick=async()=>{const vipKeys=document.getElementById('vipKeysInput').value.split(/[\n,]+/).map(x=>x.trim()).filter(Boolean);const r=await api('/api/admin/keys',{secret:document.getElementById('dynKeySecret').value.trim(),rotate_seconds:Number(document.getElementById('dynRotateSeconds').value),dynamic_grant_seconds:Number(document.getElementById('dynGrantSeconds').value),vip_grant_seconds:Number(document.getElementById('vipGrantSeconds').value),vip_keys:vipKeys});document.getElementById('adminKeysMsg').textContent=r.ok?'Đã lưu cấu hình Khóa!':(r.message||'Không lưu được.');if(r.ok)loadAdminKeyInfo()};
 document.getElementById('runLambaiBtn').onclick=async()=>{const inp=document.getElementById('lambaiCommandInput'),msg=document.getElementById('discordTestMessage');let cmd=inp.value.trim();if(!cmd){msg.textContent='Hãy nhập lệnh !lambai + tên ngắn.';return}if(!cmd.toLowerCase().startsWith('!lambai'))cmd='!lambai '+cmd;const r=await api('/api/discord/lambai',{command:cmd,requested_by:currentUserSession?.username||'Admin Web',source:'web'});msg.textContent=r.message||(r.ok?'Đã gửi !lambai.':'Không tìm thấy tài khoản.');if(r.ok)inp.value='';refreshDiscordState()};
@@ -15607,10 +16180,13 @@ document.getElementById('deletedActivateNewKeyBtn')?.addEventListener('click',as
 async function submitSupportRequest(inputEl,msgEl,source){const text=(inputEl?.value||'').trim();if(text.length<3){if(msgEl){msgEl.style.color='var(--red)';msgEl.textContent='Vui lòng mô tả ngắn gọn vấn đề (ít nhất 3 ký tự).'}return}try{const r=await api('/api/support',{message:text,source,username:currentUserSession?.username||''});if(msgEl){msgEl.style.color=r.ok?'var(--green)':'var(--red)';msgEl.textContent=r.message||(r.ok?'Đã gửi qua Discord!':'Không gửi được.')}if(r.ok&&inputEl)inputEl.value=''}catch(_){if(msgEl){msgEl.style.color='var(--red)';msgEl.textContent='Lỗi kết nối tới server.'}}}
 document.getElementById('deletedSendIssueBtn')?.addEventListener('click',()=>submitSupportRequest(document.getElementById('deletedIssueInput'),document.getElementById('keyDeletedActionMsg'),'deleted_key_gate'));
 document.getElementById('deletedLogoutBtn')?.addEventListener('click',()=>document.getElementById('logoutBtn')?.click());
-document.getElementById('supportFab')?.addEventListener('click',()=>document.getElementById('supportBox')?.classList.toggle('open'));
-document.getElementById('supportCloseBtn')?.addEventListener('click',()=>document.getElementById('supportBox')?.classList.remove('open'));
+document.getElementById('supportFab')?.addEventListener('click',()=>{const box=document.getElementById('supportBox'),fab=document.getElementById('supportFab');if(!box)return;const open=box.classList.toggle('open');fab?.setAttribute('aria-expanded',open?'true':'false');if(open)setTimeout(()=>document.getElementById('supportIssueInput')?.focus({preventScroll:true}),120)});
+document.getElementById('supportCloseBtn')?.addEventListener('click',()=>{document.getElementById('supportBox')?.classList.remove('open');document.getElementById('supportFab')?.setAttribute('aria-expanded','false');document.getElementById('supportFab')?.focus({preventScroll:true})});
+document.getElementById('supportBox')?.addEventListener('keydown',e=>{if(e.key==='Escape'){e.stopPropagation();document.getElementById('supportCloseBtn')?.click()}});
 document.getElementById('supportSendBtn')?.addEventListener('click',()=>submitSupportRequest(document.getElementById('supportIssueInput'),document.getElementById('supportStatusMsg'),'support_widget'));
-</script></body></html>'''
+async function applyGithubUpdateFlow(btn){if(!btn)return;btn.disabled=true;btn.textContent='⏳ Đang tải bản mới…';try{const r=await api('/api/update/apply',{});if(!r.ok){showUxToast(r.message||'Cập nhật thất bại.','err');btn.disabled=false;btn.textContent='🔄 Kiểm tra bản cập nhật';return}btn.textContent='✅ Đang khởi động lại…';showUxToast(r.message||'Đã cập nhật xong! Đang khởi động lại…','ok',4500);setTimeout(()=>location.reload(),3200)}catch(_){showUxToast('Không kết nối được server để cập nhật.','err');btn.disabled=false;btn.textContent='🔄 Kiểm tra bản cập nhật'}}
+document.getElementById('checkUpdateBtn')?.addEventListener('click',async()=>{const btn=document.getElementById('checkUpdateBtn');if(!btn||btn.disabled)return;btn.disabled=true;btn.textContent='⏳ Đang kiểm tra…';try{const r=await api('/api/update/check',{});const badge=document.getElementById('toolVersionBadge');if(badge&&r.current_version)badge.textContent='v'+r.current_version;if(!r.ok){showUxToast(r.message||'Không kiểm tra được bản cập nhật từ GitHub.','err');btn.textContent='🔄 Kiểm tra bản cập nhật';return}if(r.has_update){btn.classList.add('hasUpdate');const rv=r.remote_version?('v'+r.remote_version):'mới';btn.textContent='⬆️ Cập nhật '+rv;if(confirm(`Đã có bản cập nhật mới (${rv}) trên GitHub (bản hiện tại: v${r.current_version}).\n\nBạn có muốn tải về và tự khởi động lại ngay không?`)){await applyGithubUpdateFlow(btn);return}}else{btn.classList.remove('hasUpdate');btn.textContent='✅ Đã mới nhất (v'+(r.current_version||'?')+')';showUxToast(`Đang ở phiên bản mới nhất (v${r.current_version||'?'})`,'ok',3000);setTimeout(()=>{btn.textContent='🔄 Kiểm tra bản cập nhật'},3500);if(r.differs_hash&&r.message){showUxToast(r.message,'warn',4500)}}}catch(_){showUxToast('Không kết nối được tới máy chủ kiểm tra cập nhật.','err');btn.textContent='🔄 Kiểm tra bản cập nhật'}finally{btn.disabled=false}});
+</script></body></html>'''.replace('__TOOL_VERSION__', TOOL_VERSION)
 
 DASHBOARD_SERVICE_WORKER = r'''self.addEventListener('notificationclick',event=>{const action=event.action;event.notification.close();event.waitUntil((async()=>{const wins=await self.clients.matchAll({type:'window',includeUncontrolled:true});let client=wins[0];if(!client)client=await self.clients.openWindow('/');if(client){await client.focus();if(action==='end-all')client.postMessage({type:'end-all-ready'})}})())});'''
 
@@ -15925,6 +16501,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                              'lan_enabled':bool(get_dashboard_setting('lan_access_enabled')),
                              'pin_configured':bool(get_dashboard_setting('lan_access_pin')),
                              'port':self.server.server_port,'local_ips':_local_ipv4_addresses()})
+        elif path_only == '/api/update/status':
+            with _UPDATE_LOCK:
+                st = dict(_UPDATE_STATE)
+            self._json(200, {'ok':True, **st})
         elif path_only == '/api/state': self._json(200, {'accounts':[a.snapshot() for a in _accounts_list()]})
         elif path_only == '/api/credentials':
             self._json(200, {'credentials':get_dashboard_setting('account_credentials') or {},
@@ -16114,6 +16694,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(403, {'ok':False,'message':'Chỉ Admin mới được tự ghép kênh Discord.'}); return
             ok_m, msg_m, cfg_m = _discord_auto_map_guild_channels(force=bool(payload.get('force', True)))
             self._json(200 if ok_m else 400, {'ok':ok_m,'message':msg_m,'discord_channels':cfg_m}); return
+        if self.path == '/api/update/check':
+            res = _check_github_update(timeout=12)
+            res_out = {k: v for k, v in res.items() if k != 'remote_text'}
+            self._json(200 if res.get('ok') else 502, res_out); return
+        if self.path == '/api/update/apply':
+            ok_u, msg_u, info_u = _apply_github_update(timeout=15, force=bool(payload.get('force', True)))
+            res_u = {k: v for k, v in (info_u or {}).items() if k != 'remote_text'}
+            self._json(200 if ok_u else 400, {'ok':ok_u,'message':msg_u,**res_u})
+            if ok_u:
+                _restart_current_process(delay=0.7)
+            return
         if self.path == '/api/support':
             user = self._current_user()
             msg_text = clean(str(payload.get('message') or ''))
@@ -16517,17 +17108,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     palettes = payload['theme_colors']
                     fields = ('page_bg','surface','text','border','button_bg','button_text','accent','accent_text')
                     if not isinstance(palettes, dict): raise ValueError('Bảng màu không hợp lệ.')
-                    clean = {}
+                    clean_palette = {}
                     for theme in ('light','dark'):
                         palette = palettes.get(theme)
                         if not isinstance(palette, dict): raise ValueError('Bảng màu sáng/tối chưa đầy đủ.')
-                        clean[theme] = {}
+                        clean_palette[theme] = {}
                         for color_name in fields:
                             color = palette.get(color_name)
                             if not isinstance(color, str) or not re.fullmatch(r'#[0-9A-Fa-f]{6}', color):
                                 raise ValueError('Màu %s không hợp lệ.' % color_name)
-                            clean[theme][color_name] = color.upper()
-                    changes['theme_colors'] = clean
+                            clean_palette[theme][color_name] = color.upper()
+                    changes['theme_colors'] = clean_palette
                 if payload.get('replace_saved_keys'):
                     for field, path in (('gemini_api_key', KEY_FILE), ('openai_api_key', OPENAI_KEY_FILE)):
                         if field not in payload: key_updates[path] = None
@@ -16740,12 +17331,13 @@ class _DashboardHTTPServer(ThreadingHTTPServer):
 
 
 def main():
-    global _ACTIVE_SERVER_PORT
+    global _ACTIVE_SERVER_PORT, _ACTIVE_HTTP_SERVER
     _boot('[BOOT] Dashboard tool started')
     if '--self-test' in sys.argv:
         return 0 if run_self_tests() else 1
     if '--parse-test' in sys.argv:
         return 0 if run_parse_tests() else 1
+    _startup_auto_update()
     web_hosted = _is_web_hosted_mode()
     termux_mode = bool(os.environ.get('TERMUX_VERSION') or os.environ.get('ANDROID_ROOT'))
     lan_enabled = bool(get_dashboard_setting('lan_access_enabled') and get_dashboard_setting('lan_access_pin'))
@@ -16754,6 +17346,7 @@ def main():
     bind_address = str(os.environ.get('HOST') or ('0.0.0.0' if (web_hosted or termux_mode or lan_enabled) else '127.0.0.1'))
     server = _DashboardHTTPServer((bind_address, bind_port), DashboardHandler)
     server.daemon_threads = True
+    _ACTIVE_HTTP_SERVER = server
     _ACTIVE_SERVER_PORT = int(server.server_port)
     url = 'http://127.0.0.1:%d/' % server.server_port
     mode_label = 'TERMUX MODE' if termux_mode else ('WEB HOST MODE' if web_hosted else 'LOCAL MODE')
