@@ -12873,6 +12873,11 @@ def run_self_tests():
           and 'setCompactMode' in upd_html and 'syncScrollRail' in upd_html
           and 'ovSig' in upd_html and 'statsSig' in upd_html
           and 'cmpSig' in upd_html and callable(_ensure_runtime_ready))
+    check('Dashboard implements adaptive lite-fx software-GPU fallback, fxModeSelect, shared polling and log batching',
+          'html.lite-fx' in upd_html and 'id="fxModeSelect"' in upd_html
+          and '_detectSoftwareGpu' in upd_html and 'applyFxMode' in upd_html
+          and 'fetchSharedState' in upd_html and 'markUiTransition' in upd_html
+          and 'slice(-250)' in upd_html and 'decoding="async"' in upd_html)
     import types as _types
     _orig_by_id = globals()['_account_by_id']
     _fake_snap = {
@@ -15533,8 +15538,8 @@ body{
 .updateBtn{display:inline-flex;align-items:center;gap:6px;padding:7px 13px;border-radius:999px;font-size:12px;font-weight:700;min-height:36px}
 .updateBtn.hasUpdate{background:linear-gradient(135deg,#f59e0b,#ea580c)!important;color:#fff!important;border-color:transparent!important;box-shadow:0 8px 20px -6px rgba(234,88,12,.45)}
 .liveBadge{display:inline-flex;align-items:center;gap:7px;white-space:nowrap;padding:7px 12px;border:1px solid color-mix(in srgb,var(--ux-mint) 30%,transparent);border-radius:999px;background:color-mix(in srgb,var(--ux-mint) 11%,var(--ux-surface));color:var(--ux-mint);font-size:12px;font-weight:750;min-height:36px}
-.liveBadge i{width:8px;height:8px;border-radius:50%;background:var(--ux-mint);box-shadow:0 0 0 4px color-mix(in srgb,var(--ux-mint) 22%,transparent);animation:uxPulse 2.4s ease-in-out infinite}
-@keyframes uxPulse{0%,100%{box-shadow:0 0 0 3px color-mix(in srgb,var(--ux-mint) 24%,transparent)}50%{box-shadow:0 0 0 7px color-mix(in srgb,var(--ux-mint) 6%,transparent)}}
+.liveBadge i{width:8px;height:8px;border-radius:50%;background:var(--ux-mint);animation:uxPulse 2.4s ease-in-out infinite}
+@keyframes uxPulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.22);opacity:.62}}
 .userPill{display:inline-flex;align-items:center;gap:8px;padding:5px 6px 5px 12px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line-2);color:var(--ux-ink);font-size:12px;font-weight:700;min-height:36px}
 .roleTag{padding:2px 7px;border-radius:999px;background:var(--ux-accent);color:var(--ux-accent-ink);font-size:10px;font-weight:800;letter-spacing:.03em}
 .roleTag.admin{background:var(--ux-grad);color:#fff}
@@ -15639,8 +15644,8 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
   background:var(--ux-surface);color:var(--ux-ink);
   border:1px solid var(--ux-line);
   box-shadow:0 18px 40px -22px var(--ux-shadow);
-  overflow:hidden;will-change:width,flex-basis;
-  transition:width .48s var(--ux-spring),flex-basis .48s var(--ux-spring),background-color .22s var(--ux-ease),border-color .22s var(--ux-ease);
+  overflow:hidden;contain:layout style;
+  transition:width .32s var(--ux-ease),flex-basis .32s var(--ux-ease),background-color .18s var(--ux-ease),border-color .18s var(--ux-ease);
 }
 :root[data-theme="dark"] .tabs.u040-rail{background:var(--ux-surface);color:var(--ux-ink);border-color:var(--ux-line-2);box-shadow:0 22px 46px -22px var(--ux-shadow-strong)}
 .tabs.u040-rail.is-wide{--rw:216px}
@@ -15661,9 +15666,9 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .ux-pill{
   position:absolute;left:0;top:5px;bottom:5px;width:var(--w,0px);
   border-radius:999px;background:var(--ux-ink);
-  transform:translateX(var(--x,5px));
+  transform:translate3d(var(--x,5px),0,0);
   box-shadow:0 8px 16px -10px var(--ux-shadow-strong);
-  transition:transform .48s var(--ux-spring),width .48s var(--ux-spring),opacity .2s;
+  transition:transform .42s var(--ux-spring),opacity .18s var(--ux-ease);
   z-index:0;pointer-events:none;
 }
 .u040-hl{
@@ -15688,7 +15693,6 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
   position:absolute;left:33px;top:6px;min-width:18px;height:18px;padding:0 5px;
   border-radius:999px;background:#FF5A6E;color:#fff;font-size:10px;font-weight:850;
   display:grid;place-items:center;font-style:normal;box-shadow:0 0 0 2px var(--ux-surface);
-  transition:left .44s var(--ux-spring);
 }
 .u040-rail.is-wide .tabBtn .tabPill{left:auto;right:10px;top:50%;transform:translateY(-50%)}
 .tabBtn:hover:not(:disabled){opacity:1;color:var(--ux-ink);transform:none}
@@ -15744,9 +15748,7 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 /* #047 Spline Chart + Elastic Segmented Period Pill */
 .u047-card{position:relative;display:flex;flex-direction:column;padding:16px 18px 0;border-radius:24px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:var(--shadow);overflow:hidden}
 .u047-seg{position:relative;display:grid;grid-template-columns:repeat(4,1fr);padding:4px;border-radius:14px;background:var(--ux-surface-2);border:1px solid var(--ux-line);margin-top:10px}
-.u047-knob{position:absolute;top:4px;bottom:4px;left:var(--l,4px);right:var(--r,4px);border-radius:10px;background:var(--ux-surface);box-shadow:0 4px 12px -6px var(--ux-shadow-strong),0 0 0 1px var(--ux-line)}
-.u047-seg.go-r .u047-knob{transition:right .3s var(--ux-ease),left .5s var(--ux-spring) .06s}
-.u047-seg.go-l .u047-knob{transition:left .3s var(--ux-ease),right .5s var(--ux-spring) .06s}
+.u047-knob{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px) / 4);border-radius:10px;background:var(--ux-surface);box-shadow:0 4px 12px -6px var(--ux-shadow-strong),0 0 0 1px var(--ux-line);transform:translate3d(calc(var(--idx,0) * 100%),0,0);transition:transform .42s var(--ux-spring)}
 .u047-opt{position:relative;z-index:1;height:32px;border:0;padding:0;border-radius:10px;background:none!important;font-size:11.5px;font-weight:700;color:var(--ux-ink-3);min-height:32px;transition:color .25s,transform .3s var(--ux-spring)}
 .u047-opt:hover{color:var(--ux-ink-2);transform:none}
 .u047-opt[aria-checked="true"]{color:var(--ux-ink)}
@@ -15884,25 +15886,25 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .u228-card:hover{border-color:color-mix(in srgb,var(--ux-accent) 34%,transparent);box-shadow:0 16px 34px -20px var(--ux-shadow)}
 
 /* #229 Terminal Log Window Chrome */
-.u229-tm{border-radius:18px;background:#0B0D12;border:1px solid #232733;box-shadow:0 22px 44px -22px rgba(0,0,0,.6);overflow:hidden;color:#D1D5DB}
+.u229-tm{border-radius:18px;background:#0B0D12;border:1px solid #232733;box-shadow:0 22px 44px -22px rgba(0,0,0,.6);overflow:hidden;color:#D1D5DB;contain:layout paint}
 .u229-bar{display:flex;align-items:center;gap:7px;height:34px;padding:0 14px;border-bottom:1px solid #1E222C;background:#0F1219}
 .u229-bar i{width:10px;height:10px;border-radius:50%}
 .u229-bar i:nth-child(1){background:#F87171}.u229-bar i:nth-child(2){background:#FBBF24}.u229-bar i:nth-child(3){background:#34D399}
 .u229-bar span{margin-left:auto;color:#9CA3AF;font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace}
-.u229-tm pre.logs{border:0!important;border-radius:0!important;background:transparent!important;margin:0}
+.u229-tm pre.logs{border:0!important;border-radius:0!important;background:transparent!important;margin:0;contain:strict}
 .u229-foot{display:flex;align-items:center;gap:6px;padding:6px 14px;border-top:1px solid #1E222C;background:#0D1017;font:600 10.5px ui-monospace,Menlo,monospace;color:#9CA3AF}
 .u229-cu{display:inline-block;width:6px;height:12px;background:#34D399;animation:u229-bl 1s steps(1) infinite}
 @keyframes u229-bl{50%{opacity:0}}
 
-/* #388 Blur-Reveal Rotating Status Banner */
-.u388-banner{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 18px;margin:0 0 14px;border-radius:18px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:var(--shadow);overflow:hidden}
+/* #388 Word-Reveal Rotating Status Banner */
+.u388-banner{position:relative;display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 18px;margin:0 0 14px;border-radius:18px;background:var(--ux-surface);border:1px solid var(--ux-line);box-shadow:var(--shadow);overflow:hidden;contain:layout paint}
 .u388-st{flex:1;min-width:0;min-height:24px;display:flex;align-items:center}
 .u388-q{margin:0;font-size:13px;font-weight:700;color:var(--ux-ink);letter-spacing:-.01em}
-.u388-w{display:inline-block;opacity:0;transform:translate3d(0,-5px,0) scale(1.03);transition:opacity .38s var(--ux-ease),transform .52s var(--ux-spring);transition-delay:calc(var(--i,0) * 26ms)}
+.u388-w{display:inline-block;opacity:0;transform:translate3d(0,-5px,0) scale(1.03);transition:opacity .32s var(--ux-ease),transform .44s var(--ux-spring);transition-delay:calc(var(--i,0) * 22ms)}
 .u388-q.in .u388-w{opacity:1;transform:none}
-.u388-dots{display:flex;align-items:center;gap:4px;flex:none}
-.u388-dot{width:24px;height:5px;border:0;min-height:5px;padding:0;border-radius:999px;background:var(--ux-line-2);transition:width .35s var(--ux-spring),background-color .25s}
-.u388-dot.on{width:38px;background:var(--ux-accent)}
+.u388-dots{display:flex;align-items:center;gap:6px;flex:none}
+.u388-dot{width:28px;height:5px;border:0;min-height:5px;padding:0;border-radius:999px;background:var(--ux-line-2);transform:scaleX(.78);transition:transform .32s var(--ux-spring),background-color .2s}
+.u388-dot.on{transform:scaleX(1.18);background:var(--ux-accent)}
 .u388-pv,.u388-nx{width:30px;height:30px;min-height:30px;padding:0;border-radius:50%;display:grid;place-items:center;background:var(--ux-surface-2);border:1px solid var(--ux-line)}
 .u388-pv svg,.u388-nx svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 
@@ -15988,12 +15990,12 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .speedRow{display:grid;grid-template-columns:150px minmax(60px,1fr) 96px;align-items:center;gap:12px;font-size:12px}
 .speedName{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .speedTrack,.progressTrack{height:9px;border-radius:999px;background:var(--ux-surface-3);overflow:hidden}
-.speedTrack i,.progressTrack i{display:block;height:100%;min-width:0;border-radius:inherit;background:var(--ux-grad);transition:width .4s var(--ux-ease)}
+.speedTrack i,.progressTrack i{display:block;width:100%;height:100%;border-radius:inherit;background:var(--ux-grad);transform-origin:0 50%;transform:scaleX(var(--p,0));transition:transform .36s var(--ux-ease)}
 .speedValue{text-align:right;color:var(--ux-ink-2);font-variant-numeric:tabular-nums;font-size:11.5px;font-weight:650}
 .overviewGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px;margin:10px 0 14px}
 .overviewAccountsHead{margin:16px 0 0}
-.accountOverview{padding:18px;min-width:0;transition:border-color .22s,box-shadow .22s,transform .28s var(--ux-spring)}
-.accountOverview:hover{transform:translateY(-2px)}
+.accountOverview{padding:18px;min-width:0;contain:layout paint;content-visibility:auto;contain-intrinsic-size:auto 290px;transition:border-color .2s,transform .24s var(--ux-spring)}
+.accountOverview:hover{transform:translate3d(0,-2px,0)}
 .accountOverview[data-card-state="submitted"],.accountOverview[data-card-state="finished"]{border-color:color-mix(in srgb,var(--ux-mint) 45%,transparent)!important;box-shadow:0 12px 26px -14px color-mix(in srgb,var(--ux-mint) 40%,transparent)}
 .accountOverview[data-card-state="submitted"] .progressTrack i,.accountOverview[data-card-state="finished"] .progressTrack i{background:linear-gradient(90deg,#34d399,var(--ux-mint))!important}
 .overviewCardHead{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
@@ -16014,7 +16016,7 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .statsSection{padding:18px;margin-bottom:14px}
 .statsSection[hidden]{display:none}
 .statsChartsGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:12px}
-.statsChartCard,.statsCountCard{border:1px solid var(--ux-line);border-radius:20px;padding:16px;background:var(--ux-surface);box-shadow:var(--shadow);min-width:0}
+.statsChartCard,.statsCountCard{border:1px solid var(--ux-line);border-radius:20px;padding:16px;background:var(--ux-surface);box-shadow:var(--shadow);min-width:0;contain:layout paint;content-visibility:auto;contain-intrinsic-size:auto 280px}
 .statsChartHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:8px}
 .statsChartSvgBox{background:var(--ux-surface-2);border:1px solid var(--ux-line);border-radius:14px;padding:8px 8px 4px;margin:8px 0}
 .statsMapRow{display:flex;flex-wrap:wrap;gap:4px;margin-top:8px}
@@ -16114,9 +16116,9 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
   border-radius:26px;border:1px solid rgba(255,255,255,.14);
   background:#090A0F;color:#fff;
   box-shadow:0 18px 40px -12px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.06);
-  white-space:nowrap;will-change:transform,opacity,border-radius;
+  white-space:nowrap;contain:layout paint;
   transform:translate3d(-50%,0,0) scale(1);
-  transition:transform .52s cubic-bezier(.3,1.32,.5,1),opacity .26s var(--ux-ease),border-radius .52s cubic-bezier(.3,1.2,.5,1),box-shadow .3s;
+  transition:transform .42s cubic-bezier(.3,1.32,.5,1),opacity .22s var(--ux-ease);
 }
 .dock.u459-dock:hover{box-shadow:0 22px 48px -12px rgba(0,0,0,.72),0 0 0 1px rgba(255,255,255,.16)}
 .u459-ring{width:22px;height:22px;flex:none;transform:rotate(-90deg)}
@@ -16142,22 +16144,21 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 .wrap{transition:opacity .28s var(--ux-ease),transform .42s var(--ux-ease)}
 .wrap.compact{position:static!important;left:auto!important;bottom:auto!important;transform:none!important;width:auto!important;max-width:none!important;margin:0!important;padding:0!important}
 .wrap.compact>:not(#compactPanel):not(#dock){display:none!important}
-.wrap.compact #dock{opacity:0;pointer-events:none;transform:translate3d(calc(50vw - 260px),18px,0) scale(.62);border-radius:16px}
+.wrap.compact #dock{opacity:0;pointer-events:none;transform:translate3d(calc(50vw - 260px),18px,0) scale(.62)}
 .wrap.compact #backToTopBtn{display:none!important}
 .compactPanel{
   display:flex;position:fixed;right:16px;bottom:16px;z-index:100000;
   width:min(540px,calc(100vw - 24px));max-height:min(78vh,740px);overflow:hidden;
-  flex-direction:column;padding:15px;border:1px solid var(--ux-line-2);border-radius:28px;
+  flex-direction:column;padding:15px;border:1px solid var(--ux-line-2);border-radius:24px;
   background:var(--ux-surface);box-shadow:0 28px 68px -18px var(--ux-shadow-strong);color:var(--ux-ink);
-  opacity:0;visibility:hidden;pointer-events:none;
-  transform:translate3d(-120px,36px,0) scale(.68);transform-origin:bottom center;
-  will-change:transform,opacity,border-radius;
-  transition:opacity .24s var(--ux-ease),transform .56s cubic-bezier(.3,1.32,.5,1),border-radius .52s var(--ux-ease),visibility 0s .56s;
+  opacity:0;visibility:hidden;pointer-events:none;contain:layout paint;
+  transform:translate3d(-90px,28px,0) scale(.72);transform-origin:bottom center;
+  transition:opacity .22s var(--ux-ease),transform .44s cubic-bezier(.3,1.32,.5,1),visibility 0s .44s;
 }
 .wrap.compact #compactPanel{
-  opacity:1;visibility:visible;pointer-events:auto;border-radius:24px;
+  opacity:1;visibility:visible;pointer-events:auto;
   transform:translate3d(0,0,0) scale(1);transform-origin:bottom right;
-  transition:opacity .32s var(--ux-ease) .04s,transform .58s cubic-bezier(.3,1.32,.5,1),border-radius .52s var(--ux-ease),visibility 0s;
+  transition:opacity .26s var(--ux-ease) .02s,transform .46s cubic-bezier(.3,1.32,.5,1),visibility 0s;
 }
 .compactHead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:11px;border-bottom:1px solid var(--ux-line)}
 .compactHeadTitle{display:flex;align-items:center;gap:10px;min-width:0}
@@ -16171,28 +16172,28 @@ button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 /* Modals, Astra x Lucian Split Auth Gate & #062/#036 Sign-in Feedback */
 body.auth-locked{padding-bottom:0;overflow:hidden}
 body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopBtn{display:none!important}
-.modalGate{display:none;position:fixed;inset:0;z-index:200000;place-items:center;padding:20px;background:rgba(7,8,13,.76);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}.modalGate.open{display:grid}
-#authGate{padding:0;place-items:stretch;overflow:auto;background:var(--ux-page);backdrop-filter:none}
+.modalGate{display:none;position:fixed;inset:0;z-index:200000;place-items:center;padding:20px;background:rgba(7,8,13,.84)}.modalGate.open{display:grid}
+#authGate{padding:0;place-items:stretch;overflow:auto;background:var(--ux-page)}
 .astraShell{min-height:100vh;width:100%;display:grid;grid-template-columns:minmax(0,1.06fr) minmax(420px,.94fr);background:var(--ux-surface)}
 .astraHero{
   position:relative;overflow:hidden;isolation:isolate;min-height:100vh;
   display:flex;flex-direction:column;justify-content:space-between;
-  padding:36px clamp(26px,5vw,72px) 28px;background:#091329;color:#fff;
+  padding:36px clamp(26px,5vw,72px) 28px;background:#091329;color:#fff;contain:layout paint;
 }
 .astraHeroBg{
-  position:absolute;inset:0;z-index:-2;background-size:cover;transform:scale(1.02);
-  transition:opacity .72s var(--ux-ease),transform 1.1s var(--ux-ease);
+  position:absolute;inset:0;z-index:-2;overflow:hidden;pointer-events:none;
+  transition:opacity .48s var(--ux-ease);
 }
-.astraHeroBgLogin{
-  background-image:linear-gradient(180deg,rgba(5,10,23,.06) 0%,rgba(5,10,23,.26) 40%,rgba(5,10,23,.86) 100%),url("/assets/astra-hero-login.jpg");
-  background-position:38% center;opacity:.94;
-}
-.astraHeroBgReg{
-  background-image:linear-gradient(180deg,rgba(5,10,23,.08) 0%,rgba(5,10,23,.28) 40%,rgba(5,10,23,.88) 100%),url("/assets/astra-hero-register.jpg");
-  background-position:center;opacity:0;transform:scale(1.06);
-}
-.astraHero.register-mode .astraHeroBgLogin{opacity:0;transform:scale(1.05)}
-.astraHero.register-mode .astraHeroBgReg{opacity:.96;transform:scale(1.015)}
+.astraHeroBg img{width:100%;height:100%;object-fit:cover;display:block}
+.astraHeroBg::after{content:"";position:absolute;inset:0}
+.astraHeroBgLogin{opacity:.94}
+.astraHeroBgLogin img{object-position:38% center}
+.astraHeroBgLogin::after{background:linear-gradient(180deg,rgba(5,10,23,.06) 0%,rgba(5,10,23,.26) 40%,rgba(5,10,23,.86) 100%)}
+.astraHeroBgReg{opacity:0}
+.astraHeroBgReg img{object-position:center}
+.astraHeroBgReg::after{background:linear-gradient(180deg,rgba(5,10,23,.08) 0%,rgba(5,10,23,.28) 40%,rgba(5,10,23,.88) 100%)}
+.astraHero.register-mode .astraHeroBgLogin{opacity:0}
+.astraHero.register-mode .astraHeroBgReg{opacity:.96}
 .astraHero::after{
   content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
   background:radial-gradient(ellipse at 72% 18%,rgba(92,160,255,.22),transparent 42%),linear-gradient(90deg,rgba(5,10,23,.05),rgba(5,10,23,.14));
@@ -16210,14 +16211,14 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 .astraHero.u216-in .astraHeroCopy [data-s]{opacity:1;transform:none}
 .astraHero.u216-in .astraHeroCopy .u216-w>span{transform:none}
 .astraHero.u216-snap .astraHeroCopy [data-s],.astraHero.u216-snap .astraHeroCopy .u216-w>span{transition:none!important}
-.astraEyebrow{display:inline-flex;align-items:center;gap:9px;color:#f5f8ff;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.11);backdrop-filter:blur(16px);border-radius:999px;padding:7px 14px;font-size:11.5px;font-weight:700;box-shadow:0 8px 28px rgba(0,0,0,.14)}
+.astraEyebrow{display:inline-flex;align-items:center;gap:9px;color:#f5f8ff;border:1px solid rgba(255,255,255,.25);background:rgba(12,18,36,.58);border-radius:999px;padding:7px 14px;font-size:11.5px;font-weight:700}
 .astraEyebrow i{width:7px;height:7px;border-radius:50%;background:#8dbbff;box-shadow:0 0 14px rgba(141,187,255,.9)}
 .astraHero.register-mode .astraEyebrow i{background:#c4b5fd;box-shadow:0 0 14px #c4b5fd}
 .astraHeroCopy h1{color:#fff;font-size:clamp(36px,4.6vw,60px);font-weight:750;line-height:1.05;letter-spacing:-.055em;margin:20px 0 14px;text-wrap:balance}
 .astraHeroCopy h1 .astraGrad{background:linear-gradient(100deg,#fff 8%,#c9ddff 52%,#a5b4fc 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
 .astraHeroDesc{color:rgba(241,246,255,.78);font-size:14.5px;line-height:1.72;max-width:460px;margin:0}
 .astraPerks{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
-.astraPerk{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(10px);color:#eef4ff;font-size:11.5px;font-weight:650}
+.astraPerk{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:rgba(12,18,36,.52);border:1px solid rgba(255,255,255,.18);color:#eef4ff;font-size:11.5px;font-weight:650}
 .astraHeroFoot{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-top:16px;border-top:1px solid rgba(255,255,255,.16);color:rgba(230,239,255,.68);font-size:11.5px}
 .astraHeroFoot .status{display:inline-flex;align-items:center;gap:7px}
 .astraHeroFoot .status::before{content:"";width:7px;height:7px;border-radius:50%;background:#36d399;box-shadow:0 0 10px rgba(54,211,153,.85)}
@@ -16232,25 +16233,23 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 .astraIntro{color:var(--ux-ink-2);font-size:13.5px;line-height:1.6;margin:0 0 22px;transition:opacity .22s var(--ux-ease),transform .38s var(--ux-spring)}
 .astraHeadSwap h2,.astraHeadSwap .astraIntro{opacity:0;transform:translateY(6px)}
 .astraTabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line);margin-bottom:20px;position:relative;isolation:isolate}
-.astraTabs .ux-pill{position:absolute;top:4px;bottom:4px;left:var(--l,4px);right:var(--r,50%);width:auto;height:auto;transform:none;border-radius:999px;background:var(--ux-ink);box-shadow:0 6px 14px -6px var(--ux-shadow-strong)}
-.astraTabs.go-r .ux-pill{transition:right .3s var(--ux-ease),left .52s var(--ux-spring) .06s}
-.astraTabs.go-l .ux-pill{transition:left .3s var(--ux-ease),right .52s var(--ux-spring) .06s}
-.astraTabs button{position:relative;z-index:1;border:0;background:transparent!important;padding:9px 12px;border-radius:999px;color:var(--ux-ink-2);font-weight:750;font-size:13px;min-height:40px;transition:color .25s,transform .3s var(--ux-spring)}
+.astraTabs .ux-pill{position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);height:auto;transform:translate3d(var(--tx,0%),0,0);border-radius:999px;background:var(--ux-ink);box-shadow:0 6px 14px -6px var(--ux-shadow-strong);transition:transform .38s var(--ux-spring)}
+.astraTabs button{position:relative;z-index:1;border:0;background:transparent!important;padding:9px 12px;border-radius:999px;color:var(--ux-ink-2);font-weight:750;font-size:13px;min-height:40px;transition:color .2s}
 .astraTabs button.active{color:var(--ux-page)}
 .astraTabs button:hover:not(:disabled){transform:none;color:var(--ux-ink)}
-/* Smooth Sliding + Morphing Height Auth Stage */
-.astraFormStage{position:relative;overflow:hidden;transition:height .46s var(--ux-ease);will-change:height}
+/* Compositor-Only Crossfade & Horizontal Slide Auth Stage (zero height reflow) */
+.astraFormStage{position:relative;overflow:hidden;contain:layout style}
 .astraForm{
   position:absolute;left:0;right:0;top:0;width:100%;
   opacity:0;visibility:hidden;pointer-events:none;
-  transform:translate3d(26px,0,0) scale(.985);will-change:transform,opacity;
-  transition:opacity .28s var(--ux-ease),transform .44s var(--ux-spring),visibility 0s .44s;
+  transform:translate3d(22px,0,0) scale(.985);
+  transition:opacity .22s var(--ux-ease),transform .34s var(--ux-spring),visibility 0s .34s;
 }
-.astraForm.is-left{transform:translate3d(-26px,0,0) scale(.985)}
+.astraForm.is-left{transform:translate3d(-22px,0,0) scale(.985)}
 .astraForm.is-active{
   position:relative;opacity:1;visibility:visible;pointer-events:auto;
   transform:none;
-  transition:opacity .32s var(--ux-ease) .04s,transform .48s var(--ux-spring) .02s,visibility 0s;
+  transition:opacity .26s var(--ux-ease) .03s,transform .38s var(--ux-spring) .02s,visibility 0s;
 }
 .astraForm[hidden]{display:block!important}
 .astraSavedHint{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;margin-bottom:14px;border-radius:12px;background:var(--ux-accent-soft);border:1px solid color-mix(in srgb,var(--ux-accent) 26%,transparent);font-size:12px}
@@ -16379,9 +16378,9 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
   .appShell{flex-direction:column}
   .tabs.u040-rail,.tabs.u040-rail.is-wide{
     position:sticky;top:86px;width:100%;flex:none;border-radius:999px;padding:5px;flex-direction:row;align-items:center;
-    background:var(--ux-glass);color:var(--ux-ink);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);
+    background:var(--ux-surface);color:var(--ux-ink);border:1px solid var(--ux-line);
   }
-  :root[data-theme="dark"] .tabs.u040-rail{background:var(--ux-glass)}
+  :root[data-theme="dark"] .tabs.u040-rail{background:var(--ux-surface)}
   .u040-top,.u040-tog,.u040-me,.u040-hl::before{display:none}
   .u040-nav{flex-direction:row;overflow-x:auto;scrollbar-width:none;gap:4px}
   .u040-nav::-webkit-scrollbar{display:none}
@@ -16393,6 +16392,17 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
   .u201-flow{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:760px){.summaryGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.miniStats{grid-template-columns:repeat(2,minmax(0,1fr))}.overviewGrid,.settingsGrid,.statsChartsGrid,.statsCountCards{grid-template-columns:1fr}.typePills{grid-template-columns:1fr}.overviewHead,.viewHead{align-items:flex-start;flex-direction:column}.quickActions{width:100%}.quickActions button{flex:1 1 30%}.dock{max-width:calc(100vw - 24px)}}
+/* Adaptive Lightweight Mode (auto-enabled on Software / WARP / SwiftShader / Windows Sandbox or <40fps) */
+html.lite-fx *{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+html.lite-fx{--ux-ease:ease-out;--ux-spring:ease-out}
+html.lite-fx .controls,html.lite-fx .workflow,html.lite-fx .panel,html.lite-fx .subSectionCard,html.lite-fx .summaryCard,html.lite-fx .speedPanel,html.lite-fx .accountOverview,html.lite-fx .overviewTools,html.lite-fx .settingCard,html.lite-fx .statsSection,html.lite-fx .logTools,html.lite-fx .questionTools,html.lite-fx .questionCard,html.lite-fx .tabs.u040-rail,html.lite-fx .compactPanel,html.lite-fx .u435-t,html.lite-fx .ux-sel-menu{box-shadow:0 2px 10px rgba(0,0,0,.09)!important}
+html.lite-fx .liveBadge i,html.lite-fx .u047-halo,html.lite-fx .u459-eq i,html.lite-fx .u229-cu,html.lite-fx .u021-stars i{animation:none!important}
+html.lite-fx .tabs.u040-rail{transition:none!important}
+html.lite-fx .astraHeroBg,html.lite-fx .astraForm,html.lite-fx .u040-hl,html.lite-fx .ux-pill,html.lite-fx .u047-knob,html.lite-fx .u435-t,html.lite-fx .compactPanel,html.lite-fx .u459-dock,html.lite-fx .ux-sel-menu{transition-duration:.14s!important;transition-delay:0s!important}
+html.lite-fx .astraHeroCopy [data-s],html.lite-fx .astraHeroCopy .u216-w>span,html.lite-fx .u388-w{transition-duration:.12s!important;transition-delay:0s!important}
+html.lite-fx .view.active{animation-duration:.12s!important}
+html.lite-fx button:hover:not(:disabled),html.lite-fx .accountOverview:hover{transform:none!important}
+html.no-fx *,html.no-fx *::before,html.no-fx *::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
 @media(max-width:560px){
   body{padding-bottom:130px}
   .wrap{margin:10px auto;padding:0 10px}
@@ -16546,7 +16556,7 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 <article class="settingCard"><h3>Màu sắc &amp; Chế độ Sáng / Tối</h3><div class="u021-box" id="settingsSkySwitch"><button type="button" class="u021-sw" id="settingsSkyBtn" role="switch" aria-checked="false" aria-label="Chuyển chế độ ban đêm"><span class="u021-halo" aria-hidden="true"><i></i><i></i></span><span class="u021-stars" aria-hidden="true"><i style="left:18px;top:12px"></i><i style="left:36px;top:34px;animation-delay:-.6s;width:2px;height:2px"></i><i style="left:54px;top:16px;animation-delay:-1.2s"></i><i style="left:28px;top:42px;animation-delay:-1.8s;width:2px;height:2px"></i><i style="left:66px;top:36px;animation-delay:-.9s;width:2px;height:2px"></i></span><span class="u021-clouds" aria-hidden="true"><i></i></span><span class="u021-knob" aria-hidden="true"><span class="u021-moon"><i></i><i></i><i></i></span></span></button><p class="u021-lab"><span>Chế độ ban ngày · Sáng</span><span>Chế độ ban đêm · Tối</span></p></div><p class="small">Chọn màu nền, khung, chữ và nút. Mỗi chế độ sáng/tối lưu bảng màu riêng.</p><div class="colorGrid"><label>Nền chính<input type="color" id="colorPageBg"></label><label>Nền khung<input type="color" id="colorSurface"></label><label>Chữ<input type="color" id="colorText"></label><label>Viền<input type="color" id="colorBorder"></label><label>Nền nút<input type="color" id="colorButtonBg"></label><label>Chữ nút<input type="color" id="colorButtonText"></label><label>Nút chính<input type="color" id="colorAccent"></label><label>Chữ nút chính<input type="color" id="colorAccentText"></label></div></article>
 <article class="settingCard"><h3>Cho phép điện thoại truy cập</h3><label class="checkRow"><input id="lanAccessEnabled" type="checkbox"><span>Mở dashboard trong cùng mạng Wi-Fi</span></label><div class="field"><label for="lanAccessPin">Mã PIN truy cập (8–64 ký tự)</label><input id="lanAccessPin" type="password" autocomplete="new-password" placeholder="Đặt mã PIN để bảo vệ dashboard"></div><p id="lanAccessStatus" class="small">Chưa bật truy cập điện thoại.</p><p id="lanAccessUrl" class="small"></p><p class="small">Sau khi lưu, khởi động lại script để mở cổng mạng. Điện thoại và máy tính cần dùng cùng Wi-Fi.</p></article>
 <article class="settingCard"><h3>Sao lưu và nạp cấu hình</h3><div class="settingActions"><button id="exportSettings">Tải toàn bộ thông số</button><button id="importSettings">Nạp file thông số</button><input type="file" id="settingsFile" accept="application/json,.json" hidden></div><p class="small">File gồm màu sắc, thời gian, model, webhook Discord, API key và toàn bộ tên/mật khẩu tài khoản.</p></article>
-<article class="settingCard"><h3>Giao diện và dữ liệu</h3><div class="settingActions"><button id="saveSettings" class="primary">Lưu cài đặt</button><button id="enableNotifications">Bật thông báo</button><button id="compactToggle">Thu gọn thành bảng nổi</button><button id="clearAll" class="danger">Xóa thông tin đăng nhập đã lưu</button></div><p id="settingsMessage" class="small" aria-live="polite"></p></article>
+<article class="settingCard"><h3>Giao diện và dữ liệu</h3><div class="field" style="margin-bottom:10px"><label for="fxModeSelect">Hiệu ứng chuyển cảnh (tự tối ưu trên máy yếu / Sandbox)</label><select id="fxModeSelect"><option value="auto">Tự động (khuyên dùng — nhận diện GPU)</option><option value="full">Đầy đủ (Full GPU)</option><option value="lite">Nhẹ (giảm tải CPU/Sandbox)</option><option value="off">Tắt hiệu ứng (tốc độ tối đa)</option></select></div><div class="settingActions"><button id="saveSettings" class="primary">Lưu cài đặt</button><button id="enableNotifications">Bật thông báo</button><button id="compactToggle">Thu gọn thành bảng nổi</button><button id="clearAll" class="danger">Xóa thông tin đăng nhập đã lưu</button></div><p id="settingsMessage" class="small" aria-live="polite"></p></article>
 </div></section>
 </div></div>
 <div class="dock u459-dock is-paused" id="dock"><svg class="u459-ring" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="fg" id="u459RingFg" cx="12" cy="12" r="9"/></svg><span class="u459-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span class="dockCount" id="dockCount">OnLuyen · đang kết nối</span><div class="u459-bs"><button class="u459-cb is-org" id="dockEnd" disabled>Kết thúc</button><button class="u459-cb is-grn" id="dockSubmit" disabled>Nộp đã chọn</button><button class="u459-cb is-pill-w" id="dockExpand">Thu gọn</button></div></div>
@@ -16554,8 +16564,8 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 <div class="modalGate" id="authGate">
   <div class="astraShell">
     <section class="astraHero u216-in" id="astraHero" aria-label="Giới thiệu OnLuyen Tool">
-      <div class="astraHeroBg astraHeroBgLogin" aria-hidden="true"></div>
-      <div class="astraHeroBg astraHeroBgReg" aria-hidden="true"></div>
+      <div class="astraHeroBg astraHeroBgLogin" aria-hidden="true"><img src="/assets/astra-hero-login.jpg" alt="" decoding="async" fetchpriority="high"></div>
+      <div class="astraHeroBg astraHeroBgReg" aria-hidden="true"><img src="/assets/astra-hero-register.jpg" alt="" decoding="async" loading="eager"></div>
       <div class="astraBrand" data-s style="--d:0">
         <div class="astraBrandMark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none"><path d="m3 9 9-5 9 5-9 5-9-5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M6.5 11.2v4.1c3.3 2.7 7.7 2.7 11 0v-4.1M21 9v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -16720,6 +16730,60 @@ function makePanel(i){if(panels.has(i))return;const p=document.createElement('se
 let latestAccounts=[], activeTab=localStorage.getItem('onluyen.dashboard.tab')||'overview', questionCache=[], statsSubMode=localStorage.getItem('onluyen.dashboard.stats_sub')||'all';
 const escapeHtml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 const formatDuration=s=>{if(s==null||!Number.isFinite(Number(s)))return 'Chưa đủ dữ liệu';s=Math.max(0,Math.round(Number(s)));if(s<60)return s+' giây';const m=Math.floor(s/60),h=Math.floor(m/60);return h?`${h} giờ ${m%60} phút`:`${m} phút`};
+/* Adaptive Performance Engine: detects Software/WARP/SwiftShader or low FPS and activates .lite-fx */
+window._uxTransitionUntil=0;
+function markUiTransition(ms=420){window._uxTransitionUntil=Math.max(window._uxTransitionUntil||0,performance.now()+ms)}
+let _sharedStatePromise=null,_sharedStateData=null,_sharedStateAt=0;
+async function fetchSharedState(maxAgeMs=450){
+  const now=performance.now();
+  if(_sharedStateData&&(now-_sharedStateAt)<maxAgeMs)return _sharedStateData;
+  if(_sharedStatePromise)return await _sharedStatePromise;
+  _sharedStatePromise=api('/api/state').then(d=>{_sharedStateData=d;_sharedStateAt=performance.now();return d}).finally(()=>{_sharedStatePromise=null});
+  return await _sharedStatePromise;
+}
+function _readFxPref(){try{const v=localStorage.getItem('onluyen.dashboard.fx_mode');return ['auto','full','lite','off'].includes(v)?v:'auto'}catch(_){return 'auto'}}
+function _detectSoftwareGpu(){
+  if(window._swGpuCached!==undefined)return window._swGpuCached;
+  let sw=false;
+  try{
+    const c=document.createElement('canvas');
+    const gl=c.getContext('webgl')||c.getContext('experimental-webgl');
+    if(!gl){sw=true}
+    else{
+      const dbg=gl.getExtension('WEBGL_debug_renderer_info');
+      const ren=String(dbg?gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL):gl.getParameter(gl.RENDERER)||'');
+      if(/swiftshader|microsoft basic render|llvmpipe|software|warp|subzero|virgl/i.test(ren))sw=true;
+    }
+  }catch(_){sw=true}
+  window._swGpuCached=sw;return sw;
+}
+function applyFxMode(pref){
+  const mode=['auto','full','lite','off'].includes(pref)?pref:_readFxPref();
+  const root=document.documentElement;
+  const rm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let lite=false,off=false;
+  if(mode==='off'){lite=true;off=true}
+  else if(mode==='lite'){lite=true}
+  else if(mode==='auto'){if(rm){lite=true;off=true}else if(_detectSoftwareGpu()||window._fpsProbeLite){lite=true}}
+  root.classList.toggle('lite-fx',lite);
+  root.classList.toggle('no-fx',off);
+  const sel=document.getElementById('fxModeSelect');
+  if(sel&&sel.value!==mode)sel.value=mode;
+  return {mode,lite,off};
+}
+applyFxMode();
+if(!document.documentElement.classList.contains('lite-fx')&&_readFxPref()==='auto'){
+  setTimeout(()=>{
+    let frames=0,t0=0;
+    const probe=now=>{
+      if(!t0)t0=now;
+      frames++;
+      if(now-t0<1400){requestAnimationFrame(probe)}
+      else if((frames*1000)/(now-t0)<40&&_readFxPref()==='auto'){window._fpsProbeLite=true;applyFxMode('auto')}
+    };
+    requestAnimationFrame(probe);
+  },250);
+}
 function syncSlidingPill(navSel,pillId,activeSel,animate=true){
   const nav=document.querySelector(navSel),pill=document.getElementById(pillId);if(!nav||!pill)return;
   const act=nav.querySelector(activeSel);if(!act){pill.style.opacity='0';return}
@@ -16727,11 +16791,11 @@ function syncSlidingPill(navSel,pillId,activeSel,animate=true){
   if(navSel==='#tabs'&&window.innerWidth>900){
     const top=act.offsetTop;
     pill.style.opacity='1';pill.style.setProperty('--y',top+'px');
-  }else{
+  }else if(navSel!=='#authTabsNav'){
     if(act.offsetWidth<=0){pill.style.opacity='0';return}
     pill.style.opacity='1';pill.style.setProperty('--x',act.offsetLeft+'px');pill.style.setProperty('--w',act.offsetWidth+'px');
   }
-  if(!animate){void pill.offsetWidth;pill.style.transition=''}
+  if(!animate)requestAnimationFrame(()=>{pill.style.transition=''});
 }
 function wireTabKeys(navSel,btnSel,onPick){const nav=document.querySelector(navSel);if(!nav)return;const btns=[...nav.querySelectorAll(btnSel)];btns.forEach((b,i)=>{b.addEventListener('keydown',e=>{const isVert=navSel==='#tabs'&&window.innerWidth>900;const d=(isVert?(e.key==='ArrowDown'?1:e.key==='ArrowUp'?-1:0):(e.key==='ArrowRight'?1:e.key==='ArrowLeft'?-1:0));if(!d)return;e.preventDefault();const next=btns[(i+d+btns.length)%btns.length];onPick(next);next.focus()})})}
 function setStatsSub(mode){if(!['all','charts','counts'].includes(mode))mode='all';statsSubMode=mode;localStorage.setItem('onluyen.dashboard.stats_sub',mode);document.querySelectorAll('.statsSubBtn').forEach(b=>{const on=b.dataset.statsSub===mode;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');b.tabIndex=on?0:-1});const ch=document.getElementById('statsSubCharts'),ct=document.getElementById('statsSubCounts');if(ch)ch.hidden=(mode==='counts');if(ct)ct.hidden=(mode==='charts');requestAnimationFrame(()=>syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active'))}
@@ -16739,14 +16803,15 @@ document.getElementById('statsSubNav')?.addEventListener('click',e=>{const b=e.t
 wireTabKeys('#statsSubNav','.statsSubBtn',b=>setStatsSub(b.dataset.statsSub));
 document.getElementById('statsAccountFilter')?.addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.stats_account',document.getElementById('statsAccountFilter').value);renderStats(latestAccounts)});
 setStatsSub(statsSubMode);
-function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>{const on=b.dataset.tab===name;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');b.tabIndex=on?0:-1});document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));requestAnimationFrame(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active');if(name==='stats')syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false)});if(name==='questions')loadQuestionHistory();if(name==='logs')renderLogs(latestAccounts);if(name==='stats')renderStats(latestAccounts);if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}}
+function setActiveTab(name){if(!document.getElementById('view-'+name))name='overview';markUiTransition(360);activeTab=name;localStorage.setItem('onluyen.dashboard.tab',name);document.querySelectorAll('.tabBtn').forEach(b=>{const on=b.dataset.tab===name;b.classList.toggle('active',on);b.setAttribute('aria-selected',on?'true':'false');if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');b.tabIndex=on?0:-1});document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id==='view-'+name));requestAnimationFrame(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active');if(name==='stats')syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false)});clearTimeout(setActiveTab._postTimer);setActiveTab._postTimer=setTimeout(()=>{if(activeTab!==name)return;if(name==='questions')loadQuestionHistory();else if(name==='logs')renderLogs(latestAccounts);else if(name==='stats')renderStats(latestAccounts);else if(name==='settings'){refreshDiscordState();loadAdminKeyInfo()}},160)}
 (function(){const rail=document.getElementById('tabs'),tog=document.getElementById('railToggleBtn');if(!rail||!tog)return;let manualWide=localStorage.getItem('onluyen.dashboard.rail_wide')!=='0',autoCollapsed=false;const applyWide=w=>{if(rail.classList.contains('is-wide')===!!w)return;rail.classList.toggle('is-wide',!!w);tog.setAttribute('aria-expanded',w?'true':'false');tog.setAttribute('aria-label',w?'Thu gọn thanh điều hướng':'Mở rộng thanh điều hướng');requestAnimationFrame(()=>syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false))};rail.classList.toggle('is-wide',manualWide);tog.setAttribute('aria-expanded',manualWide?'true':'false');tog.setAttribute('aria-label',manualWide?'Thu gọn thanh điều hướng':'Mở rộng thanh điều hướng');tog.addEventListener('click',()=>{const w=!rail.classList.contains('is-wide');manualWide=w;autoCollapsed=false;localStorage.setItem('onluyen.dashboard.rail_wide',w?'1':'0');applyWide(w)});const syncScrollRail=()=>{if(window.innerWidth<=900||document.getElementById('wrap')?.classList.contains('compact')||document.body.classList.contains('auth-locked'))return;const y=window.scrollY||0;if(y>110&&!autoCollapsed){autoCollapsed=true;if(rail.classList.contains('is-wide'))applyWide(false)}else if(y<=40&&autoCollapsed){autoCollapsed=false;if(manualWide)applyWide(true)}};window.addEventListener('scroll',syncScrollRail,{passive:true});window.addEventListener('resize',syncScrollRail,{passive:true})})();
 document.getElementById('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setActiveTab(b.dataset.tab)});
 wireTabKeys('#tabs','.tabBtn',b=>setActiveTab(b.dataset.tab));
 document.addEventListener('click',e=>{const b=e.target.closest('[data-open-tab]');if(b)setActiveTab(b.dataset.openTab)});
 const defaultPalettes={light:{page_bg:'#F4F2EE',surface:'#FFFFFF',text:'#16151B',border:'#E6E2DC',button_bg:'#FFFFFF',button_text:'#16151B',accent:'#6A57F2',accent_text:'#FFFFFF'},dark:{page_bg:'#07080D',surface:'#13141C',text:'#F4F0E8',border:'#252632',button_bg:'#1A1B25',button_text:'#F4F0E8',accent:'#B7A4FF',accent_text:'#0B0C12'}};let themeColors=JSON.parse(JSON.stringify(defaultPalettes));const colorFields={colorPageBg:'page_bg',colorSurface:'surface',colorText:'text',colorBorder:'border',colorButtonBg:'button_bg',colorButtonText:'button_text',colorAccent:'accent',colorAccentText:'accent_text'};
 function applyTheme(){const dark=localStorage.getItem('onluyen.dashboard.theme')==='dark',name=dark?'dark':'light';document.documentElement.dataset.theme=name;for(const tid of ['themeToggle','authThemeToggle']){const b=document.getElementById(tid);if(b){b.classList.toggle('is-dark',dark);b.setAttribute('aria-pressed',dark?'true':'false');b.setAttribute('aria-label',dark?'Chuyển sang giao diện sáng':'Chuyển sang giao diện tối')}}const skyBox=document.getElementById('settingsSkySwitch'),skyBtn=document.getElementById('settingsSkyBtn');if(skyBox)skyBox.classList.toggle('is-night',dark);if(skyBtn)skyBtn.setAttribute('aria-checked',dark?'true':'false');const palette={...defaultPalettes[name],...(themeColors[name]||{})},root=document.documentElement;for(const [key,value] of Object.entries(palette))root.style.setProperty('--user-'+key.replaceAll('_','-'),value);root.style.setProperty('--ux-page',palette.page_bg);root.style.setProperty('--ux-surface',palette.surface);root.style.setProperty('--ux-surface-2',`color-mix(in srgb,${palette.surface} 93%,${palette.text})`);root.style.setProperty('--ux-surface-3',`color-mix(in srgb,${palette.surface} 85%,${palette.text})`);root.style.setProperty('--ux-ink',palette.text);root.style.setProperty('--ux-ink-2',`color-mix(in srgb,${palette.text} 70%,${palette.surface})`);root.style.setProperty('--ux-ink-3',`color-mix(in srgb,${palette.text} 45%,${palette.surface})`);root.style.setProperty('--ux-line',palette.border);root.style.setProperty('--ux-accent',palette.accent);root.style.setProperty('--ux-accent-ink',palette.accent_text);root.style.setProperty('--ux-accent-soft',`color-mix(in srgb,${palette.accent} 14%,transparent)`);root.style.setProperty('--ink',palette.text);root.style.setProperty('--muted',`color-mix(in srgb,${palette.text} 67%,${palette.surface})`);root.style.setProperty('--line',palette.border);root.style.setProperty('--wash',`color-mix(in srgb,${palette.surface} 88%,${palette.accent})`);root.style.setProperty('--blue',palette.accent);root.style.setProperty('--blue-dark',`color-mix(in srgb,${palette.accent} 82%,${palette.text})`);for(const [id,key] of Object.entries(colorFields)){const input=document.getElementById(id);if(input)input.value=palette[key]}requestAnimationFrame(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false);syncSlidingPill('#authTabsNav','authTabsPill','.active',false)})}
-document.getElementById('themeToggle').addEventListener('click',()=>{const next=document.documentElement.dataset.theme==='dark'?'light':'dark';const btnA=document.getElementById('authThemeToggle'),btnM=document.getElementById('themeToggle');const btn=document.body.classList.contains('auth-locked')&&btnA?btnA:btnM;const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const commit=()=>{localStorage.setItem('onluyen.dashboard.theme',next);applyTheme()};if(!rm&&document.startViewTransition&&btn){const r=btn.getBoundingClientRect(),cx=(r.left+r.width/2),cy=(r.top+r.height/2),endR=Math.hypot(Math.max(cx,innerWidth-cx),Math.max(cy,innerHeight-cy));const vt=document.startViewTransition(commit);vt.ready.then(()=>{document.documentElement.animate({clipPath:[`circle(0px at ${cx}px ${cy}px)`,`circle(${endR.toFixed(0)}px at ${cx}px ${cy}px)`]},{duration:520,easing:'cubic-bezier(.65,0,.35,1)',pseudoElement:'::view-transition-new(root)'})}).catch(()=>{})}else{commit()}});applyTheme();
+document.getElementById('themeToggle').addEventListener('click',()=>{markUiTransition(480);const next=document.documentElement.dataset.theme==='dark'?'light':'dark';const btnA=document.getElementById('authThemeToggle'),btnM=document.getElementById('themeToggle');const btn=document.body.classList.contains('auth-locked')&&btnA?btnA:btnM;const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches||document.documentElement.classList.contains('lite-fx');const commit=()=>{localStorage.setItem('onluyen.dashboard.theme',next);applyTheme()};if(!rm&&document.startViewTransition&&btn){const r=btn.getBoundingClientRect(),cx=(r.left+r.width/2),cy=(r.top+r.height/2),endR=Math.hypot(Math.max(cx,innerWidth-cx),Math.max(cy,innerHeight-cy));const vt=document.startViewTransition(commit);vt.ready.then(()=>{document.documentElement.animate({clipPath:[`circle(0px at ${cx}px ${cy}px)`,`circle(${endR.toFixed(0)}px at ${cx}px ${cy}px)`]},{duration:460,easing:'cubic-bezier(.65,0,.35,1)',pseudoElement:'::view-transition-new(root)'})}).catch(()=>{})}else{commit()}});applyTheme();
+document.getElementById('fxModeSelect')?.addEventListener('change',e=>{const val=e.target.value;try{localStorage.setItem('onluyen.dashboard.fx_mode',val)}catch(_){}applyFxMode(val)});
 window.addEventListener('resize',()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false);syncSlidingPill('#authTabsNav','authTabsPill','.active',false)});
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{syncSlidingPill('#tabs','tabsPill','.tabBtn.active',false);syncSlidingPill('#statsSubNav','statsSubPill','.statsSubBtn.active',false)});
 /* Lucian #435 Stacking Spring Toasts + #008 Copy Gleam */
@@ -16754,7 +16819,7 @@ const uxToastState={items:[],open:false,paused:false,max:3,h:56,gap:8};
 function layoutUxToasts(){const rg=document.getElementById('uxToastStack');if(!rg)return;const live=uxToastState.items.filter(t=>!t.gone),n=live.length;rg.classList.toggle('is-open',uxToastState.open&&n>0);live.forEach((t,k)=>{const i=n-1-k,y=uxToastState.open?-i*(uxToastState.h+uxToastState.gap):-i*10,s=uxToastState.open?1:1-i*0.055;t.el.style.setProperty('--y',y+'px');t.el.style.setProperty('--s',s.toFixed(3));t.el.style.setProperty('--o',i<uxToastState.max?1:0);t.el.style.zIndex=String(20-i);t.el.classList.toggle('is-back',!uxToastState.open&&i>0)});rg.style.height=(uxToastState.open&&n>1?n*uxToastState.h+(n-1)*uxToastState.gap:72)+'px'}
 function startUxToastTimer(t){clearTimeout(t.tm);t.t0=Date.now();if(!uxToastState.paused)t.tm=setTimeout(()=>dismissUxToast(t),t.left)}
 function dismissUxToast(t,dir){if(!t||t.gone)return;t.gone=true;clearTimeout(t.tm);const el=t.el;el.style.pointerEvents='none';const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const done=()=>{el.remove();const idx=uxToastState.items.indexOf(t);if(idx>=0)uxToastState.items.splice(idx,1);layoutUxToasts()};layoutUxToasts();if(rm||!el.animate){done();return}const y=el.style.getPropertyValue('--y')||'0px',s=el.style.getPropertyValue('--s')||'1';if(dir){el.animate([{transform:`translate3d(${t.dx||0}px,${y},0) scale(${s})`,opacity:1},{transform:`translate3d(${dir*360}px,${y},0) scale(${s}) rotate(${dir*5}deg)`,opacity:0}],{duration:220,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'}).onfinish=done}else{el.animate([{opacity:1},{transform:`translate3d(0,calc(${y} + 12px),0) scale(${(s*0.94).toFixed(3)})`,opacity:0}],{duration:240,easing:'cubic-bezier(.4,0,.6,1)',fill:'forwards'}).onfinish=done}}
-function showUxToast(text,kind='ok',ms=4000){const rg=document.getElementById('uxToastStack');if(!rg||!text)return;const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const el=document.createElement('div');el.className='u435-t'+(kind==='warn'?' is-warn':kind==='err'?' is-err':'');el.setAttribute('role','status');const ic=kind==='err'?'<path d="M6 6l12 12M18 6 6 18"/>':(kind==='warn'?'<path d="M12 7v6m0 4h.01"/>':'<path d="m6 12.5 4 4 8-9"/>');el.innerHTML=`<span class="u435-ic" aria-hidden="true"><svg viewBox="0 0 24 24">${ic}</svg></span><span class="u435-tx"></span><button type="button" class="u435-x" aria-label="Đóng thông báo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button><span class="u435-pb" aria-hidden="true"><i style="animation-duration:${ms}ms"></i></span>`;el.querySelector('.u435-tx').textContent=String(text);const t={el,left:ms,dx:0,gone:false,tm:0,t0:Date.now()};el.querySelector('.u435-x').addEventListener('click',()=>dismissUxToast(t));let drag=false,x0=0;el.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button')||t.gone)return;drag=true;x0=e.clientX;t.dx=0;el.classList.add('is-drag')});el.addEventListener('pointermove',e=>{if(!drag)return;t.dx=e.clientX-x0;el.style.setProperty('--x',t.dx.toFixed(1)+'px');el.style.opacity=String(Math.max(0.35,1-Math.abs(t.dx)/280))});const up=()=>{if(!drag)return;drag=false;el.style.opacity='';if(Math.abs(t.dx)>75){dismissUxToast(t,t.dx>0?1:-1);return}el.classList.remove('is-drag');el.style.setProperty('--x','0px');t.dx=0};el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);uxToastState.items.push(t);if(!rm){el.style.setProperty('--y','72px');el.style.setProperty('--s','.92');el.style.setProperty('--o','0');el.style.transition='none';rg.appendChild(el);void el.offsetWidth;el.style.transition=''}else{rg.appendChild(el)}startUxToastTimer(t);const live=uxToastState.items.filter(x=>!x.gone);if(live.length>uxToastState.max)dismissUxToast(live[0]);layoutUxToasts()}
+function showUxToast(text,kind='ok',ms=4000){const rg=document.getElementById('uxToastStack');if(!rg||!text)return;const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;const el=document.createElement('div');el.className='u435-t'+(kind==='warn'?' is-warn':kind==='err'?' is-err':'');el.setAttribute('role','status');const ic=kind==='err'?'<path d="M6 6l12 12M18 6 6 18"/>':(kind==='warn'?'<path d="M12 7v6m0 4h.01"/>':'<path d="m6 12.5 4 4 8-9"/>');el.innerHTML=`<span class="u435-ic" aria-hidden="true"><svg viewBox="0 0 24 24">${ic}</svg></span><span class="u435-tx"></span><button type="button" class="u435-x" aria-label="Đóng thông báo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button><span class="u435-pb" aria-hidden="true"><i style="animation-duration:${ms}ms"></i></span>`;el.querySelector('.u435-tx').textContent=String(text);const t={el,left:ms,dx:0,gone:false,tm:0,t0:Date.now()};el.querySelector('.u435-x').addEventListener('click',()=>dismissUxToast(t));let drag=false,x0=0;el.addEventListener('pointerdown',e=>{if(e.button!==0||e.target.closest('button')||t.gone)return;drag=true;x0=e.clientX;t.dx=0;el.classList.add('is-drag')});el.addEventListener('pointermove',e=>{if(!drag)return;t.dx=e.clientX-x0;el.style.setProperty('--x',t.dx.toFixed(1)+'px');el.style.opacity=String(Math.max(0.35,1-Math.abs(t.dx)/280))});const up=()=>{if(!drag)return;drag=false;el.style.opacity='';if(Math.abs(t.dx)>75){dismissUxToast(t,t.dx>0?1:-1);return}el.classList.remove('is-drag');el.style.setProperty('--x','0px');t.dx=0};el.addEventListener('pointerup',up);el.addEventListener('pointercancel',up);uxToastState.items.push(t);if(!rm&&!document.documentElement.classList.contains('no-fx')){el.style.setProperty('--y','56px');el.style.setProperty('--s','.94');el.style.setProperty('--o','0');el.style.transition='none';rg.appendChild(el);requestAnimationFrame(()=>{el.style.transition='';layoutUxToasts()})}else{rg.appendChild(el)}startUxToastTimer(t);const live=uxToastState.items.filter(x=>!x.gone);if(live.length>uxToastState.max)dismissUxToast(live[0]);if(rm||document.documentElement.classList.contains('no-fx'))layoutUxToasts()}
 (function(){const rg=document.getElementById('uxToastStack');if(!rg)return;let lt=0;const setOp=v=>{uxToastState.open=v;uxToastState.paused=v;rg.classList.toggle('is-paused',v);uxToastState.items.forEach(t=>{if(t.gone)return;if(v){clearTimeout(t.tm);t.left=Math.max(400,t.left-(Date.now()-t.t0))}else startUxToastTimer(t)});layoutUxToasts()};rg.addEventListener('pointerenter',()=>{clearTimeout(lt);setOp(true)});rg.addEventListener('pointerleave',()=>{clearTimeout(lt);lt=setTimeout(()=>setOp(false),120)});rg.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const el=e.target.closest('.u435-t'),t=uxToastState.items.find(x=>x.el===el);if(t)dismissUxToast(t)})})();
 function flashCopySuccess(btn,toastMsg){if(btn){const prev=btn.dataset.origLabel||btn.textContent;btn.dataset.origLabel=prev;btn.classList.add('ux-copy-done');btn.textContent='✓ Đã chép';clearTimeout(btn._cpTimer);btn._cpTimer=setTimeout(()=>{btn.classList.remove('ux-copy-done');btn.textContent=btn.dataset.origLabel||prev},1400)}if(toastMsg)showUxToast(toastMsg,'ok',2800)}
 /* Lucian #450 Back-to-top scroll progress ring */
@@ -16897,18 +16962,14 @@ function syncU047Card(card,a,metric,dir=0,animate=true){
  const metrics=['speed','time','score','acc'],idx=Math.max(0,metrics.indexOf(metric));
  opts.forEach((o,k)=>{const on=k===idx;o.setAttribute('aria-checked',String(on));o.tabIndex=on?0:-1});
  const act=opts[idx];
- if(seg&&knob&&act){
-  seg.classList.toggle('go-r',dir>0);seg.classList.toggle('go-l',dir<0);
-  knob.style.setProperty('--l',act.offsetLeft+'px');
-  knob.style.setProperty('--r',Math.max(4,seg.clientWidth-act.offsetLeft-act.offsetWidth)+'px');
- }
+ if(knob&&act)knob.style.setProperty('--idx',String(idx));
  const s=getAccountChartSeries(a,metric);
  const lab=card.querySelector('.u047-lab'),num=card.querySelector('.u047-num'),chg=card.querySelector('.u047-chg'),pct=chg?.querySelector('span'),chartBox=card.querySelector('.u047-chart');
  if(lab)lab.textContent=s.label;
  if(chg){chg.classList.toggle('down',s.delta<0);if(pct)pct.textContent=Math.abs(s.delta).toFixed(1)+'%'}
  if(chartBox)chartBox.innerHTML=buildAccountChartSvg(a,metric,'u047f_'+a.id);
  if(num){
-  const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const rm=window.matchMedia('(prefers-reduced-motion:reduce)').matches||document.documentElement.classList.contains('lite-fx');
   if(!animate||rm){num.textContent=s.valText}
   else{
    const from=Number(num.dataset.val||0),to=Number(s.numVal||0),t0=performance.now(),dur=520;
@@ -17011,7 +17072,7 @@ function renderOverview(accounts){
  }
  const speeds=accounts.map(a=>Number(a.speed_per_minute)||0),max=Math.max(1,...speeds);
  document.getElementById('speedCaption').textContent=accounts.length?`${accounts.length} tài khoản được theo dõi`:'Chưa có tài khoản';
- document.getElementById('speedChart').innerHTML=accounts.length?accounts.map(a=>{const speed=Number(a.speed_per_minute)||0,w=speed?Math.max(2,speed/max*100):0,lbl=accountLabel(a);return `<div class="speedRow"><span class="speedName" title="${escapeHtml(lbl)}">${escapeHtml(lbl)}</span><span class="speedTrack"><i style="width:${w.toFixed(1)}%"></i></span><span class="speedValue">${speed.toFixed(1)} câu/phút</span></div>`}).join(''):'<div class="emptyQueue">Thêm tài khoản để xem biểu đồ tốc độ.</div>';
+ document.getElementById('speedChart').innerHTML=accounts.length?accounts.map(a=>{const speed=Number(a.speed_per_minute)||0,w=speed?Math.max(0.02,speed/max):0,lbl=accountLabel(a);return `<div class="speedRow"><span class="speedName" title="${escapeHtml(lbl)}">${escapeHtml(lbl)}</span><span class="speedTrack"><i style="--p:${w.toFixed(3)}"></i></span><span class="speedValue">${speed.toFixed(1)} câu/phút</span></div>`}).join(''):'<div class="emptyQueue">Thêm tài khoản để xem biểu đồ tốc độ.</div>';
  document.getElementById('overviewGrid').innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,doneQ=Number(a.completed_questions)||0,status=stateLabels[a.state]||a.state,sec=a.current_section?` · ${escapeHtml(a.current_section)}`:'',q=a.current_question?`Câu ${escapeHtml(a.current_question)}${sec}`:'Chưa nhận diện',eta=(total&&doneQ>=total)?'Đủ số câu':a.eta_seconds==null?'Chưa đủ dữ liệu':`${formatDuration(a.eta_seconds)}${a.estimated_finish_at?' · khoảng '+escapeHtml(a.estimated_finish_at):''}`,prompt=a.current_question_text||'',lbl=accountLabel(a),mail=accountMail(a),started=a.started_at_str?` · Bắt đầu ${escapeHtml(a.started_at_str)}`:'',scFmt=formatAccountScoreHtml(a);
  const isDone=['submitted','finished'].includes(a.state),isWait=['ready_to_end','ready_to_submit'].includes(a.state),isRun=['running','starting'].includes(a.state);
  const st1=isDone||isWait||a.state==='running'?'done':(a.state==='starting'?'run':'wait');
@@ -17019,10 +17080,31 @@ function renderOverview(accounts){
  const st3=isDone?'done':(isWait?'run':'wait');
  const trFill=st3==='done'?1:(st3==='run'?0.72:(st2==='run'?0.42:(st1==='run'?0.15:0)));
  const stepHtml=`<div class="u454-c"><i class="u454-tr" aria-hidden="true"><i style="--u454-p:${trFill}"></i></i><ol class="u454-l"><li class="u454-s" data-s="${st1}"><span class="u454-ic"><i class="u454-d"></i><i class="u454-sp"></i><span class="u454-ck"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span></span><span class="u454-t">Đăng nhập &amp; mở bài</span><span class="u454-m">${a.started_at_str||'Sẵn sàng'}</span></li><li class="u454-s" data-s="${st2}"><span class="u454-ic"><i class="u454-d"></i><i class="u454-sp"></i><span class="u454-ck"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span></span><span class="u454-t">Làm bài (${doneQ}/${total||'?'} câu)</span><span class="u454-m">${pct.toFixed(0)}%</span></li><li class="u454-s" data-s="${st3}"><span class="u454-ic"><i class="u454-d"></i><i class="u454-sp"></i><span class="u454-ck"><svg viewBox="0 0 24 24"><path d="m6 12.5 4 4 8-9"/></svg></span></span><span class="u454-t">Chấm điểm &amp; Nộp bài</span><span class="u454-m">${escapeHtml(scFmt.short)}</span></li></ol></div>`;
- return `<article class="accountOverview u228-card" data-card-state="${escapeHtml(a.state)}"><div class="overviewCardHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><small>${escapeHtml(mail||'Chưa có Gmail / tên đăng nhập')}${started}</small></div><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(status)}</span></div><div class="progressLabel"><span>Tiến độ ${doneQ}/${total||'?' } câu</span><strong>${pct.toFixed(0)}%</strong></div><div class="progressTrack"><i style="width:${pct}%"></i></div><div class="miniStats"><div><small>Đang làm</small><strong>${q}</strong></div><div><small>Điểm tạm tính</small><strong>${escapeHtml(scFmt.short)} (${escapeHtml(scFmt.raw)})</strong></div><div><small>Tốc độ</small><strong>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</strong></div><div><small>Dự kiến xong</small><strong>${eta}</strong></div></div>${stepHtml}<div class="scoreBreakdownLine"><span>🎯 ${escapeHtml(scFmt.line)}</span><small>Chuẩn GDPT 2025</small></div>${prompt?`<div class="currentPrompt">${escapeHtml(prompt)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản. Mở mục Tài khoản để thêm.</div>';
+ return `<article class="accountOverview u228-card" data-card-state="${escapeHtml(a.state)}"><div class="overviewCardHead"><div><strong>${escapeHtml(lbl)} <span class="idBadge">#${a.id}</span></strong><small>${escapeHtml(mail||'Chưa có Gmail / tên đăng nhập')}${started}</small></div><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(status)}</span></div><div class="progressLabel"><span>Tiến độ ${doneQ}/${total||'?' } câu</span><strong>${pct.toFixed(0)}%</strong></div><div class="progressTrack"><i style="--p:${(pct/100).toFixed(3)}"></i></div><div class="miniStats"><div><small>Đang làm</small><strong>${q}</strong></div><div><small>Điểm tạm tính</small><strong>${escapeHtml(scFmt.short)} (${escapeHtml(scFmt.raw)})</strong></div><div><small>Tốc độ</small><strong>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</strong></div><div><small>Dự kiến xong</small><strong>${eta}</strong></div></div>${stepHtml}<div class="scoreBreakdownLine"><span>🎯 ${escapeHtml(scFmt.line)}</span><small>Chuẩn GDPT 2025</small></div>${prompt?`<div class="currentPrompt">${escapeHtml(prompt)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản. Mở mục Tài khoản để thêm.</div>';
 }
-function renderCompact(accounts){const cmpSig=accounts.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${a.completed_questions}/${a.total_questions}:${a.speed_per_minute}:${a.eta_seconds??''}:${a.current_question||''}:${a.score?.score_10??''}`).join('|'),cmpBox=document.getElementById('compactAccounts');if(cmpBox&&cmpBox.dataset.cmpSig===cmpSig)return;if(cmpBox)cmpBox.dataset.cmpSig=cmpSig;const submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),end=accounts.filter(a=>a.state==='ready_to_end'),active=accounts.filter(a=>['running','starting'].includes(a.state));document.getElementById('compactSummary').textContent=`${accounts.length} tài khoản · ${active.length} đang làm · ${submit.length} chờ nộp`;document.getElementById('compactSubmitAll').textContent=`Nộp bài chờ (${submit.length})`;document.getElementById('compactSubmitAll').disabled=!submit.length;document.getElementById('compactEndAll').textContent=`Kết thúc chờ (${end.length})`;document.getElementById('compactEndAll').disabled=!end.length;cmpBox.innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,done=Number(a.completed_questions)||0,eta=a.eta_seconds==null?'—':formatDuration(a.eta_seconds),q=a.current_question?`Câu ${escapeHtml(a.current_question)}`:'Chưa nhận diện',lbl=accountLabel(a),scFmt=formatAccountScoreHtml(a);let action='';if(a.state==='ready_to_submit'||a.state==='submission_unconfirmed')action=`<button class="primary" data-compact-submit="${a.id}">${a.state==='submission_unconfirmed'?'Thử nộp lại':'Nộp bài'}</button>`;else if(a.state==='ready_to_end')action=`<button class="primary" data-compact-end="${a.id}">Kết thúc</button>`;else if(['running','starting'].includes(a.state))action=`<button data-compact-stop="${a.id}">Dừng</button>`;else action=`<button class="primary" data-compact-start="${a.id}">Bắt đầu</button>`;return `<article class="compactAccount"><div class="compactAccountMain"><div class="compactAccountHead"><strong>${escapeHtml(lbl)} · ${q}</strong><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></div><div class="compactAccountMeta"><span>${done}/${total||'?'} câu · ${pct.toFixed(0)}%</span><span>🎯 ${escapeHtml(scFmt.short)}</span><span>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</span><span>Còn ${eta}</span></div><div class="progressTrack"><i style="width:${pct}%"></i></div></div><div class="compactAccountActions">${action}</div></article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản.</div>'}
-function renderLogs(accounts){const sel=document.getElementById('logAccountSelect');fillAccountSelect(sel,accounts,'onluyen.dashboard.log_account');const id=Number(sel.value),a=accounts.find(x=>x.id===id),viewer=document.getElementById('accountLogs'),copy=document.getElementById('copyCurrentLog'),clear=document.getElementById('clearCurrentLog'),termTitle=document.getElementById('logTerminalTitle'),termCur=document.getElementById('logTerminalCursorText');copy.dataset.copy=a?String(id):'';clear.dataset.clearLog=a?String(id):'';copy.disabled=clear.disabled=!a;if(!a){viewer.textContent='Chưa có tài khoản.';document.getElementById('logState').textContent='';if(termTitle)termTitle.textContent='~/onluyen/worker.log';if(termCur)termCur.textContent='Đang chờ tài khoản…';return}const state=document.getElementById('logState'),stLbl=stateLabels[a.state]||a.state;state.textContent=stLbl;state.dataset.state=a.state;if(termTitle)termTitle.textContent=`~/onluyen/${accountLabel(a)} (#${a.id}).log`;if(termCur)termCur.textContent=`[${stLbl}] · ${(a.logs||[]).length} dòng nhật ký`;const lines=(a.logs||[]).map(x=>`[${x.time}] ${x.message}`).join('\n');if(viewer.textContent!==lines){const bottom=viewer.scrollHeight-viewer.scrollTop-viewer.clientHeight<30;viewer.textContent=lines||'Chưa có log.';if(bottom)viewer.scrollTop=viewer.scrollHeight}}
+function renderCompact(accounts){const cmpSig=accounts.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${a.completed_questions}/${a.total_questions}:${a.speed_per_minute}:${a.eta_seconds??''}:${a.current_question||''}:${a.score?.score_10??''}`).join('|'),cmpBox=document.getElementById('compactAccounts');if(cmpBox&&cmpBox.dataset.cmpSig===cmpSig)return;if(cmpBox)cmpBox.dataset.cmpSig=cmpSig;const submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),end=accounts.filter(a=>a.state==='ready_to_end'),active=accounts.filter(a=>['running','starting'].includes(a.state));document.getElementById('compactSummary').textContent=`${accounts.length} tài khoản · ${active.length} đang làm · ${submit.length} chờ nộp`;document.getElementById('compactSubmitAll').textContent=`Nộp bài chờ (${submit.length})`;document.getElementById('compactSubmitAll').disabled=!submit.length;document.getElementById('compactEndAll').textContent=`Kết thúc chờ (${end.length})`;document.getElementById('compactEndAll').disabled=!end.length;cmpBox.innerHTML=accounts.length?accounts.map(a=>{const pct=Math.max(0,Math.min(100,Number(a.progress_percent)||0)),total=Number(a.total_questions)||0,done=Number(a.completed_questions)||0,eta=a.eta_seconds==null?'—':formatDuration(a.eta_seconds),q=a.current_question?`Câu ${escapeHtml(a.current_question)}`:'Chưa nhận diện',lbl=accountLabel(a),scFmt=formatAccountScoreHtml(a);let action='';if(a.state==='ready_to_submit'||a.state==='submission_unconfirmed')action=`<button class="primary" data-compact-submit="${a.id}">${a.state==='submission_unconfirmed'?'Thử nộp lại':'Nộp bài'}</button>`;else if(a.state==='ready_to_end')action=`<button class="primary" data-compact-end="${a.id}">Kết thúc</button>`;else if(['running','starting'].includes(a.state))action=`<button data-compact-stop="${a.id}">Dừng</button>`;else action=`<button class="primary" data-compact-start="${a.id}">Bắt đầu</button>`;return `<article class="compactAccount"><div class="compactAccountMain"><div class="compactAccountHead"><strong>${escapeHtml(lbl)} · ${q}</strong><span class="state" data-state="${escapeHtml(a.state)}">${escapeHtml(stateLabels[a.state]||a.state)}</span></div><div class="compactAccountMeta"><span>${done}/${total||'?'} câu · ${pct.toFixed(0)}%</span><span>🎯 ${escapeHtml(scFmt.short)}</span><span>${(Number(a.speed_per_minute)||0).toFixed(1)} câu/phút</span><span>Còn ${eta}</span></div><div class="progressTrack"><i style="--p:${(pct/100).toFixed(3)}"></i></div></div><div class="compactAccountActions">${action}</div></article>`}).join(''):'<div class="emptyQueue">Chưa có tài khoản.</div>'}
+let _logRenderRaf=0;
+function renderLogs(accounts){
+ const sel=document.getElementById('logAccountSelect');fillAccountSelect(sel,accounts,'onluyen.dashboard.log_account');
+ const id=Number(sel.value),a=accounts.find(x=>x.id===id),viewer=document.getElementById('accountLogs'),copy=document.getElementById('copyCurrentLog'),clear=document.getElementById('clearCurrentLog'),termTitle=document.getElementById('logTerminalTitle'),termCur=document.getElementById('logTerminalCursorText');
+ copy.dataset.copy=a?String(id):'';clear.dataset.clearLog=a?String(id):'';copy.disabled=clear.disabled=!a;
+ if(!a){if(viewer.dataset.logSig!=='empty'){viewer.dataset.logSig='empty';viewer.textContent='Chưa có tài khoản.';document.getElementById('logState').textContent='';if(termTitle)termTitle.textContent='~/onluyen/worker.log';if(termCur)termCur.textContent='Đang chờ tài khoản…'}return}
+ const rawLogs=a.logs||[],capped=rawLogs.slice(-250),last=capped[capped.length-1];
+ const sig=`${id}:${a.state}:${rawLogs.length}:${last?last.time+'|'+last.message:''}`;
+ if(viewer.dataset.logSig===sig)return;
+ viewer.dataset.logSig=sig;
+ cancelAnimationFrame(_logRenderRaf);
+ _logRenderRaf=requestAnimationFrame(()=>{
+  const state=document.getElementById('logState'),stLbl=stateLabels[a.state]||a.state;
+  state.textContent=stLbl;state.dataset.state=a.state;
+  if(termTitle)termTitle.textContent=`~/onluyen/${accountLabel(a)} (#${a.id}).log`;
+  if(termCur)termCur.textContent=`[${stLbl}] · ${rawLogs.length} dòng${rawLogs.length>250?' (hiển thị 250 cuối)':''}`;
+  const atBottom=viewer.scrollHeight-viewer.scrollTop-viewer.clientHeight<30;
+  const lines=(rawLogs.length>250?`… (ẩn ${rawLogs.length-250} dòng cũ để mượt UI)\n`:'')+capped.map(x=>`[${x.time}] ${x.message}`).join('\n');
+  viewer.textContent=capped.length?lines:'Chưa có log.';
+  if(atBottom)viewer.scrollTop=viewer.scrollHeight;
+ });
+}
 async function loadQuestionHistory(){const sel=document.getElementById('questionAccountSelect');fillAccountSelect(sel,latestAccounts,'onluyen.dashboard.question_account');const id=Number(sel.value);if(!id){questionCache=[];renderQuestionHistory();return}try{const data=await api('/api/questions/'+id);questionCache=data.questions||[];renderQuestionHistory()}catch(_){document.getElementById('questionList').innerHTML='<div class="emptyQueue">Không tải được lịch sử câu hỏi.</div>'}}
 function renderQuestionHistory(){const query=(document.getElementById('questionSearch').value||'').trim().toLocaleLowerCase(),items=[...questionCache].reverse().filter(q=>!query||[q.question,q.options,q.answer,q.number,q.kind].join(' ').toLocaleLowerCase().includes(query));document.getElementById('questionCount').textContent=`${items.length} câu`;const labels={mcq:'Trắc nghiệm',truefalse:'Đúng / Sai',essay:'Tự luận',rewrite:'Viết lại'};document.getElementById('questionList').innerHTML=items.length?items.map(q=>{const status=q.skipped?'Đã có đáp án · bỏ qua':q.verified?'Đã xác minh':'Chưa xác minh',cls=q.skipped?'skipped':q.verified?'':'failed';return `<article class="questionCard"><div class="questionCardHead"><div><strong>Câu ${escapeHtml(q.number||'?')} · ${escapeHtml(labels[q.kind]||q.kind||'Câu hỏi')}</strong><br><small>${escapeHtml(q.time||'')}</small></div><span class="answerStatus ${cls}">${status}</span></div><div class="questionText">${escapeHtml(q.question||'Không lưu được nội dung câu hỏi')}</div>${q.options?`<div class="questionOptions">${escapeHtml(q.options)}</div>`:''}${q.answer?`<div class="questionAnswer"><b>Đáp án</b><br>${escapeHtml(q.answer)}${q.options?`<br><br><b>Nội dung lựa chọn</b><br>${escapeHtml(q.options)}`:''}</div>`:q.skipped?'<div class="questionAnswer">Câu đã có đáp án trên trang, bot bỏ qua.</div>':''}${q.result?`<div class="questionResult">${escapeHtml(q.result)}</div>`:''}</article>`}).join(''):'<div class="emptyQueue">Chưa có câu hỏi đã lưu phù hợp.</div>'}
 document.getElementById('logAccountSelect').addEventListener('change',()=>{localStorage.setItem('onluyen.dashboard.log_account',document.getElementById('logAccountSelect').value);renderLogs(latestAccounts)});
@@ -17052,30 +17134,33 @@ async function deleteAccountPanels(ids,emptyOnly=false){const r=await api('/api/
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const n=Number(b.dataset.start||b.dataset.restart||b.dataset.stop||b.dataset.clear||b.dataset.delete||b.dataset.copy||b.dataset.clearLog);if(b.id==='stopAll'){await api('/api/stop-all',{});return}if(b.id==='startAll'){const configured=[...panels.keys()].filter(i=>document.getElementById(`u${i}`)?.value.trim()&&document.getElementById(`p${i}`)?.value);const startable=configured.filter(i=>document.getElementById(`s${i}`)?.dataset.state==='stopped');if(!startable.length){alert(configured.length?'Không có tài khoản nào đang dừng để bắt đầu.':'Hãy nhập tên đăng nhập và mật khẩu trước.');return}b.disabled=true;const results=await Promise.all(startable.map(async i=>{try{return await api('/api/start',accountPayload(i,confirmWrong(i)))}catch(_){return{ok:false}}}));b.disabled=false;const firstErr=results.find(r=>!r.ok);if(firstErr&&handleAuthOrLicenseError(firstErr)){alert(firstErr.message||'Cần kích hoạt khóa để chạy.');return}const started=results.filter(r=>r.ok).length,failed=results.length-started;alert('Đã bắt đầu '+started+' tài khoản'+(failed?'; '+failed+' tài khoản chưa chạy được':'')+'.');return}if(b.id==='restartAll'){const accounts=[...panels.keys()].map(i=>accountPayload(i,true));const res=await api('/api/restart-all',{accounts});if(!res.ok){if(!handleAuthOrLicenseError(res))alert(res.message||'Một số tài khoản chưa khởi động lại được. Hãy xem trạng thái và log của từng tài khoản.')}return}if(b.dataset.copy){const text=document.getElementById('accountLogs')?.textContent||'';try{await navigator.clipboard.writeText(text);flashCopySuccess(b,'Đã sao chép nhật ký!')}catch(_){const range=document.createRange();range.selectNodeContents(document.getElementById('accountLogs'));getSelection().removeAllRanges();getSelection().addRange(range);showUxToast('Đã bôi đen log — nhấn Ctrl+C để chép.','warn')}return}if(b.dataset.clearLog){await api('/api/clear-log',{id:n});return}if(b.dataset.delete){if(!confirm(`Xóa hẳn Tài khoản #${n}?`))return;await deleteAccountPanels([n],false);return}if(b.dataset.clear){localStorage.removeItem(`onluyen.dashboard.account.${n}.username`);localStorage.removeItem(`onluyen.dashboard.account.${n}.password`);localStorage.removeItem(`onluyen.dashboard.account.${n}.name`);if(document.getElementById(`n${n}`))document.getElementById(`n${n}`).value='';document.getElementById(`u${n}`).value='';document.getElementById(`p${n}`).value='';delete dashboardAccountCredentials[n];delete dashboardAccountNames[n];updatePanelHeader(n);queueAccountCredentialsSave(n);queueAccountNameSave(n);return}if(b.dataset.start){const confirmed=confirmWrong(n);const res=await api('/api/start',accountPayload(n,confirmed));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.restart){const res=await api('/api/restart',accountPayload(n,true));if(!res.ok){handleAuthOrLicenseError(res);alert(res.message)}}if(b.dataset.stop){await api('/api/stop',{id:n})}});
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{let r;if(b.id==='holdAll'){r=await api('/api/hold-all',{seconds:Number(document.getElementById('holdAllSeconds').value)});if(!r.ok)alert(r.message||'Không thể treo các tài khoản.');return}if(b.id==='resumeAll'){r=await api('/api/resume-all',{});if(!r.ok)alert(r.message||'Không thể bỏ treo.');return}if(b.id==='recordAll'){r=await api('/api/record-start-all',{});if(!r.ok)alert(r.message||'Không thể quay màn hình.');return}if(b.id==='stopRecordAll'){r=await api('/api/record-stop-all',{});if(!r.ok)alert(r.message||'Một số bản quay chưa dừng được.');return}const id=Number(b.dataset.hold||b.dataset.resume||b.dataset.recordStart||b.dataset.recordStop);if(b.dataset.publicLink){const newTab=window.open('about:blank','_blank');r=await api('/api/public-link?id='+Number(b.dataset.publicLink));const box=document.getElementById('plink'+b.dataset.publicLink);if(r.ok){if(box){box.textContent='';const a=document.createElement('a');a.href=r.url;a.target='_blank';a.rel='noopener';a.textContent=r.url;a.style.cssText='font-size:11px;color:var(--accent,#3158c8);word-break:break-all;margin-left:6px';box.appendChild(a);}try{await navigator.clipboard.writeText(r.url);if(box)box.title='Đã copy link'}catch(_){prompt('Link công khai (đã mở tab mới):',r.url)}if(newTab){try{newTab.opener=null}catch(_){}newTab.location.href=r.url}else{window.open(r.url,'_blank')}}else{if(newTab){try{newTab.close()}catch(_){}}alert(r.message||'Không tạo được link.')}return}if(!id)return;if(b.dataset.hold){r=await api('/api/hold',{id,seconds:Number(document.getElementById(`holdSeconds${id}`).value)});if(!r.ok)alert(r.message)}else if(b.dataset.resume){r=await api('/api/resume',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStart){r=await api('/api/record-start',{id});if(!r.ok)alert(r.message)}else if(b.dataset.recordStop){r=await api('/api/record-stop',{id});if(!r.ok)alert(r.message)} }catch(_){alert('Không kết nối được với dashboard.')}});
 document.getElementById('clearAll').onclick=()=>{for(const i of panels.keys()){localStorage.removeItem(`onluyen.dashboard.account.${i}.username`);localStorage.removeItem(`onluyen.dashboard.account.${i}.password`);localStorage.removeItem(`onluyen.dashboard.account.${i}.name`);if(document.getElementById(`n${i}`))document.getElementById(`n${i}`).value='';document.getElementById(`u${i}`).value='';document.getElementById(`p${i}`).value='';updatePanelHeader(i)}dashboardAccountCredentials={};dashboardAccountNames={};queueAccountCredentialsSave(null,true);api('/api/account-names',{names:{}}).catch(()=>{})};
-let lastQuestionRefresh=0;async function refresh(){if(_inFlightRefresh)return;_inFlightRefresh=true;try{const data=await api('/api/state');latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state;const panel=panels.get(a.id);if(panel)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const sb=document.getElementById(`scoreBox${a.id}`);if(sb){const scFmt=formatAccountScoreHtml(a);sb.innerHTML=(a?.score?.score_10!=null)?`<span>🎯 Điểm tạm tính: <strong>${escapeHtml(scFmt.short)}</strong> (${escapeHtml(scFmt.raw)})</span><small>${escapeHtml(scFmt.line)}</small>`:`<span>🎯 Điểm tạm tính (2025): <b>Chưa có câu được chấm</b></span><small>TN 0.25đ · Đ/S 0.1/0.25/0.5/1.0đ</small>`}const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);renderCompact(latestAccounts);renderLogs(latestAccounts);if(activeTab==='stats')renderStats(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}finally{_inFlightRefresh=false}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
-async function refreshOperations(){if(_inFlightOps)return;_inFlightOps=true;try{const data=await api('/api/state');for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);el.textContent=parts.join(' · ');el.title=a.recording_file||a.recording_error||''}}catch(_){}finally{_inFlightOps=false}}setInterval(refreshOperations,1100);refreshOperations();
+let lastQuestionRefresh=0;async function refresh(){if(_inFlightRefresh||document.body.classList.contains('auth-locked'))return;if(performance.now()<(window._uxTransitionUntil||0))return;_inFlightRefresh=true;try{const data=await fetchSharedState(450);latestAccounts=data.accounts||[];for(const a of latestAccounts){makePanel(a.id);const state=document.getElementById(`s${a.id}`);if(state.dataset.state!==a.state){state.dataset.state=a.state;state.textContent=stateLabels[a.state]||a.state}const panel=panels.get(a.id);if(panel&&panel.dataset.panelState!==a.state)panel.dataset.panelState=a.state;updatePanelHeader(a.id);const sb=document.getElementById(`scoreBox${a.id}`);if(sb){const sSig=`${a?.score?.score_10??''}:${a?.score?.earned_points??''}:${a?.score?.breakdown_text||''}`;if(sb.dataset.scoreSig!==sSig){sb.dataset.scoreSig=sSig;const scFmt=formatAccountScoreHtml(a);sb.innerHTML=(a?.score?.score_10!=null)?`<span>🎯 Điểm tạm tính: <strong>${escapeHtml(scFmt.short)}</strong> (${escapeHtml(scFmt.raw)})</span><small>${escapeHtml(scFmt.line)}</small>`:`<span>🎯 Điểm tạm tính (2025): <b>Chưa có câu được chấm</b></span><small>TN 0.25đ · Đ/S 0.1/0.25/0.5/1.0đ</small>`}}const wa=document.getElementById(`wa${a.id}`),wc=document.getElementById(`wc${a.id}`);if(wa&&wc&&!wa.dataset.init){wa.checked=!!a.wrong_answer_enabled;wc.value=Number(a.wrong_answer_count||0);wa.dataset.init='1';wc.dataset.init='1'}}renderOverview(latestAccounts);if(document.getElementById('wrap')?.classList.contains('compact'))renderCompact(latestAccounts);if(activeTab==='logs')renderLogs(latestAccounts);if(activeTab==='stats'||(!document.getElementById('statsChartsGrid')?.dataset.statsSig&&latestAccounts.length))renderStats(latestAccounts);if(activeTab==='questions'&&Date.now()-lastQuestionRefresh>5000){lastQuestionRefresh=Date.now();loadQuestionHistory()}}catch(_){}finally{_inFlightRefresh=false}}setInterval(refresh,1200);initialize();setInterval(syncAccountCredentials,4000);
+async function refreshOperations(){if(_inFlightOps||document.body.classList.contains('auth-locked'))return;if(performance.now()<(window._uxTransitionUntil||0))return;_inFlightOps=true;try{const data=await fetchSharedState(450);for(const a of data.accounts){makePanel(a.id);const el=document.getElementById(`ops${a.id}`);const parts=[];if(a.hold_remaining>0)parts.push(`Đang treo ${a.hold_remaining}s`);if(a.recording)parts.push('Đang quay màn hình');else if(a.recording_file)parts.push('Video đã lưu');if(a.recording_error)parts.push('Lỗi quay: '+a.recording_error);const txt=parts.join(' · ');if(el.textContent!==txt)el.textContent=txt;const ttl=a.recording_file||a.recording_error||'';if(el.title!==ttl)el.title=ttl}}catch(_){}finally{_inFlightOps=false}}setInterval(refreshOperations,1100);refreshOperations();
 </script><script>
 let endSeen=new Set();
 const checkedSubmitIds=()=>[...document.querySelectorAll('.submitSelect:checked')].map(e=>Number(e.value));
 function updateSubmitControls(){const boxes=[...document.querySelectorAll('.submitSelect')],count=checkedSubmitIds().length,total=boxes.length;for(const x of boxes)x.closest('.queueRow')?.classList.toggle('selected',x.checked);const all=document.getElementById('selectAllReadyCheck');all.checked=total>0&&count===total;all.indeterminate=count>0&&count<total;document.getElementById('selectionCount').textContent=`Đã tích ${count} / ${total} bài`;document.getElementById('submitSelected').disabled=!count;document.getElementById('dockSubmit').disabled=!count}
 function showEndNotice(ids){document.getElementById('toastBody').textContent=`${ids.length} tài khoản đã hoàn thành bài; hãy kiểm tra trước khi nộp.`;document.getElementById('toast').hidden=false;setTimeout(()=>document.getElementById('toast').hidden=true,20000);if('Notification'in window&&Notification.permission==='granted'&&'serviceWorker'in navigator)navigator.serviceWorker.ready.then(r=>r.showNotification('OnLuyen · hoàn thành, cần kiểm tra',{body:`${ids.length} tài khoản đã hoàn thành bài.`,tag:'onluyen-ready-end',requireInteraction:true,actions:[{action:'end-all',title:'Mở và bấm KẾT THÚC'},{action:'open-dashboard',title:'Mở bảng điều khiển'}]})).catch(()=>{})}
-async function workflowRefresh(){if(_inFlightWorkflow)return;_inFlightWorkflow=true;try{const data=await api('/api/state'),accounts=data.accounts||[],end=accounts.filter(a=>a.state==='ready_to_end'),submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),doneAccs=accounts.filter(a=>a.state==='submitted'||a.state==='finished'),selected=new Set(checkedSubmitIds());document.getElementById('workflowStatus').textContent=`Chờ kết thúc: ${end.length} · Chờ nộp: ${submit.length} · Đã xong: ${doneAccs.length}`;const endBox=document.getElementById('endQueue'),endSig=end.map(a=>`${a.id}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(endBox.dataset.sig!==endSig){endBox.dataset.sig=endSig;endBox.innerHTML=end.length?end.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<div class="queueRow"><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · đã làm xong</span><button class="primary" data-end-account="${a.id}">Mở và bấm KẾT THÚC</button></div>`}).join(''):'<div class="emptyQueue">Chưa có bài chờ kết thúc.</div>';}const submitBox=document.getElementById('submitQueue'),submitSig=submit.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(submitBox.dataset.sig!==submitSig){submitBox.dataset.sig=submitSig;submitBox.innerHTML=submit.length?submit.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),isRetry=a.state==='submission_unconfirmed';return `<div class="queueRow"><label><input type="checkbox" class="submitSelect" aria-label="Chọn ${escapeHtml(lbl)} để nộp" value="${a.id}" ${selected.has(a.id)?'checked':''}><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · ${isRetry?'chưa xác nhận nộp — bấm để thử lại':'hộp xác nhận đang mở'}</span></label><button class="primary" data-submit-account="${a.id}">${isRetry?'Thử nộp lại':'Nộp bài riêng'}</button></div>`}).join(''):'<div class="emptyQueue">Chưa có hộp xác nhận nộp bài.</div>';}const doneBox=document.getElementById('doneQueue'),doneBadge=document.getElementById('doneCountBadge'),doneSig=doneAccs.map(a=>`${a.id}:${a.state}:${a.completed_questions}/${a.total_questions}:${a.score?.score_10??''}:${a.completed_at||''}:${accountLabel(a)}:${accountMail(a)}`).join('|');if(doneBadge)doneBadge.textContent=`${doneAccs.length} tài khoản`;if(doneBox&&doneBox.dataset.sig!==doneSig){doneBox.dataset.sig=doneSig;doneBox.innerHTML=doneAccs.length?`<div class="doneGrid">${doneAccs.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),st=a.state==='submitted'?'Đã nộp bài':'Hoàn tất',cnt=a.total_questions?`${a.completed_questions}/${a.total_questions} câu`:'Hoàn thành',when=a.completed_at?` · ${a.completed_at}`:'',scStr=a.score?.score_10!=null?` · 🎯 ${Number(a.score.score_10).toFixed(2)}/10`:'';return `<div class="doneCard"><div class="doneInfo"><strong>${escapeHtml(lbl)} <span class="state" data-state="${escapeHtml(a.state)}">${st}</span></strong><span class="doneMail">${escapeHtml(mail||'Chưa có Gmail')}</span><span class="doneMeta">${escapeHtml(cnt)}${escapeHtml(scStr)}${escapeHtml(when)}</span></div><div class="doneBtns"><button class="soft" data-open-questions="${a.id}">Hỏi &amp; đáp</button><button class="soft" data-open-logs="${a.id}">Log</button></div></div>`}).join('')}</div>`:'<div class="emptyQueue">Chưa có tài khoản nào hoàn thành hoặc đã nộp bài.</div>';}document.getElementById('endAllReady').disabled=!end.length;document.getElementById('dockEnd').disabled=!end.length;document.getElementById('dockCount').textContent=`OnLuyen · kết thúc ${end.length} · chờ nộp ${submit.length} · xong ${doneAccs.length}`;const dockEl=document.getElementById('dock'),ringFg=document.getElementById('u459RingFg');if(dockEl){const anyAct=accounts.some(a=>a.state==='running'||a.state==='starting');dockEl.classList.toggle('is-paused',!anyAct)}if(ringFg){const tQ=accounts.reduce((s,a)=>s+(Number(a.total_questions)||0),0),dQ=accounts.reduce((s,a)=>s+(Number(a.completed_questions)||0),0);const ratio=tQ>0?Math.min(1,dQ/tQ):(accounts.length?Math.min(1,(end.length+submit.length+doneAccs.length)/accounts.length):0);ringFg.style.strokeDashoffset=(56.55*(1-ratio)).toFixed(2);ringFg.style.stroke=end.length||submit.length?'#30D158':'#FF9F0A'}updateSubmitControls();const now=new Set(end.map(a=>a.id)),fresh=[...now].filter(id=>!endSeen.has(id));if(fresh.length)showEndNotice(fresh);endSeen=now;for(const a of doneAccs){if(a.submitted_screenshot)document.getElementById('workflowStatus').title=`Ảnh đã lưu trên Desktop: ${a.submitted_screenshot}`}}catch(_){}finally{_inFlightWorkflow=false}}
+async function workflowRefresh(){if(_inFlightWorkflow||document.body.classList.contains('auth-locked'))return;if(performance.now()<(window._uxTransitionUntil||0))return;_inFlightWorkflow=true;try{const data=await fetchSharedState(450),accounts=data.accounts||[],end=accounts.filter(a=>a.state==='ready_to_end'),submit=accounts.filter(a=>a.state==='ready_to_submit'||a.state==='submission_unconfirmed'),doneAccs=accounts.filter(a=>a.state==='submitted'||a.state==='finished'),selected=new Set(checkedSubmitIds());document.getElementById('workflowStatus').textContent=`Chờ kết thúc: ${end.length} · Chờ nộp: ${submit.length} · Đã xong: ${doneAccs.length}`;const endBox=document.getElementById('endQueue'),endSig=end.map(a=>`${a.id}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(endBox.dataset.sig!==endSig){endBox.dataset.sig=endSig;endBox.innerHTML=end.length?end.map(a=>{const lbl=accountLabel(a),mail=accountMail(a);return `<div class="queueRow"><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · đã làm xong</span><button class="primary" data-end-account="${a.id}">Mở và bấm KẾT THÚC</button></div>`}).join(''):'<div class="emptyQueue">Chưa có bài chờ kết thúc.</div>';}const submitBox=document.getElementById('submitQueue'),submitSig=submit.map(a=>`${a.id}:${a.state}:${accountLabel(a)}:${accountMail(a)}`).join(',');if(submitBox.dataset.sig!==submitSig){submitBox.dataset.sig=submitSig;submitBox.innerHTML=submit.length?submit.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),isRetry=a.state==='submission_unconfirmed';return `<div class="queueRow"><label><input type="checkbox" class="submitSelect" aria-label="Chọn ${escapeHtml(lbl)} để nộp" value="${a.id}" ${selected.has(a.id)?'checked':''}><span><strong>${escapeHtml(lbl)}</strong>${mail?` · <small class="small">${escapeHtml(mail)}</small>`:''} · ${isRetry?'chưa xác nhận nộp — bấm để thử lại':'hộp xác nhận đang mở'}</span></label><button class="primary" data-submit-account="${a.id}">${isRetry?'Thử nộp lại':'Nộp bài riêng'}</button></div>`}).join(''):'<div class="emptyQueue">Chưa có hộp xác nhận nộp bài.</div>';}const doneBox=document.getElementById('doneQueue'),doneBadge=document.getElementById('doneCountBadge'),doneSig=doneAccs.map(a=>`${a.id}:${a.state}:${a.completed_questions}/${a.total_questions}:${a.score?.score_10??''}:${a.completed_at||''}:${accountLabel(a)}:${accountMail(a)}`).join('|');if(doneBadge)doneBadge.textContent=`${doneAccs.length} tài khoản`;if(doneBox&&doneBox.dataset.sig!==doneSig){doneBox.dataset.sig=doneSig;doneBox.innerHTML=doneAccs.length?`<div class="doneGrid">${doneAccs.map(a=>{const lbl=accountLabel(a),mail=accountMail(a),st=a.state==='submitted'?'Đã nộp bài':'Hoàn tất',cnt=a.total_questions?`${a.completed_questions}/${a.total_questions} câu`:'Hoàn thành',when=a.completed_at?` · ${a.completed_at}`:'',scStr=a.score?.score_10!=null?` · 🎯 ${Number(a.score.score_10).toFixed(2)}/10`:'';return `<div class="doneCard"><div class="doneInfo"><strong>${escapeHtml(lbl)} <span class="state" data-state="${escapeHtml(a.state)}">${st}</span></strong><span class="doneMail">${escapeHtml(mail||'Chưa có Gmail')}</span><span class="doneMeta">${escapeHtml(cnt)}${escapeHtml(scStr)}${escapeHtml(when)}</span></div><div class="doneBtns"><button class="soft" data-open-questions="${a.id}">Hỏi &amp; đáp</button><button class="soft" data-open-logs="${a.id}">Log</button></div></div>`}).join('')}</div>`:'<div class="emptyQueue">Chưa có tài khoản nào hoàn thành hoặc đã nộp bài.</div>';}document.getElementById('endAllReady').disabled=!end.length;document.getElementById('dockEnd').disabled=!end.length;document.getElementById('dockCount').textContent=`OnLuyen · kết thúc ${end.length} · chờ nộp ${submit.length} · xong ${doneAccs.length}`;const dockEl=document.getElementById('dock'),ringFg=document.getElementById('u459RingFg');if(dockEl){const anyAct=accounts.some(a=>a.state==='running'||a.state==='starting');dockEl.classList.toggle('is-paused',!anyAct)}if(ringFg){const tQ=accounts.reduce((s,a)=>s+(Number(a.total_questions)||0),0),dQ=accounts.reduce((s,a)=>s+(Number(a.completed_questions)||0),0);const ratio=tQ>0?Math.min(1,dQ/tQ):(accounts.length?Math.min(1,(end.length+submit.length+doneAccs.length)/accounts.length):0);ringFg.style.strokeDashoffset=(56.55*(1-ratio)).toFixed(2);ringFg.style.stroke=end.length||submit.length?'#30D158':'#FF9F0A'}updateSubmitControls();const now=new Set(end.map(a=>a.id)),fresh=[...now].filter(id=>!endSeen.has(id));if(fresh.length)showEndNotice(fresh);endSeen=now;for(const a of doneAccs){if(a.submitted_screenshot)document.getElementById('workflowStatus').title=`Ảnh đã lưu trên Desktop: ${a.submitted_screenshot}`}}catch(_){}finally{_inFlightWorkflow=false}}
 async function endReadyAll(){const b=document.getElementById('endAllReady');b.disabled=true;try{const r=await api('/api/end-ready-all',{});if(!r.ok)alert('Một số bài chưa mở được hộp xác nhận. Hãy xem trạng thái và log.')}catch(_){alert('Không thể gửi lệnh đến dashboard.')}finally{document.getElementById('toast').hidden=true;workflowRefresh()}}
 async function submitAccounts(ids){if(!ids.length)return;document.getElementById('submitSelected').disabled=true;try{const r=await api('/api/submit-selected',{ids});if((r.results||[]).some(x=>!x.ok)){const reasons=(r.results||[]).filter(x=>!x.ok).map(x=>`TK ${x.id}: ${x.reason||'lỗi'}`).join('\n');alert('Có bài chưa xác nhận được kết quả nộp.\n'+reasons)}}catch(_){alert('Không thể gửi lệnh nộp bài.')}finally{workflowRefresh()}}
 function setCompactMode(compact,animate=true){
+  markUiTransition(440);
   const w=document.getElementById('wrap'),panel=document.getElementById('compactPanel');
   if(!w)return;
+  if(compact&&latestAccounts?.length)renderCompact(latestAccounts);
   w.classList.toggle('compact',!!compact);
   localStorage.setItem('onluyen.dashboard.compact',compact?'1':'0');
   document.getElementById('compactToggle').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';
   document.getElementById('dockExpand').textContent=compact?'Mở bảng':'Thu gọn';
   document.getElementById('compactExpand').textContent=compact?'Mở bảng đầy đủ':'Thu gọn thành bảng nổi';
-  if(animate&&panel&&panel.animate&&!window.matchMedia('(prefers-reduced-motion:reduce)').matches){
+  const skipWaapi=!animate||!panel||!panel.animate||window.matchMedia('(prefers-reduced-motion:reduce)').matches||document.documentElement.classList.contains('lite-fx');
+  if(!skipWaapi){
     if(compact){
-      panel.animate([{transform:'translate3d(-110px,36px,0) scale(.64)',opacity:0,borderRadius:'28px'},{transform:'none',opacity:1,borderRadius:'24px'}],{duration:440,easing:'cubic-bezier(.3,1.32,.5,1)'});
+      panel.animate([{transform:'translate3d(-90px,28px,0) scale(.72)',opacity:0},{transform:'none',opacity:1}],{duration:360,easing:'cubic-bezier(.3,1.32,.5,1)'});
     }else{
       const dock=document.getElementById('dock');
-      dock?.animate([{transform:'translate3d(calc(50vw - 260px),18px,0) scale(.64)',opacity:.2},{transform:'translate3d(-50%,0,0) scale(1)',opacity:1}],{duration:440,easing:'cubic-bezier(.3,1.32,.5,1)'});
+      dock?.animate([{transform:'translate3d(calc(50vw - 260px),18px,0) scale(.64)',opacity:.2},{transform:'translate3d(-50%,0,0) scale(1)',opacity:1}],{duration:360,easing:'cubic-bezier(.3,1.32,.5,1)'});
     }
   }
 }
@@ -17097,12 +17182,9 @@ setInterval(()=>{if(activeTab==='settings'){refreshDiscordState();loadAdminKeyIn
     en:{eyebrow:'LEARN SMARTER',heroTitle:'Welcome to <span>OnLuyen.</span>',heroDesc:'Streamlined workspace for multi-account study automation, real-time GDPT 2025 scoring, Discord Bot sync & license management.',p1:'⚡ Multi-account runner',p2:'🎯 GDPT 2025 Live Scoring',p3:'🔐 Encrypted & Bot Sync',status:'Auth gateway ready',login:'Sign in',register:'Create account',hLogin:'Welcome back!',hReg:'Create your account',iLogin:'Sign in to continue managing your OnLuyen Tool workspace.',iReg:'Create an account to access OnLuyen Tool with backup recovery.',uLbl:'Username',pLbl:'Password',rem:'Remember username',forgot:'Forgot password?',sLogin:'Sign in',sReg:'Create account',eLbl:'Recovery email',cLbl:'Confirm password',kLbl:'License key (optional — if already issued)',div:'SUPPORT',spPrompt:'Need help or a license key?',spDc:'Join Admin Discord',spMsg:'Send support message',pwStr:'Password strength',lv:['Not entered','Weak','Fair','Good','Strong'],mismatch:'Confirmation password does not match.',badEmail:'Please enter a valid email address.',emptyReg:'Please fill in username and password.'}
   };
   const authTabs=document.getElementById('authTabsNav'),authKnob=document.getElementById('authTabsPill'),authStage=document.getElementById('astraFormStage'),authWrap=document.getElementById('authCard');
-  function syncAuthKnob(dir){
-    if(!authTabs||!authKnob)return;
-    const act=authMode==='register'?tabR:tabL;if(!act||act.offsetWidth<=0)return;
-    authTabs.classList.toggle('go-r',dir>0);authTabs.classList.toggle('go-l',dir<0);
-    authKnob.style.setProperty('--l',act.offsetLeft+'px');
-    authKnob.style.setProperty('--r',Math.max(4,authTabs.clientWidth-act.offsetLeft-act.offsetWidth)+'px');
+  function syncAuthKnob(){
+    if(!authKnob)return;
+    authKnob.style.setProperty('--tx',authMode==='register'?'100%':'0%');
   }
   window._syncAuthKnob=syncAuthKnob;
   function replayAstraHero(){
@@ -17111,12 +17193,11 @@ setInterval(()=>{if(activeTab==='settings'){refreshDiscordState();loadAdminKeyIn
     if(ht&&!ht.dataset.wordWrapped){
       const raw=(I18N[lang]||I18N.vi).heroTitle||'';
       const words=raw.replace(/<span>|<\/span>|<span class="astraGrad">/g,'').trim().split(/\s+/);
-      let d=200;
-      ht.innerHTML=words.map((w,idx)=>{const isBrand=idx===words.length-1;d+=65;return `<span class="u216-w"><span style="--d:${d}" class="${isBrand?'astraGrad':''}">${escapeHtml(w)}</span></span>`}).join(' ');
+      let d=120;
+      ht.innerHTML=words.map((w,idx)=>{const isBrand=idx===words.length-1;d+=45;return `<span class="u216-w"><span style="--d:${d}" class="${isBrand?'astraGrad':''}">${escapeHtml(w)}</span></span>`}).join(' ');
       ht.dataset.wordWrapped='1';
     }
-    hero.classList.add('u216-snap');hero.classList.remove('u216-in');void hero.offsetWidth;hero.classList.remove('u216-snap');
-    requestAnimationFrame(()=>hero.classList.add('u216-in'));
+    if(!hero.classList.contains('u216-in'))requestAnimationFrame(()=>hero.classList.add('u216-in'));
   }
   window._replayAstraHero=replayAstraHero;
   function applyAuthLang(){
@@ -17134,19 +17215,15 @@ setInterval(()=>{if(activeTab==='settings'){refreshDiscordState();loadAdminKeyIn
     const sb=document.getElementById('authSubmitBtn'),rb=document.getElementById('registerSubmitBtn');
     if(sb)sb.innerHTML=t.sLogin+' <span aria-hidden="true">→</span>';
     if(rb)rb.innerHTML=t.sReg+' <span aria-hidden="true">→</span>';
-    requestAnimationFrame(()=>syncAuthKnob(0));
+    syncAuthKnob();
   }
   function setAuthMode(mode){
     const next=mode==='register'?'register':'login';
-    if(next===authMode&&(loginForm?.classList.contains('is-active')||registerForm?.classList.contains('is-active'))){syncAuthKnob(0);return}
-    const prev=authMode,dir=next==='register'?1:-1;
+    if(next===authMode&&(loginForm?.classList.contains('is-active')||registerForm?.classList.contains('is-active'))){syncAuthKnob();return}
+    markUiTransition(380);
+    const prev=authMode;
     authMode=next;
-    const isL=authMode==='login',fromEl=isL?registerForm:loginForm,toEl=isL?loginForm:registerForm;
-    if(authStage&&fromEl&&toEl){
-      const fromH=fromEl.offsetHeight||authStage.offsetHeight;
-      authStage.style.height=fromH+'px';
-      void authStage.offsetHeight;
-    }
+    const isL=authMode==='login';
     if(loginForm&&registerForm){
       loginForm.classList.toggle('is-active',isL);loginForm.classList.toggle('is-left',!isL);
       registerForm.classList.toggle('is-active',!isL);registerForm.classList.toggle('is-left',false);
@@ -17159,18 +17236,20 @@ setInterval(()=>{if(activeTab==='settings'){refreshDiscordState();loadAdminKeyIn
     document.getElementById('authError').textContent='';
     document.getElementById('registerError').textContent='';
     document.getElementById('authPwBox')?.classList.remove('bad');
-    if(authWrap&&prev!==next){authWrap.classList.add('astraHeadSwap');setTimeout(()=>{applyAuthLang();authWrap.classList.remove('astraHeadSwap')},140)}
-    else applyAuthLang();
-    requestAnimationFrame(()=>{
-      syncAuthKnob(dir);
-      if(authStage&&toEl){
-        const toH=toEl.scrollHeight;
-        authStage.style.height=toH+'px';
-        clearTimeout(authStage._htTimer);
-        authStage._htTimer=setTimeout(()=>{authStage.style.height='auto'},480);
-      }
-      if(prev!==next)replayAstraHero();
-    });
+    syncAuthKnob();
+    if(authWrap&&prev!==next&&!document.documentElement.classList.contains('lite-fx')){
+      authWrap.classList.add('astraHeadSwap');
+      requestAnimationFrame(()=>{
+        const t=I18N[lang]||I18N.vi;
+        if(heading)heading.textContent=isL?t.hLogin:t.hReg;
+        if(sub)sub.textContent=isL?t.iLogin:t.iReg;
+        setTimeout(()=>authWrap.classList.remove('astraHeadSwap'),90);
+      });
+    }else{
+      const t=I18N[lang]||I18N.vi;
+      if(heading)heading.textContent=isL?t.hLogin:t.hReg;
+      if(sub)sub.textContent=isL?t.iLogin:t.iReg;
+    }
   }
   if(tabL)tabL.onclick=()=>setAuthMode('login');
   if(tabR)tabR.onclick=()=>setAuthMode('register');
