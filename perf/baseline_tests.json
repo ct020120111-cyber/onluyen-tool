@@ -1,0 +1,17 @@
+{
+  "script": "auto onluyen 2.0 - Termux.py",
+  "sha256": "FABAD6DAB9E386078CB3B9118D8D6977F598C970A2D10122BFCDDB57A1FE4CAF",
+  "bytes": 1766517,
+  "lines": 18671,
+  "tool_version": "2.0.2",
+  "parse_test": {
+    "returncode": 0,
+    "duration_sec": 0.761,
+    "summary_line": "[PARSE-TEST] 38/38 passed"
+  },
+  "self_test": {
+    "returncode": 0,
+    "duration_sec": 16.486,
+    "summary_line": "[SELF-TEST] 167 passed, 0 failed"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "1": {
+    "score_summary": {
+      "score_10": 8.5,
+      "earned_points": 8.5,
+      "max_points": 10.0,
+      "graded_count": 10,
+      "total_questions": 10
+    },
+    "history": [
+      {
+        "number": "1",
+        "kind": "mcq",
+        "question": "Câu 1: 1+1=?",
+        "answer": "Đáp án: A",
+        "result": "verified=True",
+        "verified": true,
+        "skipped": false
+      },
+      {
+        "number": "2",
+        "kind": "truefalse",
+        "question": "Câu 2: Đúng sai?",
+        "answer": "a) Đúng, b) Sai, c) Đúng, d) Sai",
+        "result": "a->Đúng(verified=True) b->Sai(verified=True) c->Đúng(verified=True) d->Sai(verified=False)",
+        "verified": false,
+        "skipped": false
+      }
+    ]
+  }
+}

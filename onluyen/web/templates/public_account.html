@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>__NAME__ · OnLuyen</title>
+<style>
+:root{--ux-page:#07080D;--ux-surface:#13141C;--ux-surface-2:#1A1B25;--ux-ink:#F4F0E8;--ux-ink-2:rgba(244,240,232,.68);--ux-line:rgba(255,255,255,.09);--ux-accent:#B7A4FF;--ux-accent-2:#7DB4FF;--ux-mint:#7EE8C0;--ux-danger:#FF7D8C;--ux-warn:#FFB26B;--ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);--ux-spring:cubic-bezier(.34,1.45,.64,1)}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:radial-gradient(circle at 12% 0%,rgba(123,97,255,.16),transparent 42%),radial-gradient(circle at 90% 10%,rgba(31,184,154,.1),transparent 36%),var(--ux-page);color:var(--ux-ink);font:14px/1.55 Inter,system-ui,-apple-system,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+.card{max-width:640px;margin:0 auto;background:var(--ux-surface);border:1px solid var(--ux-line);border-radius:22px;padding:20px;box-shadow:0 24px 56px -18px rgba(0,0,0,.65)}
+h1{font-size:19px;font-weight:850;letter-spacing:-.03em;margin:0 0 3px}
+.muted{color:var(--ux-ink-2);font-size:12px}
+.badge{display:inline-flex;align-items:center;gap:6px;padding:4px 11px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line);font-size:12px;font-weight:750;margin-top:8px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.stat{background:var(--ux-surface-2);border:1px solid var(--ux-line);border-radius:14px;padding:10px;text-align:center}
+.stat b{display:block;font-size:22px;font-weight:850;color:#fff;font-variant-numeric:tabular-nums}
+.bar{height:9px;background:#252632;border-radius:999px;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--ux-grad);width:0;transition:width .35s ease}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+button{border:1px solid var(--ux-line);border-radius:12px;padding:11px 10px;min-height:44px;font-weight:750;font-size:13px;color:#fff;cursor:pointer;background:var(--ux-surface-2);transition:transform .28s var(--ux-spring),filter .18s}
+@media(hover:hover){button:hover:not(:disabled){transform:translateY(-1px);filter:brightness(1.08)}}
+button:active:not(:disabled){transform:scale(.97)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.b-gray{background:#252632;color:var(--ux-ink)}
+.b-green{background:linear-gradient(135deg,#119C72,#0d9488);border-color:transparent}
+.b-red{background:linear-gradient(135deg,#D93A55,#b91c1c);border-color:transparent}
+.b-blue{background:linear-gradient(135deg,#6A57F2,#2F8FE0);border-color:transparent}
+.map{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.map span{min-width:26px;text-align:center;border-radius:7px;padding:3px 6px;font-size:11px;font-weight:700;background:#252632;color:var(--ux-ink);font-variant-numeric:tabular-nums}
+.map span.done{background:var(--ux-mint);color:#07080D}
+.map span.current{background:var(--ux-warn);color:#07080D}
+pre{white-space:pre-wrap;word-break:break-word;background:#07080D;border:1px solid var(--ux-line);border-radius:12px;padding:12px;font:11.5px/1.55 ui-monospace,Consolas,monospace;max-height:260px;overflow:auto;margin:6px 0 0}
+#msg{min-height:18px;color:var(--ux-warn);font-size:12.5px;font-weight:650;margin:8px 0}
+@media(prefers-reduced-motion:reduce){*{transition-duration:.001ms!important;animation-duration:.001ms!important}}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>__NAME__</h1>
+<div class="muted">Link riêng của tài khoản · tự cập nhật 3 giây</div>
+<div class="badge" id="state">Đang tải...</div>
+<div class="stats">
+<div class="stat">Đã làm<b id="done">0</b></div>
+<div class="stat">Tổng câu<b id="total">0</b></div>
+<div class="stat">Còn lại<b id="remaining">0</b></div>
+</div>
+<div class="bar"><i id="progress"></i></div>
+<div class="muted" id="current" style="margin-top:6px"></div>
+<div class="actions">
+<button class="b-gray" onclick="act('qa')">📋 Hỏi &amp; Đáp</button>
+<button class="b-green" onclick="act('end')">🚀 Mở để nộp bài</button>
+<button class="b-blue" onclick="act('confirm')">✅ Xác nhận</button>
+<button class="b-blue" onclick="act('submit')">📤 Nộp bài</button>
+<button class="b-green" onclick="act('start')">▶️ Bắt đầu</button>
+<button class="b-red" onclick="act('stop')">⏹️ Dừng</button>
+<button class="b-gray" onclick="act('restart')">🔄 Khởi động lại</button>
+</div>
+<div id="msg"></div>
+<div class="muted">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</div>
+<div class="map" id="map"></div>
+<div class="muted" style="margin-top:12px">Log gần nhất</div>
+<pre id="logs">—</pre>
+<div class="muted" style="margin-top:10px">Hỏi &amp; Đáp</div>
+<pre id="qa" hidden></pre>
+</div>
+<script>
+const TOKEN = __TOKEN_JSON__;
+const $ = id => document.getElementById(id);
+function setMsg(t){$('msg').textContent=t||'';}
+function renderMap(items){
+  const box=$('map'); box.innerHTML='';
+  (items||[]).forEach(x=>{const s=document.createElement('span');s.textContent=x.n;
+    s.className=x.state==='done'?'done':(x.state==='current'?'current':'');box.appendChild(s);});
+}
+async function refresh(){
+  try{
+    const r=await fetch('/api/a/'+encodeURIComponent(TOKEN)+'/state',{cache:'no-store'});
+    const d=await r.json(); if(!d.ok)return;
+    const total=Number(d.total||0), done=Number(d.completed||0);
+    $('done').textContent=done; $('total').textContent=total;
+    $('remaining').textContent=Number(d.remaining||0);
+    $('state').textContent=d.state;
+    $('progress').style.width=(total?Math.min(100,done*100/total):0)+'%';
+    $('current').textContent=(d.current?('Câu hiện tại: '+d.current+' · '):'')+
+      (d.section||'')+' · cập nhật '+d.updated;
+    renderMap((d.map||{}).items);
+    const logs=(d.logs||[]).map(l=>'['+l.time+'] '+l.message).join('\n');
+    $('logs').textContent=logs||'—';
+  }catch(e){}
+}
+async function act(action){
+  setMsg('Đang gửi...');
+  document.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{
+    const r=await fetch('/api/a/'+encodeURIComponent(TOKEN)+'/action',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({action:action})});
+    const d=await r.json();
+    setMsg(d.message||(d.ok?'OK':'Lỗi'));
+    if(d.qa){$('qa').hidden=false;$('qa').textContent=d.qa;}
+  }catch(e){setMsg('Không kết nối được tool.');}
+  setTimeout(()=>{document.querySelectorAll('button').forEach(b=>b.disabled=false);refresh();},1200);
+}
+refresh(); setInterval(refresh,3000);
+</script>
+</body>
+</html>

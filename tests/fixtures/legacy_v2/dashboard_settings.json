@@ -1,0 +1,53 @@
+{
+  "default_hold_seconds": 60,
+  "question_pause_seconds": 3.0,
+  "ai_mode": "api",
+  "provider": "gemini",
+  "submit_mode": "manual",
+  "theme": "light",
+  "account_count": 2,
+  "account_names": {
+    "1": "HocSinhTest1",
+    "2": "HocSinhTest2"
+  },
+  "account_credentials": {
+    "1": {
+      "username": "test_student_1@example.edu.vn",
+      "password": "FakePassword!123"
+    },
+    "2": {
+      "username": "test_student_2@example.edu.vn",
+      "password": "FakePassword!456"
+    }
+  },
+  "account_credentials_initialized": true,
+  "account_wrong": {
+    "1": {
+      "enabled": false,
+      "count": 0
+    }
+  },
+  "discord_channels": {
+    "tiendo": "100000000000000001",
+    "dangky": "100000000000000002",
+    "dangnhap": "100000000000000003",
+    "dangxuat": "100000000000000004",
+    "danhsach": "100000000000000005",
+    "key": "100000000000000006",
+    "yeucaukey": "100000000000000007",
+    "keydakichhoat": "100000000000000008",
+    "chuyenthietbi": "100000000000000009",
+    "command": "100000000000000010",
+    "hotro": "100000000000000011"
+  },
+  "dynamic_key_secret": "FAKE-DYN-SECRET-TEST",
+  "dynamic_rotate_seconds": 300,
+  "dynamic_grant_seconds": 86400,
+  "vip_keys": [
+    "FAKE-VIP-TEST-KEY"
+  ],
+  "vip_grant_seconds": 0,
+  "lan_access_enabled": false,
+  "lan_access_pin": "",
+  "admin_pin_hash": "362d54bd78e8b1d049a6e20eb583ce0aed585e2f5a1edae66ed44b422bbce69b"
+}

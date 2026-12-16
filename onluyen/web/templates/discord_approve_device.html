@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xác nhận chuyển thiết bị</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#1e293b,#090d16);color:#f1f5f9;font:14px/1.6 Inter,system-ui,sans-serif;padding:20px}
+.box{width:min(460px,100%);background:#111c33;border:1px solid #2b3d63;border-radius:20px;padding:24px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+h1{margin:0 0 6px;font-size:20px}
+.meta{color:#94a3b8;font-size:13px;margin-bottom:14px}
+label{display:block;font-size:12px;font-weight:700;color:#cbd5e1;margin:10px 0 5px}
+input{width:100%;box-sizing:border-box;padding:10px 12px;border-radius:11px;border:1px solid #334155;background:#0b1222;color:#fff;font-size:16px}
+button{width:100%;margin-top:14px;padding:12px;min-height:44px;border:0;border-radius:12px;background:linear-gradient(135deg,#2563eb,#16a34a);color:#fff;font-weight:800;font-size:14px;cursor:pointer}
+.result{margin-top:14px;padding:12px;border-radius:12px;background:#0f291e;border:1px solid #166534;color:#86efac;display:none}
+.err{margin-top:10px;color:#fca5a5;font-size:13px}
+</style>
+</head>
+<body>
+<div class="box">
+<h1>🔄 Xác nhận chuyển thiết bị</h1>
+<div class="meta">Mã: <b>__REQ_ID__</b> · Tài khoản: <b>__UNAME__</b> · Key: <code>__KEY_CODE__</code></div>
+<label for="adminPwd">Mật khẩu Admin (admin)</label>
+<input id="adminPwd" type="password" placeholder="Nhập mật khẩu Admin để xác nhận">
+<button id="go">Xác nhận chuyển thiết bị &amp; Dừng thời gian</button>
+<div id="err" class="err"></div>
+<div id="res" class="result"></div>
+</div>
+<script>
+document.getElementById("go").onclick=async()=>{
+  const btn=document.getElementById("go"),err=document.getElementById("err"),res=document.getElementById("res");
+  err.textContent="";res.style.display="none";btn.disabled=true;
+  try{
+    const r=await fetch("/api/discord/approve-device-action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({req_id:__REQ_ID_JSON__,admin_password:document.getElementById("adminPwd").value})});
+    const d=await r.json();
+    if(!d.ok){err.textContent=d.message||"Lỗi";return}
+    res.innerHTML="✅ "+d.message;
+    res.style.display="block";
+  }catch(_){err.textContent="Không kết nối được."}
+  finally{btn.disabled=false}
+};
+</script>
+</body>
+</html>

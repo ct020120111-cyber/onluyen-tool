@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <title>OnLuyen Studio Widget</title>
+  <style>
+    body{margin:0;padding:12px;width:300px;background:#0f172a;color:#f1f5f9;font:12.5px/1.45 system-ui,sans-serif}
+    h1{margin:0 0 6px;font-size:14.5px;display:flex;align-items:center;justify-content:space-between}
+    .ver{font-size:11px;color:#93c5fd;font-weight:700}
+    .box{padding:10px;border-radius:12px;background:#16223b;border:1px solid #26395f;margin-bottom:10px}
+    label{display:block;font-size:11px;color:#94a3b8;margin-bottom:4px}
+    input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e2e8f0;font-size:12px;margin-bottom:8px}
+    .row{display:flex;gap:6px}
+    button{flex:1;padding:8px;border:0;border-radius:8px;background:#6A57F2;color:#fff;font-weight:700;font-size:12px;cursor:pointer}
+    button.soft{background:#253554;color:#e2e8f0}
+    .msg{font-size:11px;color:#fbbf24;margin-top:6px;min-height:14px}
+    .acc{font-size:12px;padding:4px 0;border-top:1px solid #243456}
+    .acc:first-child{border-top:0}
+  </style>
+</head>
+<body>
+  <h1>OnLuyen Studio <span class="ver">v1.1.0</span></h1>
+  <div class="box" id="statusBox">Đang tải trạng thái…</div>
+  <div class="box">
+    <label for="keyInput">Mã ghép nối Widget (X-Widget-Key)</label>
+    <input id="keyInput" type="password" placeholder="olw_... (lấy từ Cài đặt / /widget/pair)">
+    <div class="row">
+      <button id="saveKeyBtn">Lưu mã</button>
+      <button id="pairBtn" class="soft">Ghép nối</button>
+      <button id="optBtn" class="soft">Tùy chọn</button>
+    </div>
+    <div class="msg" id="msg" aria-live="polite"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

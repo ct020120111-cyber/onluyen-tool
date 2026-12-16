@@ -1,0 +1,22 @@
+{
+  "1": [
+    {
+      "number": "1",
+      "kind": "mcq",
+      "question": "Câu 1: 1+1=?",
+      "answer": "Đáp án: A",
+      "result": "verified=True",
+      "verified": true,
+      "skipped": false
+    },
+    {
+      "number": "2",
+      "kind": "truefalse",
+      "question": "Câu 2: Đúng sai?",
+      "answer": "a) Đúng, b) Sai, c) Đúng, d) Sai",
+      "result": "a->Đúng(verified=True) b->Sai(verified=True) c->Đúng(verified=True) d->Sai(verified=False)",
+      "verified": false,
+      "skipped": false
+    }
+  ]
+}
