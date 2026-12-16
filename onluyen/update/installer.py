@@ -15,7 +15,19 @@ from onluyen.utils.logging_setup import log_event
 from onluyen.utils.net import NetError, http_request
 from onluyen.utils.paths import AppPaths, get_paths
 
-_PROTECTED_PREFIXES = ("data/", "logs/", "backups/", "browser_sessions/", "OnLuyen_Submitted/", "OnLuyen_Recordings/", ".venv/", ".git/")
+_PROTECTED_PREFIXES = (
+    "data/",
+    "logs/",
+    "backups/",
+    "browser_sessions/",
+    "OnLuyen_Submitted/",
+    "OnLuyen_Recordings/",
+    "screenshots/",
+    ".update/",
+    "releases/",
+    ".venv/",
+    ".git/",
+)
 
 
 def verify_sha256_bytes(raw: bytes, expected_hex: str) -> bool:

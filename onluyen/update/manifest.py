@@ -25,8 +25,11 @@ class UpdateManifest:
     channel: str = "stable"
     min_python: str = "3.10.0"
     rollout_percent: int = 100
+    paused: bool = False
     bundle_url: str = ""
     bundle_sha256: str = ""
+    bundle_size: int = 0
+    notes_url: str = ""
     release_notes: str = ""
     published_at: str = ""
     files: dict[str, str] = field(default_factory=dict)
@@ -77,8 +80,11 @@ def validate_manifest(raw: Any) -> tuple[UpdateManifest | None, str]:
             channel=channel,
             min_python=min_py,
             rollout_percent=rollout,
+            paused=bool(raw.get("paused", False)),
             bundle_url=bundle_url,
             bundle_sha256=bundle_sha,
+            bundle_size=max(0, int(raw.get("bundle_size") or 0)),
+            notes_url=str(raw.get("notes_url") or "")[:500],
             release_notes=str(raw.get("release_notes") or "")[:2000],
             published_at=str(raw.get("published_at") or "")[:64],
             files=clean_files,

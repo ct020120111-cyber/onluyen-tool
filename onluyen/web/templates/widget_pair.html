@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Ghép nối OnLuyen Studio Widget</title>
+  <style>
+    body{margin:0;padding:24px;background:#090A0F;color:#F4F0E8;font:15px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+    .card{max-width:460px;width:100%;padding:24px;border-radius:20px;background:#13141C;border:1px solid rgba(255,255,255,.14)}
+    h1{margin:0 0 8px;font-size:20px}
+    p{color:rgba(244,240,232,.72);font-size:13.5px}
+    .key{width:100%;padding:12px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:#07080D;color:#7EE8C0;font:700 14px ui-monospace,monospace;margin:10px 0}
+    button{width:100%;min-height:46px;border:0;border-radius:12px;background:#6A57F2;color:#fff;font-weight:750;font-size:14px;cursor:pointer;margin-top:8px}
+    .ok{color:#7EE8C0;font-size:13px;margin-top:8px;min-height:18px}
+  </style>
+</head>
+<body>
+  <section class="card">
+    <h1>🔗 Ghép nối OnLuyen Widget</h1>
+    <p>Sao chép mã ghép nối dưới đây rồi dán vào popup của Extension <b>OnLuyen Studio Widget</b> trên máy tính. Chỉ sử dụng trên máy cá nhân (<code>127.0.0.1</code>).</p>
+    <input class="key" id="pairKeyInput" readonly value="__PAIR_KEY__">
+    <button type="button" id="copyPairBtn">Sao chép mã ghép nối</button>
+    <p class="ok" id="pairMsg" aria-live="polite"></p>
+  </section>
+  <script>
+    const KEY = __PAIR_KEY_JSON__;
+    document.getElementById('copyPairBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(KEY);
+        document.getElementById('pairMsg').textContent = '✓ Đã sao chép mã ghép nối vào clipboard!';
+      } catch (_) {
+        document.getElementById('pairKeyInput').select();
+        document.getElementById('pairMsg').textContent = 'Hãy bấm Ctrl+C để chép mã đang bôi đen.';
+      }
+    });
+  </script>
+</body>
+</html>

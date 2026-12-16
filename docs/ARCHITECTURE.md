@@ -64,7 +64,7 @@ run.py / auto onluyen 2.0 - Termux.py (shim v2)
 | `onluyen/ai` | `filters.py`, `clients.py`, `web_ai.py`, `whisper_local.py` | Làm sạch đầu ra AI, phát hiện câu từ chối/cụt, gọi Gemini/OpenAI/Groq REST, cầu nối Web AI trên tab trình duyệt, fallback `faster_whisper` cục bộ. |
 | `onluyen/core` | `browser.py`, `cdp.py`, `navigation.py`, `account_worker.py`, `scoring.py`, `submit.py`, `listening.py`, `recorder.py`, `question_map.py`, `solvers/*` | Điều khiển trình duyệt qua CDP, ánh xạ danh sách câu hỏi, nhận diện dạng bài & điền đáp án, chấm điểm tạm tính theo quy chế GDPT 2025, treo/bỏ treo có kiểm soát, quay video AVI, nộp bài hai bước. |
 | `onluyen/discord` | `commands.py`, `gateway.py`, `channels.py`, `components.py`, `prefix.py`, `snapshot.py` | Kết nối Gateway v10, đăng ký 55 slash commands tiếng Việt, tự ghép 11 kênh thông báo theo danh mục, upsert đúng 1 tin nhắn trạng thái mỗi tài khoản, xử lý nút bấm & hàng đợi lệnh bền vững. |
-| `onluyen/web` | `server.py`, `routes_api.py`, `routes_pages.py`, `routes_discord.py`, `security.py`, `static/*`, `templates/*` | HTTP/1.1 multi-threaded server với SSE đẩy state theo thời gian thực (`/api/events`), cổng đăng nhập Astra trượt mượt, biểu đồ SVG đường cong u047, thanh dock u459, quản trị key/user/Discord. |
+| `onluyen/web` | `server.py`, `routes_api.py`, `routes_pages.py`, `routes_discord.py`, `security.py`, `static/*`, `templates/*` | HTTP/1.1 multi-threaded server với SSE đẩy state theo thời gian thực (`/api/events`), kiểm tra sức khỏe (`/api/health`), giao diện di động + mini-dashboard (`/widget`, `/widget/pair`), cổng đăng nhập Astra trượt mượt, biểu đồ đường cong u047, thanh dock u459, quản trị key/user/Discord. |
 | `onluyen/update` | `manifest.py`, `checker.py`, `installer.py`, `rollback.py` | Kiểm tra `manifest.json` từ xa, kiểm tra `min_python`, `rollout_percent` định danh theo device ID, tải zip & đối chiếu SHA-256 trước khi ghi đè qua `staging/`, lưu snapshot tại `releases/v<ver>/`, tự động blacklist phiên bản lỗi và `--rollback` nếu boot thất bại. |
 
 ---
@@ -89,3 +89,17 @@ run.py / auto onluyen 2.0 - Termux.py (shim v2)
 - Client đăng ký `EventSource('/api/events?token=...')` (`onluyen/web/static/js/sse.js`).
 - `DashboardServer` chỉ phát gói `state` mới khi dữ liệu tài khoản thay đổi hoặc theo nhịp keep-alive, giúp loại bỏ polling 1.5s dày đặc ở chế độ thường.
 - Nếu trình duyệt/proxy ngắt SSE (`window._sseConnected = false`), `app.js` tự động fallback sang polling `/api/state` mỗi 1.5s và bỏ qua frame trong lúc đang có `markUiTransition(...)` để không gây giật chuyển tab.
+
+---
+
+## 6. Hệ thống phân tầng `z-index` Giao diện Web & Di động (`tokens.css`)
+
+| Token CSS | Giá trị | Thành phần áp dụng |
+|---|---:|---|
+| `--z-content` | `10` | Nội dung chính, card thống kê, bảng cuộn ngang `.statsTableWrap` |
+| `--z-bottom-nav` | `99990` | Thanh điều hướng dưới cố định trên màn hình `<= 768px` |
+| `--z-dock` | `99998` | Thanh điều khiển nổi (`#dock.u459-dock`) |
+| `--z-fab` | `100004` | Nút Trợ giúp nổi (`#supportFab`) & nút Cuộn lên đầu (`#backToTopBtn`) |
+| `--z-toast` | `100020` | Cụm thông báo nổi (`.ux-toast-stack`, đẩy lên góc trên ở mobile) |
+| `--z-modal` | `200000` | Hộp thoại & Bottom Sheet trên di động |
+| `--z-popover` | `260000` | Menu/Popover ưu tiên cao nhất phía trên modal |

@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import hmac
+import io
 import secrets
 import threading
 import time
+import zipfile
+from pathlib import Path
 from typing import Any
 
 from onluyen.ai.filters import clean
@@ -14,7 +17,13 @@ from onluyen.auth.users import DEFAULT_ADMIN_USERNAME
 from onluyen.core.submit import end_account_for_submit, submit_now
 from onluyen.discord.channels import auto_map_guild_channels, listen_channels
 from onluyen.discord.components import format_qa_for_discord
-from onluyen.web.security import host_is_external, require_admin, tailscale_dns_name
+from onluyen.web.security import (
+    host_is_external,
+    is_remote_client,
+    require_admin,
+    require_auth_user,
+    tailscale_dns_name,
+)
 
 _PUBLIC_TOKEN_LOCK = threading.RLock()
 _PUBLIC_ACTION_LAST: dict[str, float] = {}
@@ -124,18 +133,63 @@ def _public_account_action(ctx: Any, token: str, action: str) -> tuple[int, dict
     return (200 if ok else 409), {"ok": ok, "message": msg}
 
 
+def _ensure_widget_pairing_key(config: Any) -> str:
+    key = str(config.get_secret("widget_pairing_key") or "").strip()
+    if not key:
+        key = "olw_" + secrets.token_urlsafe(24)
+        config.set_secret("widget_pairing_key", key)
+    return key
+
+
+def _is_valid_widget_request(handler: Any, ctx: Any) -> bool:
+    """Strictly allow loopback callers with valid pairing key (or transition legacy key)."""
+    if is_remote_client(handler) or host_is_external(handler):
+        return False
+    supplied = str(handler.headers.get("X-Widget-Key") or "").strip()
+    if not supplied:
+        return False
+    pair_key = _ensure_widget_pairing_key(ctx.config)
+    if hmac.compare_digest(supplied, pair_key):
+        return True
+    if bool(ctx.config.get("widget_allow_legacy_key", True)) and hmac.compare_digest(supplied, "onluyen-widget"):
+        return True
+    return False
+
+
+def _widget_download_zip_bytes() -> bytes:
+    ext_dir = Path(__file__).resolve().parents[2] / "extensions" / "widget"
+    if not ext_dir.is_dir():
+        ext_dir = Path(__file__).resolve().parents[2] / "extension"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        if ext_dir.is_dir():
+            for item in sorted(ext_dir.rglob("*")):
+                if not item.is_file():
+                    continue
+                rel = item.relative_to(ext_dir).as_posix()
+                zi = zipfile.ZipInfo("extension/" + rel, date_time=(2026, 12, 16, 0, 0, 0))
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(zi, item.read_bytes())
+    return buf.getvalue()
+
+
 def _widget_state(ctx: Any) -> dict[str, Any]:
     accounts = []
     for a in ctx.registry.list_accounts():
         snap = a.snapshot()
         qmap = snap.get("question_map") or {}
+        total = int(snap.get("total_questions") or 0)
+        done = int(snap.get("completed_questions") or 0)
+        state = str(snap.get("state") or "stopped")
         accounts.append(
             {
                 "id": a.number,
                 "name": clean(snap.get("display_name") or "") or f"Tài khoản #{a.number}",
-                "state": snap.get("state") or "stopped",
-                "completed": int(snap.get("completed_questions") or 0),
-                "total": int(snap.get("total_questions") or 0),
+                "state": state,
+                "completed": done,
+                "total": total,
+                "percent": round(done * 100.0 / total, 1) if total else 0,
+                "can_submit": state in ("ready_to_submit", "submission_unconfirmed"),
                 "remaining": int(qmap.get("remaining") or 0),
                 "current": snap.get("current_question") or "",
                 "section": snap.get("current_section") or "",
@@ -160,10 +214,41 @@ def handle_discord_or_public_get(handler: Any, ctx: Any, path_only: str, qs: dic
         return False
 
     if path_only == "/api/widget/state":
-        if str(handler.headers.get("X-Widget-Key") or "") != "onluyen-widget":
-            handler._json(403, {"ok": False, "message": "Widget key missing."})
+        if not _is_valid_widget_request(handler, ctx):
+            handler._json(403, {"ok": False, "message": "Widget key invalid or non-local caller."})
             return True
+        ctx.last_widget_seen_at = time.time()
         handler._json(200, _widget_state(ctx))
+        return True
+
+    if path_only == "/api/widget/status":
+        user = require_auth_user(handler, ctx.auth_service, handler._json, qs=qs)
+        if not user:
+            return True
+        is_adm = bool(user.get("is_admin"))
+        handler._json(
+            200,
+            {
+                "ok": True,
+                "pairing_key": _ensure_widget_pairing_key(ctx.config) if is_adm else "",
+                "allow_legacy_key": bool(ctx.config.get("widget_allow_legacy_key", True)),
+                "connected": bool(ctx.last_widget_seen_at and (time.time() - ctx.last_widget_seen_at) < 20.0),
+                "last_seen_at": float(ctx.last_widget_seen_at or 0.0),
+            },
+        )
+        return True
+
+    if path_only == "/api/widget/download-zip":
+        raw_zip = _widget_download_zip_bytes()
+        handler._send(
+            200,
+            raw_zip,
+            "application/zip",
+            extra_headers=[
+                ("Content-Disposition", 'attachment; filename="OnLuyen-Studio-Widget-1.1.0.zip"'),
+                ("Cache-Control", "no-store"),
+            ],
+        )
         return True
 
     if path_only == "/api/public-link":
@@ -232,9 +317,10 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         return False
 
     if path_only == "/api/widget/submit":
-        if str(handler.headers.get("X-Widget-Key") or "") != "onluyen-widget":
-            handler._json(403, {"ok": False, "message": "Widget key missing."})
+        if not _is_valid_widget_request(handler, ctx):
+            handler._json(403, {"ok": False, "message": "Widget key invalid or non-local caller."})
             return True
+        ctx.last_widget_seen_at = time.time()
         try:
             aid = int(payload.get("id") or 0)
         except (TypeError, ValueError):
@@ -249,6 +335,22 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         notify = ctx.discord_sync.notify if ctx.discord_sync else (lambda *_a, **_k: None)
         threading.Thread(target=submit_now, args=(acc,), kwargs={"notify_discord": notify, "paths": ctx.paths}, daemon=True).start()
         handler._json(202, {"ok": True, "message": "Đang nộp bài..."})
+        return True
+
+    if path_only == "/api/widget/rotate-key":
+        if not require_admin(handler, ctx.auth_service, handler._json, payload=payload):
+            return True
+        new_key = "olw_" + secrets.token_urlsafe(24)
+        ctx.config.set_secret("widget_pairing_key", new_key)
+        handler._json(200, {"ok": True, "pairing_key": new_key})
+        return True
+
+    if path_only == "/api/widget/config":
+        if not require_admin(handler, ctx.auth_service, handler._json, payload=payload):
+            return True
+        allow = bool(payload.get("allow_legacy_key", True))
+        ctx.config.update({"widget_allow_legacy_key": allow})
+        handler._json(200, {"ok": True, "allow_legacy_key": allow})
         return True
 
     if path_only in ("/api/discord/create-key-action", "/api/discord/approve-device-action"):

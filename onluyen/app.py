@@ -168,8 +168,22 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--doctor", action="store_true", help="Print environment diagnostics and exit")
     parser.add_argument("--rollback", action="store_true", help="Restore previous version backup from releases/ and exit")
     parser.add_argument("--check-update", action="store_true", help="Check remote manifest for updates and exit")
+    parser.add_argument("--self-test", action="store_true", help="Run internal health and DB/scoring self-test and exit")
+    parser.add_argument("--parse-test", action="store_true", help="Run answer parsing self-test and exit")
     parser.add_argument("--version", action="store_true", help="Print version and exit")
     return parser.parse_args(list(argv) if argv is not None else None)
+
+
+def _run_parse_test() -> int:
+    from onluyen.ai.filters import parse_tf
+    from onluyen.core.scoring import score_question_entry
+
+    tf = parse_tf("a: Đúng\nb: Sai\nc: True\nd: False")
+    sc = score_question_entry({"kind": "truefalse", "tf_correct_items": 3, "verified": True})
+    assert tf == {"a": "Đúng", "b": "Sai", "c": "Đúng", "d": "Sai"}
+    assert sc.get("points") == 0.5
+    print(f"[PARSE-TEST] OK v{APP_VERSION}")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -177,8 +191,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.version:
         print(f"OnLuyen Studio v{APP_VERSION}")
         return 0
-    if args.doctor:
-        return run_doctor()
+    if args.doctor or args.self_test:
+        rc = run_doctor()
+        if args.self_test and rc == 0:
+            return _run_parse_test()
+        return rc
+    if args.parse_test:
+        return _run_parse_test()
     if args.rollback:
         ok, msg = rollback_to_previous(reason="cli_rollback", paths=get_paths())
         print(msg)

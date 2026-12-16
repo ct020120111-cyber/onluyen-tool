@@ -20,7 +20,19 @@
 
 ### Cập nhật an toàn & Đóng gói
 - Thay cơ chế ghi đè trực tiếp không kiểm tra bằng `UpdateManager`: kiểm tra `manifest.json`, `min_python`, `rollout_percent` theo `device_id`, đối chiếu SHA-256, staging atomic, lưu snapshot `releases/` và tự động `--rollback` + blacklist phiên bản lỗi (`data/bad_versions.json`).
-- Bổ sung `tools/build_assets.py` (tạo `asset_manifest.json`) và `tools/build_release.py` (đóng gói zip + `SHA256SUMS.txt` + SBOM).
+- Cầu nối nâng cấp `auto onluyen 2.0 - Termux.py` hỗ trợ nâng cấp giao dịch (transactional) từ `v2.0.2`: khóa đồng thời `.update/shim.lock`, sao lưu `backups/pre-v3-<UTC>/`, xác thực HTTPS redirect & SHA-256, chống zip traversal / symlink / zip bomb, kiểm tra `/api/health`, tự rollback và fallback về `v2.0.2` khi thiếu Python `>= 3.10`, mất mạng hoặc bị tạm dừng.
+- Bổ sung `tools/build_assets.py` (tạo `asset_manifest.json`) và `tools/build_release.py` (đóng gói `onluyen-v3.0.0.zip`, `OnLuyen-Studio-Widget-1.1.0.zip`, `SHA256SUMS.txt` và SBOM).
+
+### Giao diện Di động & Tiện ích Widget v1.1.0
+- Thiết kế lại bố cục mobile `<= 768px`: thanh điều hướng 5 tab dưới cố định, Bottom Sheet **Thêm**, bỏ `overflow-x: hidden` trên `body`, tách lớp `z-index` chống chồng lấn Dock/FAB/Toast, tự ẩn điều khiển dưới khi bàn phím ảo mở, thu gọn banner bản quyền và thêm trang mini `/widget`.
+- Phát hành **OnLuyen Studio Widget Extension v1.1.0** (`extensions/widget/`) dùng Closed Shadow DOM, bỏ quyền `<all_urls>`/`tabs`, giữ kết nối bằng `chrome.alarms`, xác nhận nộp 2 bước 3 giây, ghép đôi bằng khóa bí mật `X-Widget-Key` qua `/widget/pair`.
+- Cung cấp cấu hình kiểm thử Windows Sandbox (`OnLuyen.wsb` + `tools/smoke_sandbox.ps1`), pipeline CI (`.github/workflows/ci.yml`), cùng tài liệu `docs/MOBILE.md`, `docs/TROUBLESHOOTING.md`, `docs/REAL_DEVICE_TEST.md`.
+
+### Lưu ý nâng cấp (`v2.0.2 -> v3.0.0`)
+- Cần **Python >= 3.10** để chạy bản v3 mô-đun; máy dùng Python `< 3.10` sẽ được cầu nối tự động giữ ở bản ổn định `v2.0.2` kèm thông báo tiếng Việt rõ ràng.
+- Đường dẫn dữ liệu quan trọng (`data/`, `logs/`, `backups/`, `browser_sessions/`, `OnLuyen_Submitted/`, `OnLuyen_Recordings/`, `screenshots/`) được bảo vệ nguyên vẹn trong suốt quá trình giải nén và nâng cấp.
+- Extension Widget v1.1.0 mặc định vẫn nhận khóa chuyển tiếp cũ (`widget_allow_legacy_key: true`) cho người dùng nâng cấp từ `v2.0.2`, khuyến nghị xoay khóa mới trong **Cài đặt -> Tiện ích Widget trình duyệt** hoặc qua `/widget/pair`.
+- Xem bảng phân tách thực tế/giả lập trước khi lên `stable` tại [docs/REAL_DEVICE_TEST.md](docs/REAL_DEVICE_TEST.md).
 
 ---
 

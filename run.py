@@ -80,6 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     ensure_min_python()
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("--install-deps", action="store_true")
+    parser.add_argument("--prepare", action="store_true")
     parser.add_argument("--install-optional", default="")
     parser.add_argument("--no-venv", action="store_true")
     known, rest = parser.parse_known_args(argv if argv is not None else sys.argv[1:])
@@ -88,6 +89,21 @@ def main(argv: list[str] | None = None) -> int:
         os.environ["ONLUYEN_NO_VENV"] = "1"
     if known.install_optional:
         return _install_optional(known.install_optional)
+
+    if known.prepare:
+        py = ensure_runtime_venv(install_deps=not bool(os.environ.get("ONLUYEN_OFFLINE")))
+        if Path(py).resolve() != Path(sys.executable).resolve():
+            res = subprocess.run(
+                [str(py), "-c", "import onluyen.app; print('PREPARE_OK')"],
+                cwd=str(ROOT),
+                check=False,
+            )
+            return int(res.returncode)
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        import onluyen.app  # noqa: F401
+        print("PREPARE_OK", flush=True)
+        return 0
 
     if any(flag in rest for flag in ("-h", "--help", "--version")):
         from onluyen.app import main as app_main

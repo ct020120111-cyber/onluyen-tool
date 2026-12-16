@@ -29,6 +29,15 @@
   --blue:var(--ux-accent);--blue-dark:#5542E0;--green:var(--ux-mint);--red:var(--ux-danger);--amber:var(--ux-warn);--violet:#7c3aed;
   --shadow:0 16px 38px -18px var(--ux-shadow-strong),0 2px 6px -2px var(--ux-shadow);
   --radius:20px;
+  --page-gutter:22px;
+  --bottom-nav-h:0px;
+  --z-content:10;
+  --z-bottom-nav:99990;
+  --z-dock:99998;
+  --z-fab:100004;
+  --z-toast:100020;
+  --z-modal:200000;
+  --z-popover:260000;
   --user-bg:#F4F2EE;--user-surface:#FFFFFF;--user-text:#16151B;--user-border:#E6E2DC;--user-button-bg:#FFFFFF;--user-button-text:#16151B;--user-accent:#6A57F2;--user-accent-text:#FFFFFF;
 }
 html[data-theme="dark"]{

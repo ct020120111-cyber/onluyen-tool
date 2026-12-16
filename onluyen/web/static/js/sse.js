@@ -15,6 +15,7 @@
     if (!payload || !Array.isArray(payload.accounts)) return;
     window._sharedStateData = payload;
     window._sharedStateAt = performance.now();
+    if (document.hidden) return;
     if (performance.now() < (window._uxTransitionUntil || 0)) {
       clearTimeout(window._sseDeferTimer);
       var wait = Math.max(40, (window._uxTransitionUntil || 0) - performance.now() + 16);
@@ -27,6 +28,12 @@
     if (typeof window.refreshOperations === 'function') window.refreshOperations();
     if (typeof window.workflowRefresh === 'function') window.workflowRefresh();
   }
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && window._sharedStateData) {
+      applyIncomingState(window._sharedStateData);
+    }
+  });
 
   window.connectDashboardSSE = function () {
     if (source || !canConnect()) return;

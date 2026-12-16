@@ -52,6 +52,7 @@ class AppContext:
     discord_executor: Any = None
     discord_gateway: Any = None
     update_manager: Any = None
+    last_widget_seen_at: float = 0.0
     _sse_cond: threading.Condition = field(default_factory=threading.Condition, init=False, repr=False)
     _state_seq: int = field(default=0, init=False, repr=False)
 

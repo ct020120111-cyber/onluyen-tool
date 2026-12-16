@@ -60,3 +60,17 @@ Trong tab **Cài đặt**, nhập `Discord Bot Token` và bấm **Tự ghép kê
   python run.py --rollback
   ```
   để quay lại phiên bản ổn định trước đó ngay lập tức.
+
+---
+
+## 6. Sử dụng trên Điện thoại (`/widget`) & Tiện ích Widget Trình duyệt PC (4 bước)
+
+### 6.1. Giao diện Điện thoại & Mini-Dashboard (`/widget`)
+- Khi mở `http://<IP-LAN>:8765/` trên điện thoại (`<= 768px`), giao diện tự chuyển sang thanh điều hướng đáy 5 mục (**Tổng quan / Nhật ký / Tài khoản / Hỏi & đáp / Thêm**), không bị tràn ngang.
+- Có thể mở trực tiếp `http://<IP-LAN>:8765/widget` và chọn **Thêm vào màn hình chính** để theo dõi nhanh tiến độ từng tài khoản với nút chạm lớn.
+
+### 6.2. Cài đặt Extension Widget v1.1.0 trên Chrome / Edge (4 bước)
+1. Tải gói `OnLuyen-Studio-Widget-1.1.0.zip` tại tab **Cài đặt -> Tiện ích Widget trình duyệt** (hoặc tải trực tiếp thư mục `extensions/widget/`), giải nén nếu tải file `.zip`.
+2. Mở `chrome://extensions` (hoặc `edge://extensions`), bật **Developer mode (Chế độ dành cho nhà phát triển)**.
+3. Chọn **Load unpacked (Tải tiện ích đã giải nén)** và trỏ tới thư mục chứa `manifest.json`.
+4. Quay lại **Cài đặt -> Tiện ích Widget trình duyệt** -> bấm **Mở trang ghép đôi nhanh (`/widget/pair`)** (hoặc sao chép **Mã ghép đôi Widget**) để tự động ghép khóa bảo mật cho Extension. Khi dùng trên `app.onluyen.vn`, nút **Nộp bài** yêu cầu bấm xác nhận 2 lần trong 3 giây để tránh bấm nhầm.

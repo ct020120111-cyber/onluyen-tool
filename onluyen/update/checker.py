@@ -80,6 +80,15 @@ class UpdateManager:
 
     def evaluate_manifest(self, manifest: UpdateManifest) -> dict[str, Any]:
         bad = get_bad_versions(self.paths)
+        if manifest.paused:
+            return {
+                "ok": True,
+                "current_version": self.current_version,
+                "remote_version": manifest.version,
+                "has_update": False,
+                "paused": True,
+                "message": "Kênh cập nhật hiện đang tạm dừng bởi quản trị viên.",
+            }
         if manifest.version in bad:
             return {
                 "ok": True,

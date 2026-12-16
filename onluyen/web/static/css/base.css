@@ -1,4 +1,5 @@
 *,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
 html{scroll-behavior:smooth;overflow-x:clip}
 body{
   margin:0;
@@ -13,9 +14,10 @@ body{
   -webkit-font-smoothing:antialiased;
   -webkit-tap-highlight-color:transparent;
   letter-spacing:-.01em;
-  overflow-x:hidden;
 }
-.wrap{max-width:1280px;margin:18px auto;padding:0 22px;overflow-x:clip}
+.wrap{max-width:1280px;width:100%;margin:18px auto;padding:0 calc(var(--page-gutter) + env(safe-area-inset-right,0px)) 0 calc(var(--page-gutter) + env(safe-area-inset-left,0px))}
+.headLiveDot,.licenseMobToggle,.noticeCloseBtn,.noticeExpandBtn,.mobileMoreBtn,.mobileOnlyMenuRow,.dockMobToggle{display:none}
+.licenseMobBody{display:contents}
 /* Header (Lucian glass + #219 toggle) */
 .pageHead{
   position:sticky;top:10px;z-index:40;
@@ -265,11 +267,18 @@ input[type="password"]::-ms-clear {
 }
 
 /* Minimum 44x44px touch targets and 16px input font-size on mobile viewports */
-@media (max-width: 760px) {
+@media (max-width: 768px) {
   button,
   .tabBtn,
-  .ux-sel-btn {
+  .ux-sel-btn,
+  .ux-sel.is-pill .ux-sel-btn,
+  .u388-pv,
+  .u388-nx,
+  .u472-lg button,
+  .u047-opt,
+  .u435-x {
     min-height: 44px;
+    min-width: 44px;
   }
   input,
   select,

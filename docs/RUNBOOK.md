@@ -66,3 +66,12 @@ Lưu ý riêng cho **Termux**:
 2. **Trình duyệt trên Windows Sandbox chạy hiệu ứng bị giật**: kiểm tra DevTools -> `window.__fxDebug()`. Nếu người dùng từng ép chế độ `Đầy đủ` trong localStorage, mở tab **Cài đặt** -> mục **Hiệu ứng giao diện** -> chọn lại `Tự động (theo GPU)` hoặc `Nhẹ`.
 3. **Khóa bị kẹt sau bản cập nhật lỗi**: chạy `python run.py --rollback` hoặc khôi phục thư mục `releases/v<old>/`.
 4. **Hàng loạt lỗi 429 khi thử đăng nhập / PIN LAN**: đợi hết thời gian `Retry-After` (`180s` cho login, `300s` cho PIN) hoặc xóa trạng thái giới hạn bằng cách khởi động lại server (chỉ làm trên máy Admin).
+
+---
+
+## 5. Điều tiết Rollout & Dừng khẩn cấp Cầu nối (`auto onluyen 2.0 - Termux.py`)
+
+- **Dừng khẩn cấp từ xa (Kill Switch)**: Đặt `"paused": true` trong `manifest.json`. Khi đó mọi máy chạy shim chưa nâng cấp (kể cả khi đặt `ONLUYEN_FORCE_V3=1`) đều dừng nâng cấp và tự động chạy bản ổn định `v2.0.2`.
+- **Tăng tỷ lệ phát hành từng bước**: Chỉnh `"rollout_percent"` trong `manifest.json` từ `10 -> 50 -> 100`. Cầu nối băm định danh `.onluyen_device_id` theo thuật toán cố định `sha256` để phân nhóm 0..99 nhất quán.
+- **Tăng phiên bản cầu nối khi phát hành công khai**: Khi cập nhật `auto onluyen 2.0 - Termux.py` lên nhánh chính thức cho người dùng `v2.0.2`, luôn đảm bảo `TOOL_VERSION` cao hơn bản cũ, tệp >= `10.000` ký tự, có `def main(` và vượt qua `tests/upgrade/test_update_and_rollback.py` + `tests/upgrade/test_shim_v2_to_v3.py`.
+- **Kiểm tra nhật ký nâng cấp**: Xem `logs/shim.log` (đã che bí mật và giới hạn quay vòng `2 MB`). Hỗ trợ các cờ `--self-test`, `--parse-test`, `--no-update` (`ONLUYEN_DISABLE_AUTO_UPDATE=1`).

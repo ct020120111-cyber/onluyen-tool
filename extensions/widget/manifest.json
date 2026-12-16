@@ -1,0 +1,47 @@
+{
+  "manifest_version": 3,
+  "name": "OnLuyen Studio Widget",
+  "version": "1.1.0",
+  "description": "Khung nổi bảo mật theo dõi tài khoản OnLuyen đang làm bài và xác nhận nộp hai bước đồng bộ với OnLuyen Tool v3.",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": [
+    "http://127.0.0.1:8765/*",
+    "http://localhost:8765/*"
+  ],
+  "optional_host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "action": {
+    "default_title": "OnLuyen Studio Widget",
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": false
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://app.onluyen.vn/*",
+        "https://*.onluyen.vn/*",
+        "http://127.0.0.1:8765/*",
+        "http://localhost:8765/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

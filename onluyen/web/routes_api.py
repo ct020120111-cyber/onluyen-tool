@@ -145,6 +145,10 @@ def handle_api_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[st
     is_mob = is_mobile_request(ua)
     port = handler.server.server_port
 
+    if path_only == "/api/health":
+        handler._json(200, {"ok": True, "status": "healthy", "version": ctx.version})
+        return True
+
     if path_only == "/api/version":
         handler._json(200, {"ok": True, "version": ctx.version, "schema_version": 2})
         return True

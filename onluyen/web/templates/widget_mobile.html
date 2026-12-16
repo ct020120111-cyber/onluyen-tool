@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#6A57F2">
+  <title>OnLuyen Mini Widget · v__TOOL_VERSION__</title>
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <style>
+    *{box-sizing:border-box}
+    :root{--bg:#F4F2EE;--card:#FFFFFF;--ink:#16151B;--muted:#57535F;--line:rgba(22,21,27,.1);--accent:#6A57F2;--mint:#119C72;--warn:#D6731E;--danger:#D93A55}
+    @media(prefers-color-scheme:dark){:root{--bg:#07080D;--card:#13141C;--ink:#F4F0E8;--muted:rgba(244,240,232,.68);--line:rgba(255,255,255,.1);--accent:#B7A4FF;--mint:#7EE8C0;--warn:#FFB26B}}
+    body{margin:0;padding:12px calc(12px + env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px));background:var(--bg);color:var(--ink);font:15px/1.45 "Inter",system-ui,-apple-system,sans-serif}
+    .top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;border-radius:18px;background:var(--card);border:1px solid var(--line);margin-bottom:12px}
+    .top h1{margin:0;font-size:17px;font-weight:800}
+    .top small{color:var(--muted);font-size:12px}
+    .pill{padding:6px 12px;border-radius:999px;background:color-mix(in srgb,var(--mint) 14%,transparent);color:var(--mint);font-size:12px;font-weight:750;white-space:nowrap}
+    .list{display:grid;gap:10px}
+    .card{padding:14px;border-radius:18px;background:var(--card);border:1px solid var(--line)}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}
+    .name{font-weight:750;font-size:15px;overflow-wrap:anywhere;min-width:0}
+    .badge{padding:4px 9px;border-radius:999px;background:var(--bg);font-size:11.5px;font-weight:700;white-space:nowrap}
+    .bar{height:8px;border-radius:999px;background:var(--bg);overflow:hidden;margin:6px 0}
+    .bar i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--mint))}
+    .meta{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-bottom:8px}
+    .btn{display:flex;align-items:center;justify-content:center;width:100%;min-height:48px;border:0;border-radius:14px;font-size:15px;font-weight:750;cursor:pointer;background:var(--accent);color:#fff}
+    .btn.armed{background:var(--danger)}
+    .btn.soft{background:var(--bg);color:var(--ink);border:1px solid var(--line);text-decoration:none}
+    .empty{padding:24px 16px;text-align:center;color:var(--muted);border-radius:18px;background:var(--card);border:1px dashed var(--line)}
+    .msg{margin-top:10px;font-size:13px;font-weight:650;min-height:18px;color:var(--warn)}
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>OnLuyen Mini Widget</h1>
+      <small id="upd">Đang đồng bộ…</small>
+    </div>
+    <span class="pill" id="liveCount">0 đang làm</span>
+  </header>
+  <main class="list" id="accList"><div class="empty">Đang tải danh sách tài khoản…</div></main>
+  <p class="msg" id="msg" aria-live="polite"></p>
+  <p style="margin-top:14px"><a class="btn soft" href="/">← Mở Dashboard đầy đủ</a></p>
+  <script>
+    const listEl = document.getElementById('accList'), updEl = document.getElementById('upd'), cntEl = document.getElementById('liveCount'), msgEl = document.getElementById('msg');
+    const armedUntil = new Map();
+    function esc(v){return String(v==null?'':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+    function authHdrs(extra){
+      const h = {...(extra||{})};
+      const tok = localStorage.getItem('onluyen.dashboard.auth_token');
+      const pin = sessionStorage.getItem('onluyen.dashboard.lan_key');
+      if (tok) h['Authorization'] = 'Bearer ' + tok;
+      if (pin) h['X-Dashboard-Key'] = pin;
+      return h;
+    }
+    async function loadState(){
+      try{
+        const r = await fetch('/api/state', {headers: authHdrs(), cache: 'no-store'});
+        if (r.status === 401 || r.status === 403){
+          listEl.innerHTML = '<div class="empty">Cần đăng nhập tài khoản có Key ở <a href="/">Dashboard chính</a> trước khi dùng Mini Widget.</div>';
+          return;
+        }
+        const data = await r.json();
+        const accounts = data.accounts || [];
+        const active = accounts.filter(a => ['starting','running','ready_to_end','ready_to_submit','submission_unconfirmed'].includes(a.state));
+        updEl.textContent = 'Cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN');
+        cntEl.textContent = active.length + ' đang làm';
+        if (!accounts.length){ listEl.innerHTML = '<div class="empty">Chưa có tài khoản.</div>'; return; }
+        const now = Date.now();
+        listEl.innerHTML = accounts.map(a => {
+          const pct = Math.max(0, Math.min(100, Number(a.progress_percent)||0));
+          const canSub = a.state === 'ready_to_submit' || a.state === 'submission_unconfirmed';
+          const armExp = armedUntil.get(a.id) || 0;
+          const isArmed = armExp > now;
+          const lbl = esc((a.display_name||'').trim() || ('Tài khoản #' + a.id));
+          return `<article class="card">
+            <div class="row"><strong class="name">${lbl}</strong><span class="badge">${esc(a.state)}</span></div>
+            <div class="bar"><i style="width:${pct}%"></i></div>
+            <div class="meta"><span>${a.completed_questions||0}/${a.total_questions||0} câu</span><span>${pct.toFixed(0)}%</span></div>
+            ${canSub ? `<button type="button" class="btn ${isArmed?'armed':''}" data-sub-id="${a.id}">${isArmed?'Xác nhận nộp ngay? (3s)':'Nộp bài'}</button>` : ''}
+          </article>`;
+        }).join('');
+      }catch(_){ msgEl.textContent = 'Không kết nối được với máy chủ tool.'; }
+    }
+    listEl.addEventListener('click', async e => {
+      if (!e.isTrusted) return;
+      const btn = e.target.closest('button[data-sub-id]');
+      if (!btn) return;
+      const id = Number(btn.dataset.subId), now = Date.now();
+      if ((armedUntil.get(id)||0) <= now){
+        armedUntil.set(id, now + 3000);
+        btn.classList.add('armed');
+        btn.textContent = 'Xác nhận nộp ngay? (3s)';
+        setTimeout(() => { if ((armedUntil.get(id)||0) <= Date.now()) loadState(); }, 3100);
+        return;
+      }
+      armedUntil.delete(id);
+      btn.disabled = true; btn.textContent = 'Đang gửi lệnh nộp…';
+      try{
+        const r = await fetch('/api/submit-one', {method:'POST', headers: authHdrs({'Content-Type':'application/json'}), body: JSON.stringify({id})});
+        const d = await r.json();
+        msgEl.textContent = d.message || (d.ok ? 'Đã gửi lệnh nộp bài.' : 'Không thể nộp.');
+      }catch(_){ msgEl.textContent = 'Lỗi kết nối khi nộp bài.'; }
+      loadState();
+    });
+    loadState();
+    setInterval(() => { if (!document.hidden) loadState(); }, 2500);
+  </script>
+</body>
+</html>

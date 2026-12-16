@@ -38,6 +38,25 @@ def _esc(val: object) -> str:
 
 def handle_page_or_static_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[str]]) -> bool:
     """Serve static assets, dashboard shell, public account pages, and Discord UI pages."""
+    if path_only == "/widget":
+        body = _read_template("widget_mobile.html").replace("__TOOL_VERSION__", _esc(ctx.version))
+        handler._send(200, body.encode("utf-8"), "text/html; charset=utf-8", extra_headers=[("Cache-Control", "no-store")])
+        return True
+
+    if path_only == "/widget/pair":
+        from onluyen.web.routes_discord import _ensure_widget_pairing_key
+        from onluyen.web.security import host_is_external, is_remote_client, require_admin
+
+        if is_remote_client(handler) or host_is_external(handler):
+            handler._json(403, {"ok": False, "message": "Trang ghép nối Extension chỉ mở trực tiếp trên máy chạy tool."})
+            return True
+        if not require_admin(handler, ctx.auth_service, handler._json, qs=qs, message="Vui lòng đăng nhập Admin trên trình duyệt này rồi mở lại /widget/pair."):
+            return True
+        key = _ensure_widget_pairing_key(ctx.config)
+        body = _read_template("widget_pair.html").replace("__PAIR_KEY__", _esc(key)).replace("__PAIR_KEY_JSON__", json.dumps(key))
+        handler._send(200, body.encode("utf-8"), "text/html; charset=utf-8", extra_headers=[("Cache-Control", "no-store")])
+        return True
+
     if path_only == "/":
         body = _read_template("dashboard.html").replace("__TOOL_VERSION__", str(ctx.version))
         handler._send(
