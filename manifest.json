@@ -1,0 +1,10 @@
+{
+  "version": "3.0.0",
+  "channel": "stable",
+  "min_python": "3.10.0",
+  "rollout_percent": 100,
+  "bundle_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0/onluyen-v3.0.0.zip",
+  "bundle_sha256": "",
+  "published_at": "2026-12-15T21:00:00+07:00",
+  "release_notes": "OnLuyen Tool v3.0.0 modular architecture with HTTP/1.1+SSE server, adaptive WARP/Sandbox GPU performance engine, PBKDF2/SQLite auth, and safe SHA-256 staged updates."
+}

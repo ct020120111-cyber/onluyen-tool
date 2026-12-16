@@ -1,0 +1,17 @@
+{
+  "name": "OnLuyen Studio · Pro Control",
+  "short_name": "OnLuyen Studio",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07080D",
+  "theme_color": "#6A57F2",
+  "lang": "vi",
+  "icons": [
+    {
+      "src": "/assets/astra-hero-login.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

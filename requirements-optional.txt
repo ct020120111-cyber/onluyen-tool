@@ -1,0 +1,3 @@
+# Optional dependencies (NOT installed by default; installed only when user enables feature)
+# Note: faster-whisper / ctranslate2 is heavy and unsupported on Termux
+faster-whisper==1.2.1

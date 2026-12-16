@@ -1,0 +1,311 @@
+[
+  {
+    "label": "Chrome (GPU ON)",
+    "disable_gpu": false,
+    "gpu_info": {
+      "vendor": "Google Inc. (NVIDIA)",
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F0A) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "lite_fx": false,
+      "no_fx": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 10,
+        "fps": 16.3,
+        "dropped_25ms": 3,
+        "severe_50ms": 3,
+        "max_frame_ms": 226.8
+      },
+      "auth_to_register": {
+        "frames": 38,
+        "fps": 69.5,
+        "dropped_25ms": 1,
+        "severe_50ms": 1,
+        "max_frame_ms": 53.3
+      },
+      "auth_to_login": {
+        "frames": 43,
+        "fps": 76.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 13.5
+      },
+      "unlock_dashboard_toast": {
+        "frames": 43,
+        "fps": 71.2,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 40
+      },
+      "tab_logs": {
+        "frames": 36,
+        "fps": 72.9,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 26.7
+      },
+      "tab_stats": {
+        "frames": 27,
+        "fps": 50.6,
+        "dropped_25ms": 2,
+        "severe_50ms": 1,
+        "max_frame_ms": 173.4
+      },
+      "tab_settings": {
+        "frames": 37,
+        "fps": 75,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.6
+      },
+      "theme_toggle": {
+        "frames": 33,
+        "fps": 60.3,
+        "dropped_25ms": 5,
+        "severe_50ms": 1,
+        "max_frame_ms": 53.4
+      },
+      "compact_morph": {
+        "frames": 41,
+        "fps": 75,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 17.7
+      }
+    },
+    "js_longtasks": 1,
+    "js_longtask_max_ms": 61,
+    "trace": {
+      "trace_stats": {
+        "Layout": 209.37,
+        "UpdateLayoutTree": 255.27,
+        "Paint": 145.54,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0,
+        "BackdropFilter": 0
+      },
+      "trace_counts": {
+        "Layout": 107,
+        "UpdateLayoutTree": 313,
+        "Paint": 829,
+        "CompositeLayers": 0,
+        "RecalculateStyles": 0
+      },
+      "trace_max_ms": {
+        "Layout": 54.52,
+        "UpdateLayoutTree": 12.63,
+        "Paint": 2.0,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0
+      },
+      "long_tasks_count": 0,
+      "long_tasks_max_ms": 0.0
+    }
+  },
+  {
+    "label": "Chrome (--disable-gpu / Software)",
+    "disable_gpu": true,
+    "gpu_info": {
+      "vendor": "Google Inc. (Microsoft)",
+      "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "lite_fx": true,
+      "no_fx": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 37,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_register": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_login": {
+        "frames": 34,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "unlock_dashboard_toast": {
+        "frames": 36,
+        "fps": 58.4,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.4
+      },
+      "tab_logs": {
+        "frames": 30,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_stats": {
+        "frames": 30,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_settings": {
+        "frames": 30,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "theme_toggle": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "compact_morph": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      }
+    },
+    "js_longtasks": 0,
+    "js_longtask_max_ms": 0.0,
+    "trace": {
+      "trace_stats": {
+        "Layout": 89.68,
+        "UpdateLayoutTree": 110.92,
+        "Paint": 81.15,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0,
+        "BackdropFilter": 0
+      },
+      "trace_counts": {
+        "Layout": 46,
+        "UpdateLayoutTree": 212,
+        "Paint": 584,
+        "CompositeLayers": 0,
+        "RecalculateStyles": 0
+      },
+      "trace_max_ms": {
+        "Layout": 14.39,
+        "UpdateLayoutTree": 8.31,
+        "Paint": 1.89,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0
+      },
+      "long_tasks_count": 0,
+      "long_tasks_max_ms": 0.0
+    }
+  },
+  {
+    "label": "Edge (--disable-gpu / Sandbox Sim)",
+    "disable_gpu": true,
+    "gpu_info": {
+      "vendor": "Google Inc. (Microsoft)",
+      "renderer": "ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "lite_fx": true,
+      "no_fx": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 37,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_register": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.7
+      },
+      "auth_to_login": {
+        "frames": 34,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.7
+      },
+      "unlock_dashboard_toast": {
+        "frames": 35,
+        "fps": 56.8,
+        "dropped_25ms": 2,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.3
+      },
+      "tab_logs": {
+        "frames": 30,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_stats": {
+        "frames": 22,
+        "fps": 44,
+        "dropped_25ms": 1,
+        "severe_50ms": 1,
+        "max_frame_ms": 149.9
+      },
+      "tab_settings": {
+        "frames": 29,
+        "fps": 58,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.2
+      },
+      "theme_toggle": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "compact_morph": {
+        "frames": 33,
+        "fps": 60,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.7
+      }
+    },
+    "js_longtasks": 0,
+    "js_longtask_max_ms": 0.0,
+    "trace": {
+      "trace_stats": {
+        "Layout": 103.22,
+        "UpdateLayoutTree": 124.77,
+        "Paint": 81.29,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0,
+        "BackdropFilter": 0
+      },
+      "trace_counts": {
+        "Layout": 45,
+        "UpdateLayoutTree": 200,
+        "Paint": 590,
+        "CompositeLayers": 0,
+        "RecalculateStyles": 0
+      },
+      "trace_max_ms": {
+        "Layout": 25.82,
+        "UpdateLayoutTree": 10.26,
+        "Paint": 1.78,
+        "CompositeLayers": 0.0,
+        "RecalculateStyles": 0.0
+      },
+      "long_tasks_count": 0,
+      "long_tasks_max_ms": 0.0
+    }
+  }
+]

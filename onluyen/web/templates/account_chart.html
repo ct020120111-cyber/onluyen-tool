@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="5">
+<title>Biểu đồ __NAME__</title>
+<style>
+body{margin:0;padding:22px;background:radial-gradient(circle at 12% 0%,rgba(123,97,255,.15),transparent 40%),#07080D;color:#F4F0E8;font:14px/1.55 Inter,system-ui,-apple-system,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased}
+.card{max-width:1000px;margin:0 auto;background:#13141C;border:1px solid rgba(255,255,255,.09);border-radius:22px;padding:22px;box-shadow:0 24px 60px -18px rgba(0,0,0,.65)}
+h1{font-size:20px;font-weight:850;letter-spacing:-.03em;margin:0 0 4px}
+.muted{color:rgba(244,240,232,.65);font-size:12px;margin:0 0 14px}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0 18px}
+.stat{background:#1A1B25;border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:10px 14px;font-size:12px;min-width:110px}
+.stat b{font-size:17px;font-weight:850;display:block;color:#fff;font-variant-numeric:tabular-nums}
+.stat.scoreStat{background:rgba(126,232,192,.1);border-color:rgba(126,232,192,.28)}
+.stat.scoreStat b{color:#7EE8C0}
+.scorePanel{background:#1A1B25;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:14px;margin-top:14px}
+.scoreGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
+.scoreCell{background:#13141C;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px}
+.scoreCell small{display:block;color:rgba(244,240,232,.62);font-size:11px}
+.scoreCell b{display:block;color:#F4F0E8;font-size:13.5px;margin-top:2px;font-variant-numeric:tabular-nums}
+.chartBox{background:#1A1B25;border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:14px}
+.chartSummary{margin:0 0 8px;color:rgba(244,240,232,.78);font-size:12px;font-weight:600}
+.legend{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 8px;color:rgba(244,240,232,.72);font-size:12px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>📈 __NAME__</h1>
+<p class="muted">Cập nhật mỗi 5 giây · #__ACCOUNT_ID__ · __NOW_STR__</p>
+<div class="stats">
+<div class="stat">Đã làm<b>__DONE__</b></div>
+<div class="stat">Tổng câu<b>__TOTAL__</b></div>
+<div class="stat">Còn lại<b>__REMAINING__</b></div>
+<div class="stat">Trung bình/câu<b>__AVG_SEC__s</b></div>
+<div class="stat">Câu hiện tại<b>__CURRENT_Q__</b></div>
+<div class="stat scoreStat">Điểm tạm tính (10)<b>__SCORE_10__</b></div>
+<div class="stat scoreStat">Điểm hệ 2025<b>__SCORE_RAW__</b></div>
+</div>
+<h3 style="font-size:14px;margin:0 0 8px">Biểu đồ thời gian làm bài</h3>
+<div class="chartBox">__CHART_SVG__</div>
+<h3 style="font-size:14px;margin:18px 0 8px">Bảng tính điểm theo phần (Chuẩn GDPT 2025)</h3>
+__SCORE_PANEL__
+<h3 style="font-size:14px;margin:18px 0 8px">Bản đồ câu hỏi (xanh = xong, vàng = đang làm)</h3>
+<div>__CHIPS__</div>
+<p class="muted" style="margin-top:16px">__UPDATED_AT__</p>
+</div>
+</body>
+</html>

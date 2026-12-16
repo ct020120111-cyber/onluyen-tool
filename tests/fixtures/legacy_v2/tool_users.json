@@ -1,0 +1,72 @@
+{
+  "users": {
+    "admin": {
+      "username": "admin",
+      "password_hash": "709a2683e7d4ec602605b00be7e83b13:5ad6bee449a1566c58cb12223a3f6cab5bd7677489cbafa618d398bb3b24596b",
+      "role": "admin",
+      "status": "active",
+      "created_at": 1797113600.0,
+      "created_at_str": "12:00:00 13/12/2026",
+      "updated_at": 1797200000.0,
+      "device": {
+        "device_id": "TESTDEV123456789",
+        "hostname": "TEST-HOST",
+        "os": "Windows-10",
+        "summary": "TEST-HOST"
+      },
+      "license": {
+        "key": "ADMIN-VIP",
+        "key_type": "vip",
+        "permanent": true,
+        "activated_at": 1797113600.0,
+        "expires_at": 0
+      }
+    },
+    "hocsinh_demo": {
+      "username": "hocsinh_demo",
+      "password_hash": "34849c31b0604aafa5448cac383c0aa8:f3c3f96a4e3a413008dd4b59ab29127df1c6e61e21e417c15c77f9fcac52d78d",
+      "recovery_password": "DemoUserPass!123",
+      "role": "user",
+      "status": "active",
+      "created_at": 1797196400.0,
+      "created_at_str": "18:00:00 14/12/2026",
+      "updated_at": 1797200000.0,
+      "last_login_at": 1797199400.0,
+      "last_login_at_str": "18:50:00 14/12/2026",
+      "device": {
+        "device_id": "TESTDEV123456789",
+        "hostname": "TEST-HOST",
+        "os": "Windows-10",
+        "summary": "TEST-HOST · ID: TESTDEV123456789"
+      },
+      "license": {
+        "key": "ONL-NBXWG43JNZUF6ZDFNVXXYNBYPQYTOOJXGI2TGNZUGV6EIRKNJ4YDC-U3UQB5RF64",
+        "key_type": "signed",
+        "permanent": false,
+        "activated_at": 1797198200.0,
+        "activated_at_str": "18:30:00 14/12/2026",
+        "expires_at": 2145916800.0,
+        "expires_at_str": "07:00:00 01/01/2038",
+        "bound_device_id": "TESTDEV123456789",
+        "device_summary": "TEST-HOST · ID: TESTDEV123456789"
+      }
+    }
+  },
+  "sessions": {},
+  "issued_keys": {
+    "ONL-NBXWG43JNZUF6ZDFNVXXYNBYPQYTOOJXGI2TGNZUGV6EIRKNJ4YDC-U3UQB5RF64": {
+      "key": "ONL-NBXWG43JNZUF6ZDFNVXXYNBYPQYTOOJXGI2TGNZUGV6EIRKNJ4YDC-U3UQB5RF64",
+      "key_type": "signed",
+      "owner_username_key": "hocsinh_demo",
+      "status": "active",
+      "permanent": false,
+      "duration_seconds": 172800,
+      "activated_at": 1797198200.0,
+      "expires_at": 2145916800.0,
+      "max_devices": 1
+    }
+  },
+  "used_keys": {},
+  "key_requests": [],
+  "device_change_requests": []
+}

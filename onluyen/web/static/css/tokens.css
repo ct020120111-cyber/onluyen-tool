@@ -1,0 +1,60 @@
+/* Lucian UX/UI Prompt Design System & Elements (#008, #039, #062, #219, #435, #438, #450)
+   MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/ */
+:root{
+  color-scheme:light;
+  --ux-page:#F4F2EE;
+  --ux-surface:#FFFFFF;
+  --ux-surface-2:#F5F3EF;
+  --ux-surface-3:#EAE7E1;
+  --ux-ink:#16151B;
+  --ux-ink-2:#57535F;
+  --ux-ink-3:#8E8A97;
+  --ux-line:rgba(22,21,27,.09);
+  --ux-line-2:rgba(22,21,27,.16);
+  --ux-accent:#6A57F2;
+  --ux-accent-2:#2F8FE0;
+  --ux-accent-soft:rgba(106,87,242,.12);
+  --ux-accent-ink:#FFFFFF;
+  --ux-mint:#119C72;
+  --ux-warn:#D6731E;
+  --ux-danger:#D93A55;
+  --ux-glass:rgba(255,255,255,.76);
+  --ux-glass-line:rgba(255,255,255,.88);
+  --ux-shadow:rgba(40,30,80,.10);
+  --ux-shadow-strong:rgba(40,30,80,.24);
+  --ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+  --ux-spring:cubic-bezier(.34,1.45,.64,1);
+  --ink:var(--ux-ink);--muted:var(--ux-ink-2);--line:var(--ux-line);--wash:var(--ux-surface-2);
+  --blue:var(--ux-accent);--blue-dark:#5542E0;--green:var(--ux-mint);--red:var(--ux-danger);--amber:var(--ux-warn);--violet:#7c3aed;
+  --shadow:0 16px 38px -18px var(--ux-shadow-strong),0 2px 6px -2px var(--ux-shadow);
+  --radius:20px;
+  --user-bg:#F4F2EE;--user-surface:#FFFFFF;--user-text:#16151B;--user-border:#E6E2DC;--user-button-bg:#FFFFFF;--user-button-text:#16151B;--user-accent:#6A57F2;--user-accent-text:#FFFFFF;
+}
+html[data-theme="dark"]{
+  color-scheme:dark;
+  --ux-page:#07080D;
+  --ux-surface:#13141C;
+  --ux-surface-2:#1A1B25;
+  --ux-surface-3:#252632;
+  --ux-ink:#F4F0E8;
+  --ux-ink-2:rgba(244,240,232,.70);
+  --ux-ink-3:rgba(244,240,232,.46);
+  --ux-line:rgba(255,255,255,.09);
+  --ux-line-2:rgba(255,255,255,.17);
+  --ux-accent:#B7A4FF;
+  --ux-accent-2:#7DB4FF;
+  --ux-accent-soft:rgba(183,164,255,.15);
+  --ux-accent-ink:#0B0C12;
+  --ux-mint:#7EE8C0;
+  --ux-warn:#FFB26B;
+  --ux-danger:#FF7D8C;
+  --ux-glass:rgba(19,20,28,.82);
+  --ux-glass-line:rgba(255,255,255,.14);
+  --ux-shadow:rgba(0,0,0,.45);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+  --ink:var(--ux-ink);--muted:var(--ux-ink-2);--line:var(--ux-line);--wash:var(--ux-surface-2);
+  --blue:var(--ux-accent);--blue-dark:#C8B9FF;--green:var(--ux-mint);--red:var(--ux-danger);--amber:var(--ux-warn);
+  --shadow:0 22px 48px -20px var(--ux-shadow-strong);
+}

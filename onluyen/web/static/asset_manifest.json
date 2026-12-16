@@ -1,0 +1,60 @@
+{
+  "files": {
+    "css/auth.css": {
+      "bytes": 15950,
+      "sha256": "951dea396b116b441702ab1628905da15219e479fbfe6f8f12e4947e1cbb782b"
+    },
+    "css/base.css": {
+      "bytes": 21745,
+      "sha256": "529fb884ecd6c596c5add130af8d6ab19c42cf0a052ad72fe13ac59177b683f6"
+    },
+    "css/dashboard.css": {
+      "bytes": 54986,
+      "sha256": "4b2b4dd585c099eb1be823228886c1a5486906d8875fd349f4fc229269de00a0"
+    },
+    "css/tokens.css": {
+      "bytes": 2449,
+      "sha256": "cdd7e036696eb18e8a29277cd829196e9ae34d51bbd14d148398ad3b0c7b695b"
+    },
+    "img/astra-hero-login.jpg": {
+      "bytes": 200540,
+      "sha256": "1036f4ad0fbaf43c9570b6c296b7f25ca0aab5c2e684d6e29cb5253806461037"
+    },
+    "img/astra-hero-register.jpg": {
+      "bytes": 214454,
+      "sha256": "d819992e49e8802b32fecd45837d1f9a0935fd926094704c5672e4556aab0132"
+    },
+    "js/app.js": {
+      "bytes": 74867,
+      "sha256": "87c3a49869a173d2ad4654bb437dbbb0558914feb00237d739d72a97f1d20cfa"
+    },
+    "js/auth.js": {
+      "bytes": 53603,
+      "sha256": "573308482324041b829b1c016d25721581508da16a92b1cb1a4c8879541944f5"
+    },
+    "js/charts.js": {
+      "bytes": 17096,
+      "sha256": "e2d655e7dc0861386f148410bff00e0ad0c6a782eb0ab222b46aa98d87fd08a9"
+    },
+    "js/dock.js": {
+      "bytes": 17577,
+      "sha256": "a2b52ffd1a0a61ed1e59fd31d34093a5268802f1f1a53c1ea964a45f36aa7695"
+    },
+    "js/fx_probe.js": {
+      "bytes": 4918,
+      "sha256": "59921ec36546c63814bd9f4f56cb93b3e01fd36c4d9f284e47fd81d399b54205"
+    },
+    "js/sse.js": {
+      "bytes": 2576,
+      "sha256": "d829686a32ce0ee9cc48347e8e77c85e285ca7e672cacbd09425e133b6c9a7d0"
+    },
+    "manifest.webmanifest": {
+      "bytes": 356,
+      "sha256": "52b751bd30434e3a7c039bb988b52a893725cd5d0452f085ee8a8c8b5d12e6e2"
+    },
+    "sw.js": {
+      "bytes": 1815,
+      "sha256": "885cac1f36cb4ed98809a6867f62ce7f4d11bc2cb28a085ab3bd15d6675ee926"
+    }
+  }
+}

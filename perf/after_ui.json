@@ -1,0 +1,245 @@
+[
+  {
+    "label": "Chrome (GPU ON) - v3",
+    "disable_gpu": false,
+    "fx_debug": {
+      "mode": "auto",
+      "lite": false,
+      "noFx": false,
+      "fx30": false,
+      "softwareGpu": false,
+      "renderer": "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F0A) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+      "lastFps": null,
+      "concurrency": 12,
+      "reducedMotion": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 42,
+        "fps": 75.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 13.8
+      },
+      "auth_to_register": {
+        "frames": 40,
+        "fps": 71.7,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 40.1
+      },
+      "auth_to_login": {
+        "frames": 42,
+        "fps": 75.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 13.5
+      },
+      "unlock_dashboard_toast": {
+        "frames": 3,
+        "fps": 3.7,
+        "dropped_25ms": 1,
+        "severe_50ms": 1,
+        "max_frame_ms": 813.5
+      },
+      "tab_logs": {
+        "frames": 41,
+        "fps": 73.5,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 26.8
+      },
+      "tab_stats": {
+        "frames": 17,
+        "fps": 27.2,
+        "dropped_25ms": 4,
+        "severe_50ms": 4,
+        "max_frame_ms": 226.8
+      },
+      "tab_settings": {
+        "frames": 40,
+        "fps": 71.9,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 40
+      },
+      "theme_toggle": {
+        "frames": 42,
+        "fps": 75.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 13.5
+      },
+      "compact_morph": {
+        "frames": 42,
+        "fps": 75.4,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 13.5
+      }
+    },
+    "measured_at": "2026-12-15 22:24:48"
+  },
+  {
+    "label": "Chrome (--disable-gpu SwiftShader Sandbox) - v3",
+    "disable_gpu": true,
+    "fx_debug": {
+      "mode": "auto",
+      "lite": true,
+      "noFx": false,
+      "fx30": false,
+      "softwareGpu": true,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "lastFps": 62,
+      "concurrency": 12,
+      "reducedMotion": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 35,
+        "fps": 62.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_register": {
+        "frames": 34,
+        "fps": 60.4,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_login": {
+        "frames": 34,
+        "fps": 60.4,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "unlock_dashboard_toast": {
+        "frames": 35,
+        "fps": 62.8,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_logs": {
+        "frames": 34,
+        "fps": 60.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_stats": {
+        "frames": 34,
+        "fps": 60.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_settings": {
+        "frames": 33,
+        "fps": 58.5,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.3
+      },
+      "theme_toggle": {
+        "frames": 33,
+        "fps": 58.6,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.4
+      },
+      "compact_morph": {
+        "frames": 34,
+        "fps": 60.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      }
+    },
+    "measured_at": "2026-12-15 22:24:55"
+  },
+  {
+    "label": "Edge (--disable-gpu Sandbox Sim) - v3",
+    "disable_gpu": true,
+    "fx_debug": {
+      "mode": "auto",
+      "lite": true,
+      "noFx": false,
+      "fx30": false,
+      "softwareGpu": true,
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "lastFps": 62,
+      "concurrency": 12,
+      "reducedMotion": false
+    },
+    "windows": {
+      "idle_auth": {
+        "frames": 34,
+        "fps": 60.2,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_register": {
+        "frames": 34,
+        "fps": 60.4,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "auth_to_login": {
+        "frames": 34,
+        "fps": 60.4,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "unlock_dashboard_toast": {
+        "frames": 35,
+        "fps": 62,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_logs": {
+        "frames": 34,
+        "fps": 60.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_stats": {
+        "frames": 34,
+        "fps": 60.2,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      },
+      "tab_settings": {
+        "frames": 33,
+        "fps": 58.5,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.2
+      },
+      "theme_toggle": {
+        "frames": 33,
+        "fps": 58.6,
+        "dropped_25ms": 1,
+        "severe_50ms": 0,
+        "max_frame_ms": 33.4
+      },
+      "compact_morph": {
+        "frames": 34,
+        "fps": 60.3,
+        "dropped_25ms": 0,
+        "severe_50ms": 0,
+        "max_frame_ms": 16.8
+      }
+    },
+    "measured_at": "2026-12-15 22:25:02"
+  }
+]

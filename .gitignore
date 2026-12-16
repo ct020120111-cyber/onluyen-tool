@@ -1,0 +1,61 @@
+# ===== Dữ liệu cục bộ / bí mật (không đưa lên GitHub) =====
+data/
+secrets.*
+tool_users.json
+tool_users.json.bak*
+onluyen_rukya.db
+onluyen_rukya.db-*
+dashboard_settings.json
+discord_state.json
+discord_commands.json
+onluyen_question_history.json
+onluyen_account_stats.json
+listening_transcripts.json
+.onluyen_device_id
+
+api_key.txt
+openai_api_key.txt
+groq_api_key.txt
+ai_config.txt
+model.txt
+openai_model.txt
+
+# ===== Log & phiên chạy =====
+boot.log
+rukya_system.log*
+chrome_launch.log
+logs/
+backups/
+browser_sessions/
+OnLuyen_Recordings/
+OnLuyen_Submitted/
+dist/
+release/
+releases/
+.update/
+
+# ===== Python & Test =====
+__pycache__/
+*.py[cod]
+*.bak
+*.tmp
+*.update.tmp
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Giữ test fixtures giả lập (không có bí mật)
+!tests/fixtures/**
+
+# ===== Hệ điều hành / IDE =====
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# Giữ ảnh banner cho README
+!docs/banner.png

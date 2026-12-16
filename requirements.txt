@@ -1,0 +1,2 @@
+# Runtime dependencies (pinned, pure-Python for Windows/Linux/Termux)
+segno==1.6.6
