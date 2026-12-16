@@ -579,7 +579,7 @@
     width:44px;height:44px;min-width:44px;min-height:44px;
   }
   .supportBox{left:var(--page-gutter);right:var(--page-gutter);width:auto;bottom:calc(var(--bottom-nav-h) + 12px + env(safe-area-inset-bottom,0px));z-index:var(--z-modal)}
-  .ux-toast-stack{top:calc(env(safe-area-inset-top,0px) + 8px);bottom:auto;left:var(--page-gutter);right:var(--page-gutter);width:auto;height:auto}
+  .ux-toast-stack{top:calc(env(safe-area-inset-top,0px) + 64px);bottom:auto;left:var(--page-gutter);right:var(--page-gutter);width:auto;height:auto}
   .ux-toast-stack .u435-t{top:0;bottom:auto}
   .u435-x{width:44px;height:44px;min-width:44px;min-height:44px}
   .toast{top:calc(env(safe-area-inset-top,0px) + 64px);left:var(--page-gutter);right:var(--page-gutter);width:auto}

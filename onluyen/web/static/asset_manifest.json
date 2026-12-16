@@ -1,16 +1,16 @@
 {
   "files": {
     "css/auth.css": {
-      "bytes": 16473,
-      "sha256": "54a26461a1ed6ec380db32b25703191e05bd130d2e6666af4ba712488ac1c21a"
+      "bytes": 16558,
+      "sha256": "e2f82e0e16d22f5d8a3d6a2e0353d221c48681959c767346140d1fdfb7af853d"
     },
     "css/base.css": {
       "bytes": 22153,
       "sha256": "78904634cc90e1bca270e61ffc4e0ce8d36e775ce43573ad7255321f407e7c67"
     },
     "css/dashboard.css": {
-      "bytes": 64754,
-      "sha256": "971ac60ce08158cf2e1eb03d2384c3c289d3007345a0e55bb03fd931a8d87c03"
+      "bytes": 64755,
+      "sha256": "bd36cde73aafbab1122eacab9180d8ce7b89d0ca9d4cec1e8770317a5b3bb0ba"
     },
     "css/tokens.css": {
       "bytes": 2642,
@@ -37,8 +37,8 @@
       "sha256": "e2d655e7dc0861386f148410bff00e0ad0c6a782eb0ab222b46aa98d87fd08a9"
     },
     "js/dock.js": {
-      "bytes": 17861,
-      "sha256": "17f30c27f25bce30e47ef461839f4d434cab81780bed24664089d982e08df9cf"
+      "bytes": 17962,
+      "sha256": "ff78888e5a58cfa2d1be400aba66706da7bad1ccab3214950449ed48bcc95f5b"
     },
     "js/fx_probe.js": {
       "bytes": 4918,

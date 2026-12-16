@@ -1116,9 +1116,13 @@ def _probe_health(port: int, proc: Any, timeout: float) -> Tuple[bool, str]:
         try:
             with urllib.request.urlopen(url, timeout=1.5) as resp:
                 if resp.status == 200:
+                    time.sleep(0.15)
+                    rc_after = proc.poll()
+                    if rc_after is not None and rc_after != RESTART_EXIT_CODE:
+                        return False, f"Tiến trình thoát sớm với mã {rc_after}"
                     return True, ""
         except Exception:
-            time.sleep(0.25)
+            time.sleep(0.2)
     # Even if port was blocked by firewall/custom bind, if process stayed alive all 15s assume healthy
     if proc.poll() is None:
         return True, ""

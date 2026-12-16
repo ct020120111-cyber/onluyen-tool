@@ -162,10 +162,10 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 
 @media (max-width: 768px) {
   .astraShell,.astraHero,.astraFormSide,.astraFormWrap{min-width:0;max-width:100%;width:100%}
-  .astraHeroBg img{display:none!important}
-  .astraHero{min-height:auto;padding:16px 14px}
-  .astraHeroCopy{padding:10px 0 4px}
-  .astraFormSide{padding:14px var(--page-gutter,12px) 22px}
+  .astraHeroBg,.astraHeroCopy,.astraHeroFoot{display:none!important}
+  .astraHero{min-height:auto;padding:12px var(--page-gutter,12px)}
+  .astraBrandName{font-size:15.5px}
+  .astraFormSide{min-height:auto;padding:14px var(--page-gutter,12px) 22px}
   .astraSubmit,.astraTabs button,.ux-eye{min-height:44px}
   .astraOptions a,.astraSupport a,.astraSupport button.linkBtn{display:inline-flex!important;align-items:center!important;min-height:44px!important;padding:6px 10px!important}
   .modalGate {
@@ -180,7 +180,8 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
     overflow-y: auto;
   }
   #authGate.modalGate {
-    align-items: stretch;
+    align-items: start;
+    align-content: start;
   }
   .astraFormWrap {
     padding: 8px 0 14px;

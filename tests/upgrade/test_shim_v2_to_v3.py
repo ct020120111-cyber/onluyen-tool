@@ -439,7 +439,14 @@ def test_t10_t11_t12_rollback_bad_version_and_backup_abort(tmp_path: Path, mock_
     shim12 = ws12 / SHIM_PATH.name
     shim12.write_bytes(SHIM_PATH.read_bytes())
     env12 = dict(env10, ONLUYEN_MANIFEST_URL=f"{base_url}/m12.json", ONLUYEN_HEALTH_TIMEOUT="3")
-    r12 = subprocess.run([sys.executable, str(shim12)], cwd=str(ws12), env=env12, capture_output=True, text=True, timeout=20)
+    r12 = subprocess.run(
+        [sys.executable, str(shim12), "--port", str(_free_port())],
+        cwd=str(ws12),
+        env=env12,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
     assert r12.returncode == 0, r12.stderr
     assert "FALLBACK_SAFE|1|" in r12.stdout
     assert not (ws12 / "run.py").exists()

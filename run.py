@@ -50,12 +50,16 @@ def ensure_runtime_venv(install_deps: bool = False) -> Path:
         return vpy
 
     if os.environ.get("ONLUYEN_NO_VENV") == "1" or os.environ.get("TERMUX_VERSION"):
-        if (ROOT / "requirements.txt").is_file():
+        if install_deps and not os.environ.get("ONLUYEN_OFFLINE") and (ROOT / "requirements.txt").is_file():
             _pip_install(Path(sys.executable), req_file=ROOT / "requirements.txt")
         return Path(sys.executable)
 
     print("[BOOT] Creating .venv for OnLuyen Tool v3...")
-    subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")], check=True)
+    try:
+        subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")], check=True)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"[BOOT] Venv unavailable ({exc}); continuing with active Python runtime.")
+        return Path(sys.executable)
     if (ROOT / "requirements.txt").is_file():
         _pip_install(vpy, req_file=ROOT / "requirements.txt")
     return vpy
