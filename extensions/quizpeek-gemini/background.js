@@ -3,20 +3,47 @@ const MAX_IMAGE_DIMENSION = 1366;
 const JPEG_QUALITY = 0.82;
 const pendingTabs = new Set();
 
+async function applyMediaBlockPolicy(blockEnabled) {
+  const active = blockEnabled !== false;
+  if (!chrome.contentSettings) return;
+  for (const apiKey of ["camera", "microphone"]) {
+    const ctrl = chrome.contentSettings[apiKey];
+    if (!ctrl) continue;
+    try {
+      if (active) {
+        await ctrl.set({ primaryPattern: "<all_urls>", setting: "block" });
+      } else {
+        await ctrl.clear({});
+      }
+    } catch {}
+  }
+}
+
+chrome.runtime.onStartup.addListener(async () => {
+  const st = await chrome.storage.local.get({ blockRecording: true });
+  await applyMediaBlockPolicy(st.blockRecording !== false);
+});
+
 chrome.runtime.onInstalled.addListener(async () => {
   const data = await chrome.storage.local.get({
     enabled: true,
     answerMode: "fast",
     questionType: "auto",
     newChatOnSolve: true,
+    blockRecording: true,
+    blockedAttempts: 0,
   });
 
+  const blockOn = typeof data.blockRecording === "boolean" ? data.blockRecording : true;
   await chrome.storage.local.set({
     enabled: typeof data.enabled === "boolean" ? data.enabled : true,
     answerMode: data.answerMode === "accurate" ? "accurate" : "fast",
     questionType: sanitizeQuestionType(data.questionType),
     newChatOnSolve: typeof data.newChatOnSolve === "boolean" ? data.newChatOnSolve : true,
+    blockRecording: blockOn,
+    blockedAttempts: Number(data.blockedAttempts) || 0,
   });
+  await applyMediaBlockPolicy(blockOn);
 });
 
 chrome.commands.onCommand.addListener(async (command) => {
@@ -32,6 +59,33 @@ chrome.commands.onCommand.addListener(async (command) => {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (!message || typeof message !== "object") return;
+
+  if (message.type === "REPORT_BLOCKED_CAPTURE") {
+    chrome.storage.local
+      .get({ blockedAttempts: 0, blockRecording: true })
+      .then(async (cur) => {
+        if (cur.blockRecording === false) return { ok: true, blockedAttempts: cur.blockedAttempts };
+        const nextCount = Number(cur.blockedAttempts || 0) + Math.max(1, Number(message.count || 1));
+        await chrome.storage.local.set({
+          blockedAttempts: nextCount,
+          lastBlockedApi: String(message.api || ""),
+        });
+        return { ok: true, blockedAttempts: nextCount };
+      })
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false }));
+    return true;
+  }
+
+  if (message.type === "SET_BLOCK_RECORDING") {
+    const nextVal = Boolean(message.enabled);
+    chrome.storage.local
+      .set({ blockRecording: nextVal })
+      .then(() => applyMediaBlockPolicy(nextVal))
+      .then(() => sendResponse({ ok: true, blockRecording: nextVal }))
+      .catch((err) => sendResponse({ ok: false, error: err?.message || "POLICY_ERROR" }));
+    return true;
+  }
 
   if (message.type === "GET_GEMINI_STATUS") {
     getGeminiSessionStatus(Boolean(message.openIfMissing))
@@ -290,11 +344,13 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     }
 
     const detectedType = result.questionType || "mcq";
+    const questionLabel = String(result.questionLabel || "").trim();
     const autoCopy = Boolean(result.autoCopy ?? (detectedType === "essay" || detectedType === "fill"));
     await chrome.storage.local.set({
       lastResult: {
         answer: result.answer,
         questionType: detectedType,
+        questionLabel,
         autoCopy,
         mode: answerMode,
         ts: Date.now(),
@@ -302,13 +358,14 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     });
 
     if (showToast) {
-      await show(tab.id, result.answer, false, detectedType, lang, autoCopy);
+      await show(tab.id, result.answer, false, detectedType, lang, autoCopy, questionLabel);
     }
 
     return {
       ok: true,
       answer: result.answer,
       questionType: detectedType,
+      questionLabel,
       autoCopy,
       mode: answerMode,
     };
@@ -316,7 +373,7 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     const msg =
       error?.message || (isEn ? "Could not get answer from Gemini Web" : "Không thể lấy đáp án từ Gemini Web");
     if (showToast) {
-      await show(tab.id, `${isEn ? "Error" : "Lỗi"}: ${msg}`, false, "mcq", lang, false);
+      await show(tab.id, `${isEn ? "Error" : "Lỗi"}: ${msg}`, false, "mcq", lang, false, "");
     }
     return { ok: false, error: msg };
   } finally {
@@ -330,7 +387,7 @@ async function ensureContent(tabId) {
   } catch {}
 }
 
-async function show(tabId, text, loading = false, questionType = "mcq", lang = "vi", autoCopy = false) {
+async function show(tabId, text, loading = false, questionType = "mcq", lang = "vi", autoCopy = false, questionLabel = "") {
   try {
     await ensureContent(tabId);
     await chrome.tabs.sendMessage(tabId, {
@@ -340,6 +397,7 @@ async function show(tabId, text, loading = false, questionType = "mcq", lang = "
       questionType,
       lang,
       autoCopy,
+      questionLabel,
     });
   } catch {}
 }

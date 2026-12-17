@@ -337,7 +337,7 @@
   async function insertPromptReliable(composer, promptText) {
     const hasPrompt = (el) => {
       const txt = textOf(el);
-      return Boolean(txt.includes("TYPE:") && txt.includes("ANSWER:"));
+      return Boolean(txt.includes("QUESTION:") && txt.includes("TYPE:") && txt.includes("ANSWER:"));
     };
 
     const fireSyncEvents = (el) => {
@@ -463,23 +463,25 @@
 
     const fmtRules = isEn
       ? [
-          "Strict output format (reply ONLY in these 2 lines, NO explanation, NO markdown, NO extra words):",
+          "Strict output format (reply ONLY in these 3 lines, NO explanation, NO markdown, NO extra words):",
+          "QUESTION: <question number visible in image e.g. Question 3 or Câu 3, or — if not shown>",
           "TYPE: mcq|tf|fill|essay",
           "ANSWER: <exact output according to rule below>",
           "Rules for ANSWER:",
           "- Single/multiple-choice (mcq): ONLY the capital letter(s) e.g. A or B or C or D (never include option text).",
-          "- True/False a/b/c/d (tf): exact format `a) Đ b) S c) Đ d) S` (use Đ for True, S for False).",
+          "- True/False multi-statement (tf): MUST list ALL items on one line as `a) Đ b) S c) Đ d) S` (Đ = True, S = False; never return only one letter).",
           "- Short fill-in (fill): ONLY the exact value/word to type.",
           "- Essay / open-ended (essay): clean direct answer text ready to paste (no greeting/intro).",
           "- If unreadable/missing question: ?",
         ]
       : [
-          "Quy tắc trả lời BẮT BUỘC (chỉ xuất đúng 2 dòng dưới, TUYỆT ĐỐI KHÔNG giải thích, KHÔNG rào đón):",
+          "Quy tắc trả lời BẮT BUỘC (chỉ xuất đúng 3 dòng dưới, TUYỆT ĐỐI KHÔNG giải thích, KHÔNG rào đón):",
+          "QUESTION: <số câu đang làm trong ảnh, VD: Câu 3; nếu ảnh không ghi số câu thì ghi —>",
           "TYPE: mcq|tf|fill|essay",
           "ANSWER: <đáp án theo đúng chuẩn bên dưới>",
           "Chuẩn ANSWER theo từng dạng:",
-          "- Trắc nghiệm (mcq): CHỈ ghi chữ cái in hoa A, B, C hoặc D (ví dụ: C — KHÔNG chép lại nội dung phương án).",
-          "- Đúng/Sai nhiều ý a,b,c,d (tf): ghi đúng mẫu `a) Đ b) S c) Đ d) S`.",
+          "- Trắc nghiệm A/B/C/D (mcq): CHỈ ghi chữ cái in hoa A, B, C hoặc D (ví dụ: C — KHÔNG chép lại nội dung phương án).",
+          "- Đúng/Sai các ý a,b,c,d (tf): BẮT BUỘC ghi đủ cả 4 ý theo đúng mẫu `a) Đ b) S c) Đ d) S` (Đ = Đúng, S = Sai; KHÔNG chỉ ghi 1 chữ).",
           "- Điền ngắn (fill): CHỈ ghi đúng giá trị cần điền.",
           "- Tự luận (essay): viết thẳng câu trả lời hoàn chỉnh, mạch lạc để người dùng dán trực tiếp vào bài (không chào hỏi, không thừa chữ).",
           "- Không thấy câu hỏi: ?",
@@ -506,7 +508,7 @@
   function normalizeTrueFalse(raw) {
     const matches = [
       ...String(raw || "").matchAll(
-        /(?:^|[\s,;|/\-])\(?([a-d])\)?\s*(?:[).:\-]+|=|->|=>)?\s*(đúng|dung|true|đ|t|sai|false|s|f)\b/gi
+        /(?:^|[\s,;|/.\-\n])\(?([a-d])\)?\s*(?:[).:\-]+|=|->|=>)?\s*(đúng|dung|true|đ|t|sai|false|s|f)(?=$|[\s,;|/.\-\n)])/gi
       ),
     ];
     if (!matches.length) return "";
@@ -521,12 +523,36 @@
     return keys.map((k) => `${k}) ${map[k]}`).join(" ");
   }
 
-  function parseGeminiOutput(rawText, requestedType) {
+  function extractQuestionLabel(cleanText, lang) {
+    const m = cleanText.match(/\bQUESTION\s*:\s*([^\n]+?)(?=\s*\bTYPE\s*:|\n|$)/i);
+    if (!m) return "";
+    let val = m[1].trim().replace(/^[\[\("']+|[\]\)"'.:]+$/g, "").trim();
+    if (!val || /^(?:—|-+|–+|n\/a|none|unknown|không\s*rõ|khong\s*ro|\?)$/i.test(val)) {
+      return "";
+    }
+    if (/^\d{1,3}$/.test(val)) {
+      return lang === "en" ? `Question ${val}` : `Câu ${val}`;
+    }
+    const normVi = val.match(/^(?:câu\s*(?:hỏi\s*)?(?:số\s*)?|bài\s*)(\d{1,3})\b/i);
+    if (normVi) {
+      const prefix = /^bài/i.test(val) ? "Bài" : "Câu";
+      return `${prefix} ${normVi[1]}`;
+    }
+    const normEn = val.match(/^(?:question|q\.?)\s*#?\s*(\d{1,3})\b/i);
+    if (normEn) {
+      return `Question ${normEn[1]}`;
+    }
+    return val.slice(0, 24);
+  }
+
+  function parseGeminiOutput(rawText, requestedType, lang = "vi") {
     let clean = String(rawText || "")
       .replace(/```[\w]*\n?/g, "")
       .replace(/```/g, "")
       .replace(/\*\*/g, "")
       .trim();
+
+    const questionLabel = extractQuestionLabel(clean, lang);
 
     let detectedType = requestedType && requestedType !== "auto" ? requestedType : "";
     const typeMatch = clean.match(/\bTYPE\s*:\s*(mcq|tf|fill|essay)\b/i);
@@ -535,50 +561,58 @@
     }
 
     let answer = clean;
-    const ansMatch = clean.match(/ANSWER\s*:\s*([\s\S]+)$/i);
+    const ansMatch = clean.match(/\bANSWER\s*:\s*([\s\S]+)$/i);
     if (ansMatch) {
       answer = ansMatch[1].trim();
     } else {
-      answer = clean.replace(/\bTYPE\s*:\s*(?:mcq|tf|fill|essay)\b/gi, "").trim();
+      answer = clean
+        .replace(/\bQUESTION\s*:[^\n]*/gi, "")
+        .replace(/\bTYPE\s*:\s*(?:mcq|tf|fill|essay)\b/gi, "")
+        .trim();
     }
 
-    // Check True/False a) Đ b) S c) Đ d) S pattern first
+    // Check True/False a) Đ b) S c) Đ d) S pattern first (MUST run before MCQ)
     const tfNorm = normalizeTrueFalse(answer);
     if (tfNorm && (detectedType === "tf" || detectedType === "mcq" || !detectedType)) {
       return {
         answer: tfNorm,
-        questionType: "mcq",
+        questionType: "tf",
+        questionLabel,
         autoCopy: false,
       };
     }
 
     const firstLine = (answer.split("\n")[0] || "").trim();
 
-    // Extract single MCQ letter even if Gemini unexpectedly wrote explanation paragraphs
-    const mcqMatch =
-      answer.match(/^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.\s)\-]|$)/i) ||
-      answer.match(/(?:đáp\s*án\s*(?:đúng|chính\s*xác)\s*(?:là)?\s*[:\-]?\s*)\(?([A-D])\b\)?/i) ||
-      answer.match(/(?:vì\s*vậy|do\s*đó|suy\s*ra|chọn|kết\s*luận)[^A-D\n]{0,40}\b([A-D])\b[.)]?/i) ||
-      firstLine.match(/^\(?([A-D])\)?[.):]?$/i);
+    if (detectedType !== "tf") {
+      // Extract single MCQ letter even if Gemini unexpectedly wrote explanation paragraphs
+      const mcqMatch =
+        answer.match(/^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.\s)\-]|$)/i) ||
+        answer.match(/(?:đáp\s*án\s*(?:đúng|chính\s*xác)\s*(?:là)?\s*[:\-]?\s*)\(?([A-D])\b\)?/i) ||
+        answer.match(/(?:vì\s*vậy|do\s*đó|suy\s*ra|chọn|kết\s*luận)[^A-D\n]{0,40}\b([A-D])\b[.)]?/i) ||
+        firstLine.match(/^\(?([A-D])\)?[.):]?$/i);
 
-    if (
-      detectedType === "mcq" ||
-      (!detectedType && mcqMatch && requestedType !== "essay" && requestedType !== "fill")
-    ) {
-      const mMulti = firstLine.match(/^([A-D](?:\s*,\s*[A-D])+)$/i);
-      if (mMulti) {
-        return {
-          answer: mMulti[1].toUpperCase().replace(/\s+/g, ""),
-          questionType: "mcq",
-          autoCopy: false,
-        };
-      }
-      if (mcqMatch) {
-        return {
-          answer: mcqMatch[1].toUpperCase(),
-          questionType: "mcq",
-          autoCopy: false,
-        };
+      if (
+        detectedType === "mcq" ||
+        (!detectedType && mcqMatch && requestedType !== "essay" && requestedType !== "fill")
+      ) {
+        const mMulti = firstLine.match(/^([A-D](?:\s*,\s*[A-D])+)$/i);
+        if (mMulti) {
+          return {
+            answer: mMulti[1].toUpperCase().replace(/\s+/g, ""),
+            questionType: "mcq",
+            questionLabel,
+            autoCopy: false,
+          };
+        }
+        if (mcqMatch) {
+          return {
+            answer: mcqMatch[1].toUpperCase(),
+            questionType: "mcq",
+            questionLabel,
+            autoCopy: false,
+          };
+        }
       }
     }
 
@@ -598,6 +632,7 @@
     return {
       answer: answer || "?",
       questionType: detectedType,
+      questionLabel,
       autoCopy: detectedType === "essay" || detectedType === "fill",
     };
   }
@@ -717,11 +752,12 @@
         }
 
         if (!snap.streaming && stableTicks >= 2) {
-          const parsed = parseGeminiOutput(cur, questionType);
+          const parsed = parseGeminiOutput(cur, questionType, lang);
           return {
             ok: true,
             answer: parsed.answer,
             questionType: parsed.questionType,
+            questionLabel: parsed.questionLabel,
             autoCopy: Boolean(parsed.autoCopy),
             raw: cur,
           };
@@ -729,11 +765,12 @@
       }
 
       if (lastText) {
-        const parsed = parseGeminiOutput(lastText, questionType);
+        const parsed = parseGeminiOutput(lastText, questionType, lang);
         return {
           ok: true,
           answer: parsed.answer,
           questionType: parsed.questionType,
+          questionLabel: parsed.questionLabel,
           autoCopy: Boolean(parsed.autoCopy),
           raw: lastText,
         };

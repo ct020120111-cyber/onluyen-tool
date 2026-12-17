@@ -25,6 +25,8 @@
       sessionGuideLabel: "PHIÊN LÀM VIỆC",
       sessionGuideVal: "Đã đăng nhập",
       newChatLabel: "Mở chat mới mỗi câu",
+      guardTitle: "Chặn quay video, camera & WebRTC",
+      guardSub: "Khóa getDisplayMedia, MediaRecorder, WebRTC mọi web",
 
       answerModeLabel: "CHẾ ĐỘ TRẢ LỜI",
       answerModeSub: "Mức độ xử lý",
@@ -89,6 +91,8 @@
       sessionGuideLabel: "WEB SESSION",
       sessionGuideVal: "Signed in",
       newChatLabel: "New chat per capture",
+      guardTitle: "Screen Record & WebRTC Guard",
+      guardSub: "Blocking getDisplayMedia, MediaRecorder & WebRTC on all sites",
 
       answerModeLabel: "ANSWER MODE",
       answerModeSub: "Depth",

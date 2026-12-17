@@ -9,11 +9,12 @@
     "storage",
     "scripting",
     "tabs",
-    "clipboardWrite"
+    "clipboardWrite",
+    "contentSettings"
   ],
   "host_permissions": [
-    "https://gemini.google.com/*",
-    "https://accounts.google.com/*"
+    "http://*/*",
+    "https://*/*"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -35,6 +36,20 @@
     "service_worker": "background.js"
   },
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["block_capture_main.js"],
+      "run_at": "document_start",
+      "all_frames": true,
+      "match_about_blank": true,
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["block_capture_bridge.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
     {
       "matches": ["https://gemini.google.com/*", "https://accounts.google.com/*"],
       "js": ["gemini_bridge.js"],

@@ -26,6 +26,7 @@ const privacyConsentCard = document.getElementById("privacyConsent");
 const privacyConsentCheck = document.getElementById("privacyConsentCheck");
 const acceptPrivacyConsent = document.getElementById("acceptPrivacyConsent");
 const captureButton = document.getElementById("capture");
+const blockedBadge = document.getElementById("blockedBadge");
 const qtypeBtns = [...document.querySelectorAll(".qtype-btn")];
 
 let hasPrivacyConsent = false;
@@ -117,8 +118,9 @@ function showError(msg) {
 function renderAnswerValue(val, qtype = "mcq") {
   const text = String(val ?? "—");
   const isPlaceholder = text === "—" || text === "..." || text.trim() === "?";
-  const isEssay = !isPlaceholder && (qtype === "essay" || text.length > 35 || text.includes("\n"));
-  const isMulti = !isPlaceholder && !isEssay && (qtype === "fill" || text.length > 5);
+  const isTf = !isPlaceholder && qtype === "tf";
+  const isEssay = !isPlaceholder && !isTf && (qtype === "essay" || text.length > 35 || text.includes("\n"));
+  const isMulti = !isPlaceholder && !isEssay && (isTf || qtype === "fill" || text.length > 5);
 
   answerEl.textContent = text;
   answerEl.classList.toggle("answer-multi", isMulti);
@@ -234,16 +236,18 @@ captureButton.onclick = async () => {
     });
     if (res?.ok) {
       const qt = res.questionType || "mcq";
+      const qLbl = String(res.questionLabel || "").trim();
       renderAnswerValue(res.answer, qt);
       if (res.autoCopy || qt === "essay" || qt === "fill") {
         await copyAnswer(res.answer, true);
       }
-      answerHint.textContent =
+      const modeTxt =
         res.answer === "?"
           ? t("hintUnrecognized")
           : res.mode === "accurate"
             ? t("hintAnsweredAccurate")
             : t("hintAnsweredFast");
+      answerHint.textContent = qLbl && res.answer !== "?" ? `${qLbl} · ${modeTxt}` : modeTxt;
     } else {
       renderAnswerValue("—");
       answerHint.textContent = t("hintError");
@@ -266,8 +270,15 @@ async function init() {
     quizPeekTheme: "dark",
     quizPeekPrivacyConsent: false,
     newChatOnSolve: true,
+    blockedAttempts: 0,
     lastResult: null,
   });
+
+  if (blockedBadge) {
+    const cnt = Number(data.blockedAttempts) || 0;
+    const isEn = window.QuizPeekI18n?.getLang() === "en";
+    blockedBadge.textContent = isEn ? `${cnt} blocked` : `Đã chặn ${cnt}`;
+  }
 
   hasPrivacyConsent = data.quizPeekPrivacyConsent === true;
   privacyConsentCard.hidden = hasPrivacyConsent;
@@ -282,6 +293,11 @@ async function init() {
 
   if (data.lastResult?.answer && Date.now() - Number(data.lastResult.ts || 0) < 30 * 60 * 1000) {
     renderAnswerValue(data.lastResult.answer, data.lastResult.questionType || "mcq");
+    if (data.lastResult.questionLabel) {
+      const modeTxt =
+        data.lastResult.mode === "accurate" ? t("hintAnsweredAccurate") : t("hintAnsweredFast");
+      answerHint.textContent = `${data.lastResult.questionLabel} · ${modeTxt}`;
+    }
   }
 
   await checkGeminiStatus(true);
