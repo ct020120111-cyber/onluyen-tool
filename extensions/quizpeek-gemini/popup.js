@@ -141,12 +141,12 @@ function renderAnswerMode(mode) {
   modeAccurate.closest(".mode-radio").classList.toggle("is-selected", isAcc);
 }
 
-async function copyAnswer(text) {
+async function copyAnswer(text, isAuto = false) {
   const clean = String(text || "").trim();
   if (!clean || clean === "—" || clean === "..." || clean === "?") return;
   try {
     await navigator.clipboard.writeText(clean);
-    resultNote.textContent = t("resultNoteCopied");
+    resultNote.textContent = isAuto ? t("resultNoteAutoCopied") : t("resultNoteCopied");
   } catch {}
 }
 
@@ -233,7 +233,11 @@ captureButton.onclick = async () => {
       questionType: prefs.questionType,
     });
     if (res?.ok) {
-      renderAnswerValue(res.answer, res.questionType || "mcq");
+      const qt = res.questionType || "mcq";
+      renderAnswerValue(res.answer, qt);
+      if (res.autoCopy || qt === "essay" || qt === "fill") {
+        await copyAnswer(res.answer, true);
+      }
       answerHint.textContent =
         res.answer === "?"
           ? t("hintUnrecognized")

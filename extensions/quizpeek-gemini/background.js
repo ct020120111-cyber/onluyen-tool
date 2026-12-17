@@ -264,7 +264,7 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     const imageDataUrl = await captureOptimized(tab.windowId);
 
     if (showToast) {
-      await show(tab.id, "...", true, "mcq", lang);
+      await show(tab.id, "...", true, "mcq", lang, false);
     }
 
     const geminiTab = await findGeminiTab({ createBackground: true });
@@ -290,30 +290,33 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     }
 
     const detectedType = result.questionType || "mcq";
+    const autoCopy = Boolean(result.autoCopy ?? (detectedType === "essay" || detectedType === "fill"));
     await chrome.storage.local.set({
       lastResult: {
         answer: result.answer,
         questionType: detectedType,
+        autoCopy,
         mode: answerMode,
         ts: Date.now(),
       },
     });
 
     if (showToast) {
-      await show(tab.id, result.answer, false, detectedType, lang);
+      await show(tab.id, result.answer, false, detectedType, lang, autoCopy);
     }
 
     return {
       ok: true,
       answer: result.answer,
       questionType: detectedType,
+      autoCopy,
       mode: answerMode,
     };
   } catch (error) {
     const msg =
       error?.message || (isEn ? "Could not get answer from Gemini Web" : "Không thể lấy đáp án từ Gemini Web");
     if (showToast) {
-      await show(tab.id, `${isEn ? "Error" : "Lỗi"}: ${msg}`, false, "mcq", lang);
+      await show(tab.id, `${isEn ? "Error" : "Lỗi"}: ${msg}`, false, "mcq", lang, false);
     }
     return { ok: false, error: msg };
   } finally {
@@ -327,7 +330,7 @@ async function ensureContent(tabId) {
   } catch {}
 }
 
-async function show(tabId, text, loading = false, questionType = "mcq", lang = "vi") {
+async function show(tabId, text, loading = false, questionType = "mcq", lang = "vi", autoCopy = false) {
   try {
     await ensureContent(tabId);
     await chrome.tabs.sendMessage(tabId, {
@@ -336,6 +339,7 @@ async function show(tabId, text, loading = false, questionType = "mcq", lang = "
       loading,
       questionType,
       lang,
+      autoCopy,
     });
   } catch {}
 }

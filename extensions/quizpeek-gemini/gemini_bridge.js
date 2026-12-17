@@ -122,29 +122,57 @@
     return new File([bytes], filename, { type: mime });
   }
 
-  function countAttachmentPreviews() {
+  function countAttachmentPreviews(scopeRoot) {
+    const root = scopeRoot || document;
     const sels = [
-      'uploader-file-preview',
-      'file-preview',
-      '[data-test-id*="image-preview"]',
-      '.input-area-container img[src^="blob:"]',
-      '.input-area-container img[src^="data:"]',
-      'input-container img[src^="blob:"]',
+      "uploader-file-preview",
+      "file-preview",
+      "thumbnail-preview",
+      '[data-test-id*="image-preview" i]',
+      '[data-test-id*="file-preview" i]',
+      'img[src^="blob:"]',
+      'img[src^="data:"]',
       'button[aria-label*="Remove file" i]',
       'button[aria-label*="Xóa tệp" i]',
       'button[aria-label*="Remove image" i]',
       'button[aria-label*="Xóa hình ảnh" i]',
+      'button[aria-label*="Remove attachment" i]',
+      'button[aria-label*="Xóa tệp đính kèm" i]',
+      '[role="progressbar"]',
     ];
     let n = 0;
     for (const s of sels) {
-      n += document.querySelectorAll(s).length;
+      n += root.querySelectorAll(s).length;
     }
     return n;
   }
 
+  function clearPendingAttachments(scopeRoot) {
+    const root = scopeRoot || document;
+    const removeBtns = root.querySelectorAll(
+      'button[aria-label*="Remove file" i], button[aria-label*="Xóa tệp" i], ' +
+        'button[aria-label*="Remove image" i], button[aria-label*="Xóa hình ảnh" i], ' +
+        'button[aria-label*="Remove attachment" i]'
+    );
+    for (const btn of removeBtns) {
+      try {
+        btn.click();
+      } catch {}
+    }
+  }
+
   async function attachScreenshotToGemini(composer, dataUrl) {
+    const inputWrap =
+      composer.closest("input-area-v2, fieldset, form, .input-area-container, .bottom-container") ||
+      composer.parentElement?.parentElement ||
+      document;
+
+    clearPendingAttachments(inputWrap);
+    await sleep(120);
+
     const file = dataUrlToFile(dataUrl, "quiz_capture.jpg");
-    const beforeCount = countAttachmentPreviews();
+    const beforeCount = countAttachmentPreviews(inputWrap);
+    const beforeImgs = inputWrap.querySelectorAll("img").length;
 
     const makeTransfer = () => {
       const dt = new DataTransfer();
@@ -152,13 +180,43 @@
       return dt;
     };
 
-    const waitPreviewAdded = async (waitMs = 2400) => {
-      const end = Date.now() + waitMs;
-      while (Date.now() < end) {
-        if (countAttachmentPreviews() > beforeCount) return true;
-        await sleep(120);
+    const waitUploadSettled = async (waitMs = 4200) => {
+      let sawMutation = false;
+      const obs = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.addedNodes && m.addedNodes.length > 0) {
+            sawMutation = true;
+            break;
+          }
+        }
+      });
+      const observeTarget = inputWrap === document ? document.body : inputWrap;
+      if (observeTarget) {
+        obs.observe(observeTarget, { childList: true, subtree: true });
       }
-      return false;
+      try {
+        const end = Date.now() + waitMs;
+        let sawPreview = false;
+        while (Date.now() < end) {
+          const curCount = countAttachmentPreviews(inputWrap);
+          const curImgs = inputWrap.querySelectorAll("img").length;
+          if (curCount > beforeCount || curImgs > beforeImgs) {
+            sawPreview = true;
+            // Once preview appears and send button is ready (or short settle), stop immediately
+            if (findSendButton() || curImgs > beforeImgs) {
+              await sleep(220);
+              return { ok: true, triggered: true };
+            }
+          }
+          await sleep(140);
+        }
+        return {
+          ok: sawPreview,
+          triggered: sawPreview || sawMutation || countAttachmentPreviews(inputWrap) > beforeCount || inputWrap.querySelectorAll("img").length > beforeImgs,
+        };
+      } finally {
+        obs.disconnect();
+      }
     };
 
     // Method 1: ClipboardEvent('paste') directly onto focused composer
@@ -171,8 +229,14 @@
         clipboardData: pasteDt,
       });
       composer.dispatchEvent(pasteEvt);
-      if (await waitPreviewAdded(2200)) return true;
+      const res1 = await waitUploadSettled(4000);
+      if (res1.ok || res1.triggered) return true;
     } catch {}
+
+    // Safety check before Method 2: never double-attach if DOM changed async
+    if (countAttachmentPreviews(inputWrap) > beforeCount || inputWrap.querySelectorAll("img").length > beforeImgs) {
+      return true;
+    }
 
     // Method 2: Drag & drop event onto composer / input container
     try {
@@ -182,8 +246,13 @@
       dropTarget.dispatchEvent(new DragEvent("dragenter", { bubbles: true, cancelable: true, dataTransfer: dropDt }));
       dropTarget.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dropDt }));
       dropTarget.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dropDt }));
-      if (await waitPreviewAdded(2400)) return true;
+      const res2 = await waitUploadSettled(4000);
+      if (res2.ok || res2.triggered) return true;
     } catch {}
+
+    if (countAttachmentPreviews(inputWrap) > beforeCount || inputWrap.querySelectorAll("img").length > beforeImgs) {
+      return true;
+    }
 
     // Method 3: Native <input type="file">
     try {
@@ -193,7 +262,8 @@
         inp.files = dt.files;
         inp.dispatchEvent(new Event("change", { bubbles: true }));
         inp.dispatchEvent(new Event("input", { bubbles: true }));
-        if (await waitPreviewAdded(2800)) return true;
+        const res3 = await waitUploadSettled(4200);
+        if (res3.ok || res3.triggered) return true;
       }
     } catch {}
 
@@ -267,68 +337,84 @@
 
   function buildPrompt({ mode, questionType, lang }) {
     const isEn = lang === "en";
-    const typeHint =
+    const careful =
+      mode === "accurate"
+        ? isEn
+          ? "Analyze carefully and verify all formulas/details internally before replying."
+          : "Suy luận và kiểm tra kỹ công thức, số liệu trước khi chốt kết quả."
+        : isEn
+          ? "Answer fast and accurately."
+          : "Giải nhanh và chính xác nhất.";
+
+    const fmtRules = isEn
+      ? [
+          "Strict output format (reply ONLY in these 2 lines, NO explanation, NO markdown, NO extra words):",
+          "TYPE: mcq|tf|fill|essay",
+          "ANSWER: <exact output according to rule below>",
+          "Rules for ANSWER:",
+          "- Single/multiple-choice (mcq): ONLY the capital letter(s) e.g. A or B or C or D (never include option text).",
+          "- True/False a/b/c/d (tf): exact format `a) Đ b) S c) Đ d) S` (use Đ for True, S for False).",
+          "- Short fill-in (fill): ONLY the exact value/word to type.",
+          "- Essay / open-ended (essay): clean direct answer text ready to paste (no greeting/intro).",
+          "- If unreadable/missing question: ?",
+        ]
+      : [
+          "Quy tắc trả lời BẮT BUỘC (chỉ xuất đúng 2 dòng dưới, TUYỆT ĐỐI KHÔNG giải thích, KHÔNG rào đón):",
+          "TYPE: mcq|tf|fill|essay",
+          "ANSWER: <đáp án theo đúng chuẩn bên dưới>",
+          "Chuẩn ANSWER theo từng dạng:",
+          "- Trắc nghiệm (mcq): CHỈ ghi chữ cái in hoa A, B, C hoặc D (ví dụ: C — KHÔNG chép lại nội dung phương án).",
+          "- Đúng/Sai nhiều ý a,b,c,d (tf): ghi đúng mẫu `a) Đ b) S c) Đ d) S`.",
+          "- Điền ngắn (fill): CHỈ ghi đúng giá trị cần điền.",
+          "- Tự luận (essay): viết thẳng câu trả lời hoàn chỉnh, mạch lạc để người dùng dán trực tiếp vào bài (không chào hỏi, không thừa chữ).",
+          "- Không thấy câu hỏi: ?",
+        ];
+
+    const typeFocus =
       questionType === "mcq"
         ? isEn
-          ? "This is a multiple-choice or True/False question."
-          : "Đây là câu hỏi Trắc nghiệm hoặc Đúng/Sai."
+          ? "This question is MCQ or True/False."
+          : "Câu hỏi này là Trắc nghiệm A/B/C/D hoặc Đúng/Sai a)b)c)d)."
         : questionType === "fill"
           ? isEn
-            ? "This is a short-answer / fill-in-the-blank question."
-            : "Đây là câu hỏi Điền khuyết / Trả lời ngắn."
+            ? "This question is Short Fill-in."
+            : "Câu hỏi này là Điền ngắn."
           : questionType === "essay"
             ? isEn
-              ? "This is an essay / open-ended question."
-              : "Đây là câu hỏi Tự luận."
-            : isEn
-              ? "Auto-detect whether the question is mcq, fill, or essay."
-              : "Tự nhận diện dạng câu hỏi (mcq, fill hoặc essay).";
+              ? "This question is Essay."
+              : "Câu hỏi này là Tự luận."
+            : "";
 
-    if (mode === "accurate") {
-      return isEn
-        ? [
-            "Look carefully at the attached quiz screenshot.",
-            typeHint,
-            "Read every option, formula, number, and diagram carefully and verify the answer step by step internally.",
-            "Reply strictly using ONLY these two fields at the end (no extra intro/outro):",
-            "TYPE: mcq|fill|essay",
-            "ANSWER: <exact final answer only: e.g. A or B, D or short value; for essay give concise complete answer; if unreadable return ?>",
-          ].join("\n")
-        : [
-            "Hãy nhìn thật kỹ ảnh chụp màn hình câu hỏi đính kèm.",
-            typeHint,
-            "Đọc kỹ từng đáp án, công thức, con số, hình vẽ và kiểm tra chéo cẩn thận trước khi kết luận.",
-            "Trả lời ngắn gọn, đúng chuẩn theo đúng 2 dòng sau (không rào đón dư thừa):",
-            "TYPE: mcq|fill|essay",
-            "ANSWER: <chỉ ghi đáp án cuối: VD A hoặc B, D hoặc a: Đúng | b: Sai | c: Đúng | d: Sai hoặc giá trị điền khuyết; nếu tự luận viết câu trả lời súc tích; nếu ảnh không rõ trả ?>",
-          ].join("\n");
+    return [careful, typeFocus, ...fmtRules].filter(Boolean).join("\n");
+  }
+
+  function normalizeTrueFalse(raw) {
+    const matches = [
+      ...String(raw || "").matchAll(
+        /(?:^|[\s,;|/\-])\(?([a-d])\)?\s*(?:[).:\-]+|=|->|=>)?\s*(đúng|dung|true|đ|t|sai|false|s|f)\b/gi
+      ),
+    ];
+    if (!matches.length) return "";
+    const map = {};
+    for (const m of matches) {
+      const k = m[1].toLowerCase();
+      const v = m[2].toLowerCase();
+      map[k] = ["đúng", "dung", "true", "đ", "t"].includes(v) ? "Đ" : "S";
     }
-
-    return isEn
-      ? [
-          "Solve the question in the attached screenshot as fast and accurately as possible.",
-          typeHint,
-          "Reply strictly using ONLY these two lines:",
-          "TYPE: mcq|fill|essay",
-          "ANSWER: <final answer only, e.g. A or B, D or short answer; if unreadable return ?>",
-        ].join("\n")
-      : [
-          "Giải nhanh câu hỏi trong ảnh đính kèm chính xác nhất.",
-          typeHint,
-          "Chỉ trả lời đúng 2 dòng theo định dạng:",
-          "TYPE: mcq|fill|essay",
-          "ANSWER: <chỉ ghi đáp án cuối cùng, VD: A hoặc B, D hoặc kết quả ngắn; nếu tự luận ghi ý chính ngắn gọn; nếu không thấy câu hỏi trả ?>",
-        ].join("\n");
+    const keys = ["a", "b", "c", "d"].filter((k) => map[k]);
+    if (keys.length < 2) return "";
+    return keys.map((k) => `${k}) ${map[k]}`).join(" ");
   }
 
   function parseGeminiOutput(rawText, requestedType) {
     let clean = String(rawText || "")
       .replace(/```[\w]*\n?/g, "")
+      .replace(/```/g, "")
       .replace(/\*\*/g, "")
       .trim();
 
     let detectedType = requestedType && requestedType !== "auto" ? requestedType : "";
-    const typeMatch = clean.match(/\bTYPE\s*:\s*(mcq|fill|essay)\b/i);
+    const typeMatch = clean.match(/\bTYPE\s*:\s*(mcq|tf|fill|essay)\b/i);
     if (!detectedType && typeMatch) {
       detectedType = typeMatch[1].toLowerCase();
     }
@@ -338,20 +424,43 @@
     if (ansMatch) {
       answer = ansMatch[1].trim();
     } else {
-      answer = clean.replace(/\bTYPE\s*:\s*(?:mcq|fill|essay)\b/gi, "").trim();
+      answer = clean.replace(/\bTYPE\s*:\s*(?:mcq|tf|fill|essay)\b/gi, "").trim();
     }
 
-    // Compact single MCQ option if clearly phrased
-    const singleMcq = answer.match(/^(?:đáp\s*án(?:\s*đúng)?\s*(?:là)?\s*[:\-]?\s*)?\(?([A-D])\)?\.?$/i);
-    if (singleMcq) {
-      answer = singleMcq[1].toUpperCase();
-      if (!detectedType) detectedType = "mcq";
+    // Check True/False a) Đ b) S c) Đ d) S pattern first
+    const tfNorm = normalizeTrueFalse(answer);
+    if (tfNorm && (detectedType === "tf" || detectedType === "mcq" || !detectedType)) {
+      return {
+        answer: tfNorm,
+        questionType: "mcq",
+        autoCopy: false,
+      };
     }
 
-    if (!detectedType) {
-      if (/^[A-D](?:\s*,\s*[A-D])*$/i.test(answer) || /\b[a-d]\s*:\s*(?:đúng|sai|true|false)/i.test(answer)) {
-        detectedType = "mcq";
-      } else if (answer.length <= 40 && !answer.includes("\n")) {
+    // Strip any option text after A/B/C/D for MCQ
+    if (detectedType === "mcq" || (!detectedType && /^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[\s.:)\-]|$)/i.test(answer))) {
+      const mSingle = answer.match(
+        /^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[\s.:)\-].*)?$/is
+      );
+      const mMulti = answer.match(/^([A-D](?:\s*,\s*[A-D])+)$/i);
+      if (mMulti) {
+        return {
+          answer: mMulti[1].toUpperCase().replace(/\s+/g, ""),
+          questionType: "mcq",
+          autoCopy: false,
+        };
+      }
+      if (mSingle && answer.length <= 160 && !answer.includes("\n")) {
+        return {
+          answer: mSingle[1].toUpperCase(),
+          questionType: "mcq",
+          autoCopy: false,
+        };
+      }
+    }
+
+    if (!detectedType || detectedType === "tf") {
+      if (answer.length <= 40 && !answer.includes("\n")) {
         detectedType = "fill";
       } else {
         detectedType = "essay";
@@ -361,8 +470,11 @@
     return {
       answer: answer || "?",
       questionType: detectedType,
+      autoCopy: detectedType === "essay" || detectedType === "fill",
     };
   }
+
+  let isSolving = false;
 
   async function triggerNewChat() {
     const btn = document.querySelector(
@@ -375,108 +487,121 @@
   }
 
   async function solveViaGemini({ imageDataUrl, mode, questionType, lang, newChat }) {
-    const ready = await waitForComposer(9000);
-    if (!ready.ok || !ready.composer) {
+    if (isSolving) {
       return {
         ok: false,
-        needsLogin: true,
-        error:
-          lang === "en"
-            ? "Please sign in to Gemini Web (gemini.google.com) first."
-            : "Vui lòng đăng nhập Gemini Web (gemini.google.com) trước.",
+        error: lang === "en" ? "Already processing a screenshot." : "Đang xử lý ảnh trước đó.",
       };
     }
-
-    if (newChat) {
-      await triggerNewChat();
-    }
-
-    const composer = findComposer();
-    if (!composer) {
-      return { ok: false, error: lang === "en" ? "Gemini input box not found." : "Không tìm thấy ô nhập Gemini." };
-    }
-
-    const attached = await attachScreenshotToGemini(composer, imageDataUrl);
-    if (!attached) {
-      return {
-        ok: false,
-        error:
-          lang === "en"
-            ? "Could not attach screenshot to Gemini composer. Keep the Gemini tab open and try again."
-            : "Không thể đính kèm ảnh chụp vào Gemini Web. Hãy mở tab Gemini lên một lần rồi thử lại.",
-      };
-    }
-
-    const before = getResponsesSnapshot();
-    const prompt = buildPrompt({ mode, questionType, lang });
-    insertPrompt(composer, prompt);
-
-    // Wait up to 3.5s for Send button to finish thumbnail upload and activate
-    let sendBtn = null;
-    const sendWaitEnd = Date.now() + 3500;
-    while (Date.now() < sendWaitEnd) {
-      sendBtn = findSendButton();
-      if (sendBtn) break;
-      await sleep(150);
-    }
-    if (sendBtn) {
-      sendBtn.click();
-    } else {
-      composer.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
-      );
-    }
-
-    const maxWaitMs = mode === "accurate" ? 85000 : 55000;
-    const deadline = Date.now() + maxWaitMs;
-    let lastText = "";
-    let stableTicks = 0;
-
-    while (Date.now() < deadline) {
-      await sleep(350);
-      const snap = getResponsesSnapshot();
-      const hasNew = snap.count > before.count || (snap.last && snap.last !== before.last);
-      if (!hasNew) continue;
-
-      const cur = snap.last.trim();
-      if (!cur || cur === "..." || /^(?:đang\s*(?:suy\s*nghĩ|tải|tạo)|thinking|just\s*a\s*sec)/i.test(cur)) {
-        stableTicks = 0;
-        lastText = cur;
-        continue;
+    isSolving = true;
+    try {
+      const ready = await waitForComposer(9000);
+      if (!ready.ok || !ready.composer) {
+        return {
+          ok: false,
+          needsLogin: true,
+          error:
+            lang === "en"
+              ? "Please sign in to Gemini Web (gemini.google.com) first."
+              : "Vui lòng đăng nhập Gemini Web (gemini.google.com) trước.",
+        };
       }
 
-      if (cur === lastText && !snap.streaming) {
-        stableTicks += 1;
+      if (newChat) {
+        await triggerNewChat();
+      }
+
+      const composer = findComposer();
+      if (!composer) {
+        return { ok: false, error: lang === "en" ? "Gemini input box not found." : "Không tìm thấy ô nhập Gemini." };
+      }
+
+      const attached = await attachScreenshotToGemini(composer, imageDataUrl);
+      if (!attached) {
+        return {
+          ok: false,
+          error:
+            lang === "en"
+              ? "Could not attach screenshot to Gemini composer. Keep the Gemini tab open and try again."
+              : "Không thể đính kèm ảnh chụp vào Gemini Web. Hãy mở tab Gemini lên một lần rồi thử lại.",
+        };
+      }
+
+      const before = getResponsesSnapshot();
+      const prompt = buildPrompt({ mode, questionType, lang });
+      insertPrompt(composer, prompt);
+
+      // Wait up to 4.5s for Send button to finish thumbnail upload and activate
+      let sendBtn = null;
+      const sendWaitEnd = Date.now() + 4500;
+      while (Date.now() < sendWaitEnd) {
+        sendBtn = findSendButton();
+        if (sendBtn) break;
+        await sleep(150);
+      }
+      if (sendBtn) {
+        sendBtn.click();
       } else {
-        lastText = cur;
-        stableTicks = 0;
+        composer.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true })
+        );
       }
 
-      if (!snap.streaming && stableTicks >= 2) {
-        const parsed = parseGeminiOutput(cur, questionType);
+      const maxWaitMs = mode === "accurate" ? 85000 : 55000;
+      const deadline = Date.now() + maxWaitMs;
+      let lastText = "";
+      let stableTicks = 0;
+
+      while (Date.now() < deadline) {
+        await sleep(350);
+        const snap = getResponsesSnapshot();
+        const hasNew = snap.count > before.count || (snap.last && snap.last !== before.last);
+        if (!hasNew) continue;
+
+        const cur = snap.last.trim();
+        if (!cur || cur === "..." || /^(?:đang\s*(?:suy\s*nghĩ|tải|tạo)|thinking|just\s*a\s*sec)/i.test(cur)) {
+          stableTicks = 0;
+          lastText = cur;
+          continue;
+        }
+
+        if (cur === lastText && !snap.streaming) {
+          stableTicks += 1;
+        } else {
+          lastText = cur;
+          stableTicks = 0;
+        }
+
+        if (!snap.streaming && stableTicks >= 2) {
+          const parsed = parseGeminiOutput(cur, questionType);
+          return {
+            ok: true,
+            answer: parsed.answer,
+            questionType: parsed.questionType,
+            autoCopy: Boolean(parsed.autoCopy),
+            raw: cur,
+          };
+        }
+      }
+
+      if (lastText) {
+        const parsed = parseGeminiOutput(lastText, questionType);
         return {
           ok: true,
           answer: parsed.answer,
           questionType: parsed.questionType,
-          raw: cur,
+          autoCopy: Boolean(parsed.autoCopy),
+          raw: lastText,
         };
       }
-    }
 
-    if (lastText) {
-      const parsed = parseGeminiOutput(lastText, questionType);
       return {
-        ok: true,
-        answer: parsed.answer,
-        questionType: parsed.questionType,
-        raw: lastText,
+        ok: false,
+        error: lang === "en" ? "Gemini Web timed out. Please try again." : "Gemini Web phản hồi quá lâu. Hãy thử lại.",
       };
+    } finally {
+      isSolving = false;
     }
-
-    return {
-      ok: false,
-      error: lang === "en" ? "Gemini Web timed out. Please try again." : "Gemini Web phản hồi quá lâu. Hãy thử lại.",
-    };
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {

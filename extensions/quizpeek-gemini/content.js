@@ -4,6 +4,38 @@
 
   let dismissTimer = null;
 
+  async function writeClipboardPreservingFocus(text) {
+    if (!text) return false;
+    const prevFocus = document.activeElement;
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {}
+
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      Object.assign(ta.style, {
+        position: "fixed",
+        left: "-9999px",
+        top: "-9999px",
+        opacity: "0",
+      });
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const copied = document.execCommand("copy");
+      ta.remove();
+      if (prevFocus && typeof prevFocus.focus === "function") {
+        prevFocus.focus();
+      }
+      return Boolean(copied);
+    } catch {
+      return false;
+    }
+  }
+
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || message.type !== "AI_ANSWER") return;
 
@@ -18,6 +50,12 @@
     const questionType = message.questionType || "mcq";
     const isEn = message.lang === "en";
     const isError = text.startsWith("Lỗi:") || text.startsWith("Error:");
+    const shouldAutoCopy =
+      Boolean(message.autoCopy) &&
+      !message.loading &&
+      !isError &&
+      text !== "?" &&
+      (questionType === "essay" || questionType === "fill");
     const isWritten = !message.loading && !isError && (questionType === "fill" || questionType === "essay");
     const isEssay = !message.loading && !isError && (questionType === "essay" || text.length > 40 || text.includes("\n"));
     const isMultiOrLong = !isEssay && (questionType === "fill" || (text.length > 5 && text !== "..."));
@@ -29,8 +67,35 @@
     mainTextEl.style.whiteSpace = isEssay ? "pre-wrap" : "normal";
     el.appendChild(mainTextEl);
 
-    el.title = isEn ? "Click to dismiss" : "Bấm để đóng";
-    el.addEventListener("click", () => el.remove());
+    if (shouldAutoCopy) {
+      const hintEl = document.createElement("div");
+      hintEl.textContent = isEn
+        ? "✓ Copied to clipboard — press Ctrl+V to paste"
+        : "✓ Đã chép vào bộ nhớ tạm — bấm Ctrl+V để dán";
+      Object.assign(hintEl.style, {
+        marginTop: "8px",
+        paddingTop: "6px",
+        borderTop: "1px solid rgba(255,255,255,.14)",
+        font: "600 11.5px/1.3 Inter, system-ui, -apple-system, sans-serif",
+        color: "#6ee7b7",
+        textAlign: "left",
+      });
+      el.appendChild(hintEl);
+      writeClipboardPreservingFocus(text).then((ok) => {
+        if (!ok) {
+          hintEl.textContent = isEn ? "Click box to copy" : "Bấm vào khung để sao chép";
+          hintEl.style.color = "#fcd34d";
+        }
+      });
+    }
+
+    el.title = isEn ? "Click to copy & dismiss" : "Bấm để sao chép / đóng";
+    el.addEventListener("click", () => {
+      if (!message.loading && !isError && text && text !== "?") {
+        writeClipboardPreservingFocus(text);
+      }
+      el.remove();
+    });
 
     Object.assign(el.style, {
       position: "fixed",
@@ -63,13 +128,13 @@
     if (!message.loading) {
       const timeoutMs =
         questionType === "essay" || (isWritten && isEssay)
-          ? 15000
+          ? 16000
           : isWritten
             ? 10000
             : isEssay
               ? 6000
               : isMultiOrLong
-                ? 4000
+                ? 4200
                 : 2500;
       dismissTimer = setTimeout(() => el.remove(), timeoutMs);
     }
