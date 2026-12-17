@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "QuizPeek Gemini Web"
+  },
+  "extDescription": {
+    "message": "Chụp tab đang hiển thị để giải nhanh đáp án bằng chính tài khoản Gemini Web (gemini.google.com) bạn đã đăng nhập — miễn phí, không giới hạn."
+  },
+  "cmdCapture": {
+    "message": "Chụp màn hình và giải bằng Gemini Web"
+  },
+  "cmdToggleExt": {
+    "message": "Bật hoặc tắt QuizPeek Gemini Web"
+  }
+}

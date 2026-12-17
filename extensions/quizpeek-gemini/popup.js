@@ -1,0 +1,286 @@
+const enabled = document.getElementById("enabled");
+const modeFast = document.getElementById("modeFast");
+const modeAccurate = document.getElementById("modeAccurate");
+const statusEl = document.getElementById("status");
+const answerEl = document.getElementById("answer");
+const answerHint = document.getElementById("answerHint");
+const resultBox = document.getElementById("resultBox");
+const resultNote = document.getElementById("resultNote");
+const errorBox = document.getElementById("error");
+
+const loginCard = document.getElementById("loginCard");
+const userBox = document.getElementById("userBox");
+const openGeminiLogin = document.getElementById("openGeminiLogin");
+const refreshSession = document.getElementById("refreshSession");
+const openGeminiTab = document.getElementById("openGeminiTab");
+const avatarEl = document.getElementById("avatar");
+const emailEl = document.getElementById("email");
+const newChatCheck = document.getElementById("newChatCheck");
+
+const themeToggle = document.getElementById("themeToggle");
+const langToggle = document.getElementById("langToggle");
+const iconMoon = document.getElementById("iconMoon");
+const iconSun = document.getElementById("iconSun");
+
+const privacyConsentCard = document.getElementById("privacyConsent");
+const privacyConsentCheck = document.getElementById("privacyConsentCheck");
+const acceptPrivacyConsent = document.getElementById("acceptPrivacyConsent");
+const captureButton = document.getElementById("capture");
+const qtypeBtns = [...document.querySelectorAll(".qtype-btn")];
+
+let hasPrivacyConsent = false;
+let currentSession = null;
+
+function t(key) {
+  return window.QuizPeekI18n ? window.QuizPeekI18n.t(key) : key;
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  const isDark = theme !== "light";
+  iconMoon.hidden = !isDark;
+  iconSun.hidden = isDark;
+  const label = isDark ? t("themeToLight") : t("themeToDark");
+  themeToggle.title = label;
+  themeToggle.setAttribute("aria-label", label);
+}
+
+themeToggle.onclick = async () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  const next = cur === "light" ? "dark" : "light";
+  applyTheme(next);
+  await chrome.storage.local.set({ quizPeekTheme: next });
+};
+
+langToggle.onclick = async () => {
+  if (window.QuizPeekI18n) {
+    await window.QuizPeekI18n.toggleLang();
+  }
+};
+
+window.addEventListener("quizpeek:langchange", () => {
+  applyTheme(document.documentElement.getAttribute("data-theme") || "dark");
+  renderStatus();
+  renderSession(currentSession);
+  if (answerEl.textContent === "—") {
+    answerHint.textContent = t("hintReady");
+    resultNote.textContent = t("resultNoteDefault");
+  }
+});
+
+function getInitials(session) {
+  const txt = String(session?.name || session?.email || "G").trim();
+  return txt.slice(0, 2).toUpperCase() || "G";
+}
+
+function renderAvatar(session) {
+  avatarEl.textContent = "";
+  const url = typeof session?.avatarUrl === "string" ? session.avatarUrl.trim() : "";
+  if (!url) {
+    avatarEl.textContent = getInitials(session);
+    return;
+  }
+  const img = document.createElement("img");
+  img.src = url;
+  img.alt = "";
+  img.referrerPolicy = "no-referrer";
+  img.onerror = () => {
+    avatarEl.textContent = getInitials(session);
+  };
+  avatarEl.appendChild(img);
+}
+
+function renderSession(session) {
+  currentSession = session || null;
+  const loggedIn = Boolean(session?.loggedIn);
+  loginCard.hidden = loggedIn;
+  userBox.hidden = !loggedIn;
+  if (loggedIn) {
+    emailEl.textContent = session.email || session.name || "Gemini Web Session";
+    renderAvatar(session);
+  }
+  renderStatus();
+}
+
+function renderStatus() {
+  const isOn = enabled.getAttribute("aria-checked") === "true";
+  enabled.classList.toggle("is-on", isOn);
+  statusEl.textContent = isOn ? t("statusReady") : t("statusOff");
+  statusEl.style.color = isOn ? "var(--green)" : "var(--text-muted)";
+  captureButton.disabled = !hasPrivacyConsent || !isOn || !currentSession?.loggedIn;
+}
+
+function showError(msg) {
+  errorBox.textContent = String(msg || "");
+}
+
+function renderAnswerValue(val, qtype = "mcq") {
+  const text = String(val ?? "—");
+  const isPlaceholder = text === "—" || text === "..." || text.trim() === "?";
+  const isEssay = !isPlaceholder && (qtype === "essay" || text.length > 35 || text.includes("\n"));
+  const isMulti = !isPlaceholder && !isEssay && (qtype === "fill" || text.length > 5);
+
+  answerEl.textContent = text;
+  answerEl.classList.toggle("answer-multi", isMulti);
+  answerEl.classList.toggle("answer-essay", isEssay);
+  resultBox.classList.toggle("is-fresh", !isPlaceholder);
+}
+
+function renderQuestionType(qtype) {
+  const cur = ["mcq", "fill", "essay"].includes(qtype) ? qtype : "auto";
+  for (const btn of qtypeBtns) {
+    btn.classList.toggle("is-selected", btn.dataset.qtype === cur);
+  }
+}
+
+function renderAnswerMode(mode) {
+  const isAcc = mode === "accurate";
+  modeFast.checked = !isAcc;
+  modeAccurate.checked = isAcc;
+  modeFast.closest(".mode-radio").classList.toggle("is-selected", !isAcc);
+  modeAccurate.closest(".mode-radio").classList.toggle("is-selected", isAcc);
+}
+
+async function copyAnswer(text) {
+  const clean = String(text || "").trim();
+  if (!clean || clean === "—" || clean === "..." || clean === "?") return;
+  try {
+    await navigator.clipboard.writeText(clean);
+    resultNote.textContent = t("resultNoteCopied");
+  } catch {}
+}
+
+async function checkGeminiStatus(openIfMissing = false) {
+  if (refreshSession) refreshSession.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({ type: "GET_GEMINI_STATUS", openIfMissing });
+    renderSession(res?.session || { loggedIn: false });
+  } catch {
+    renderSession({ loggedIn: false });
+  } finally {
+    if (refreshSession) refreshSession.disabled = false;
+  }
+}
+
+privacyConsentCheck.onchange = () => {
+  acceptPrivacyConsent.disabled = !privacyConsentCheck.checked;
+};
+
+acceptPrivacyConsent.onclick = async () => {
+  if (!privacyConsentCheck.checked) return;
+  await chrome.storage.local.set({ quizPeekPrivacyConsent: true });
+  hasPrivacyConsent = true;
+  privacyConsentCard.hidden = true;
+  renderStatus();
+  showError("");
+};
+
+openGeminiLogin.onclick = async () => {
+  openGeminiLogin.disabled = true;
+  await chrome.runtime.sendMessage({ type: "OPEN_GEMINI_LOGIN" });
+  openGeminiLogin.disabled = false;
+};
+
+refreshSession.onclick = () => checkGeminiStatus(true);
+openGeminiTab.onclick = () => chrome.runtime.sendMessage({ type: "OPEN_GEMINI_LOGIN" });
+
+newChatCheck.onchange = async () => {
+  await chrome.storage.local.set({ newChatOnSolve: Boolean(newChatCheck.checked) });
+};
+
+enabled.onclick = async () => {
+  const next = enabled.getAttribute("aria-checked") !== "true";
+  enabled.setAttribute("aria-checked", String(next));
+  await chrome.storage.local.set({ enabled: next });
+  renderStatus();
+};
+
+modeFast.onchange = async () => {
+  if (modeFast.checked) {
+    await chrome.storage.local.set({ answerMode: "fast" });
+    renderAnswerMode("fast");
+  }
+};
+modeAccurate.onchange = async () => {
+  if (modeAccurate.checked) {
+    await chrome.storage.local.set({ answerMode: "accurate" });
+    renderAnswerMode("accurate");
+  }
+};
+
+for (const btn of qtypeBtns) {
+  btn.onclick = async () => {
+    const qt = btn.dataset.qtype || "auto";
+    await chrome.storage.local.set({ questionType: qt });
+    renderQuestionType(qt);
+  };
+}
+
+resultBox.onclick = () => copyAnswer(answerEl.textContent);
+
+captureButton.onclick = async () => {
+  renderAnswerValue("...");
+  answerHint.textContent = t("hintProcessing");
+  resultNote.textContent = t("resultNoteDefault");
+  showError("");
+  captureButton.disabled = true;
+
+  try {
+    const prefs = await chrome.storage.local.get({ answerMode: "fast", questionType: "auto" });
+    const res = await chrome.runtime.sendMessage({
+      type: "CAPTURE_AND_ANSWER",
+      mode: prefs.answerMode,
+      questionType: prefs.questionType,
+    });
+    if (res?.ok) {
+      renderAnswerValue(res.answer, res.questionType || "mcq");
+      answerHint.textContent =
+        res.answer === "?"
+          ? t("hintUnrecognized")
+          : res.mode === "accurate"
+            ? t("hintAnsweredAccurate")
+            : t("hintAnsweredFast");
+    } else {
+      renderAnswerValue("—");
+      answerHint.textContent = t("hintError");
+      showError(res?.error || t("hintError"));
+      if (/đăng nhập|sign in/i.test(res?.error || "")) {
+        await checkGeminiStatus(false);
+      }
+    }
+  } finally {
+    renderStatus();
+  }
+};
+
+async function init() {
+  await window.QuizPeekI18n.initLang();
+  const data = await chrome.storage.local.get({
+    enabled: true,
+    answerMode: "fast",
+    questionType: "auto",
+    quizPeekTheme: "dark",
+    quizPeekPrivacyConsent: false,
+    newChatOnSolve: false,
+    lastResult: null,
+  });
+
+  hasPrivacyConsent = data.quizPeekPrivacyConsent === true;
+  privacyConsentCard.hidden = hasPrivacyConsent;
+  privacyConsentCheck.checked = false;
+  acceptPrivacyConsent.disabled = true;
+
+  applyTheme(data.quizPeekTheme || "dark");
+  enabled.setAttribute("aria-checked", String(Boolean(data.enabled)));
+  renderAnswerMode(data.answerMode === "accurate" ? "accurate" : "fast");
+  renderQuestionType(data.questionType || "auto");
+  newChatCheck.checked = Boolean(data.newChatOnSolve);
+
+  if (data.lastResult?.answer && Date.now() - Number(data.lastResult.ts || 0) < 30 * 60 * 1000) {
+    renderAnswerValue(data.lastResult.answer, data.lastResult.questionType || "mcq");
+  }
+
+  await checkGeminiStatus(true);
+}
+
+init();

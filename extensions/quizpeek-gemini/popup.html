@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="popup">
+    <header class="header">
+      <div class="brand">
+        <div class="logo" aria-hidden="true" title="QuizPeek Gemini">
+          <img src="icons/icon48.png" alt="QuizPeek Gemini">
+        </div>
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>QuizPeek</h1>
+            <span class="badge-version">GEMINI</span>
+          </div>
+          <div class="status-indicator">
+            <span class="status-pulse-dot"></span>
+            <span id="status">Đang kết nối...</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <button id="langToggle" class="lang-btn" type="button" title="Switch to English (EN)">VI</button>
+        <button id="themeToggle" class="theme-btn" type="button" title="Đổi giao diện">
+          <svg id="iconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 1 0 9.79 9.79z"/>
+          </svg>
+          <svg id="iconSun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" hidden>
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/>
+            <line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/>
+            <line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+        </button>
+        <button id="enabled" class="switch is-on" type="button" role="switch" aria-checked="true" data-i18n-title="powerToggleTitle">
+          <span></span>
+        </button>
+      </div>
+    </header>
+
+    <section class="card account">
+      <div id="loginCard">
+        <div class="onboarding-card">
+          <div class="onboarding-header">
+            <div class="onboarding-icon">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/>
+              </svg>
+            </div>
+            <div class="onboarding-text">
+              <h3 data-i18n="onboardingTitle">Giải đề bằng Gemini Web của bạn</h3>
+              <p data-i18n="onboardingSub">Miễn phí · Không giới hạn lượt qua gemini.google.com</p>
+            </div>
+          </div>
+
+          <div class="onboarding-perks">
+            <div class="perk-item">
+              <span class="perk-bullet">⚡</span>
+              <span data-i18n="perkFast">Dán ảnh &amp; trả lời thẳng qua tab Gemini đã đăng nhập</span>
+            </div>
+            <div class="perk-item">
+              <span class="perk-bullet">🎯</span>
+              <span data-i18n="perkAuto">Tự nhận diện Trắc nghiệm / Đúng-Sai / Điền / Tự luận</span>
+            </div>
+            <div class="perk-item highlight">
+              <span class="perk-bullet">✨</span>
+              <span data-i18n-html="perkFreeHtml"><strong>Miễn phí 100%</strong> · Không cần API Key hay nạp tiền</span>
+            </div>
+          </div>
+
+          <button id="openGeminiLogin" class="google-login-btn" type="button">
+            <svg class="google-svg" viewBox="0 0 24 24" width="18" height="18">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+            </svg>
+            <span data-i18n="geminiLoginBtn">Mở &amp; Đăng nhập Gemini Web</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="userBox" hidden>
+        <div class="user-profile-bar">
+          <div class="avatar-wrap">
+            <div id="avatar" class="avatar">G</div>
+            <span class="user-active-dot" data-i18n-title="userActiveTitle" title="Gemini Web sẵn sàng"></span>
+          </div>
+
+          <div class="user-info">
+            <div class="user-name-row">
+              <strong id="email" class="user-email-text">Gemini Web Session</strong>
+            </div>
+            <div class="user-meta-row">
+              <span class="badge-plan" data-i18n="sessionPlanBadge">GEMINI WEB</span>
+              <span class="meta-dot">·</span>
+              <span class="meta-expires" data-i18n="sessionUnlimited">Miễn phí · Vô hạn</span>
+            </div>
+          </div>
+
+          <button id="refreshSession" class="icon-action-btn" data-i18n-title="refreshSessionTitle" title="Kiểm tra lại" type="button">↻</button>
+          <button id="openGeminiTab" class="icon-action-btn" data-i18n-title="openGeminiTitle" title="Mở Gemini Web" type="button">↗</button>
+        </div>
+
+        <label class="new-chat-row">
+          <input id="newChatCheck" type="checkbox">
+          <span data-i18n="newChatLabel">Mở chat mới mỗi câu</span>
+        </label>
+      </div>
+    </section>
+
+    <section class="card actions-hub">
+      <div class="answer-mode-section">
+        <div class="answer-mode-header">
+          <div class="answer-mode-title-group">
+            <span class="answer-mode-label" data-i18n="answerModeLabel">CHẾ ĐỘ TRẢ LỜI</span>
+          </div>
+          <span class="answer-mode-subtext" data-i18n="answerModeSub">Mức độ xử lý</span>
+        </div>
+
+        <div class="answer-mode-row" role="radiogroup">
+          <label class="mode-radio is-selected" for="modeFast" data-i18n-title="modeFastTitle">
+            <input id="modeFast" name="answerMode" type="radio" value="fast" checked>
+            <div class="mode-content">
+              <span class="mode-name" data-i18n="modeFastName">Nhanh</span>
+              <span class="mode-badge" data-i18n="modeFastBadge">Tức thì</span>
+            </div>
+          </label>
+
+          <label class="mode-radio" for="modeAccurate" data-i18n-title="modeAccurateTitle">
+            <input id="modeAccurate" name="answerMode" type="radio" value="accurate">
+            <div class="mode-content">
+              <span class="mode-name" data-i18n="modeAccurateName">Chính xác</span>
+              <span class="mode-badge" data-i18n="modeAccurateBadge">Kỹ hơn</span>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <div class="qtype-section">
+        <span class="answer-mode-label" data-i18n="qTypeLabel">LOẠI CÂU HỎI</span>
+        <div class="qtype-pills" role="radiogroup">
+          <button type="button" class="qtype-btn is-selected" data-qtype="auto" data-i18n="qTypeAuto">Tự động</button>
+          <button type="button" class="qtype-btn" data-qtype="mcq" data-i18n="qTypeMcq">Trắc nghiệm</button>
+          <button type="button" class="qtype-btn" data-qtype="fill" data-i18n="qTypeFill">Điền ngắn</button>
+          <button type="button" class="qtype-btn" data-qtype="essay" data-i18n="qTypeEssay">Tự luận</button>
+        </div>
+      </div>
+
+      <section id="privacyConsent" class="privacy-consent" hidden aria-labelledby="privacyConsentTitle">
+        <strong id="privacyConsentTitle" data-i18n="privacyTitle">Thông báo quyền riêng tư</strong>
+        <p data-i18n="privacyBody1">Tiện ích chụp tab đang hiển thị và gửi trực tiếp sang tab Gemini Web của bạn.</p>
+        <p data-i18n="privacyBody2">Không chụp màn hình chứa mật khẩu hay thông tin riêng tư.</p>
+        <label class="privacy-consent-check">
+          <input id="privacyConsentCheck" type="checkbox">
+          <span data-i18n="privacyCheckLabel">Tôi đã hiểu và đồng ý.</span>
+        </label>
+        <button id="acceptPrivacyConsent" class="privacy-consent-button" type="button" data-i18n="privacyAcceptBtn" disabled>Tôi đồng ý, tiếp tục</button>
+      </section>
+
+      <button id="capture" class="hero-capture-btn" type="button" disabled>
+        <div class="capture-btn-content">
+          <div class="capture-icon-bubble">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
+              <path d="M17 3h2a2 2 0 0 1 2 2v2"/>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"/>
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2"/>
+              <polyline points="8 12 11 15 16 9"/>
+            </svg>
+          </div>
+          <span class="capture-main-label" data-i18n="captureMainLabel">Giải đáp án</span>
+        </div>
+        <kbd class="kbd-badge">Alt + Q</kbd>
+      </button>
+    </section>
+
+    <section class="card result-viewport">
+      <div class="result-header">
+        <div class="result-title">
+          <span data-i18n="resultHeaderTitle">KẾT QUẢ ĐÁP ÁN</span>
+        </div>
+        <span id="answerHint" class="result-status-pill" data-i18n="hintReady">Sẵn sàng</span>
+      </div>
+
+      <div id="resultBox" class="result-display-box" data-i18n-title="resultBoxTitle" title="Nhấn để sao chép đáp án">
+        <div class="answer-badge-container">
+          <strong id="answer" aria-live="polite">—</strong>
+        </div>
+        <p id="resultNote" class="result-note" data-i18n="resultNoteDefault">Gợi ý đáp án · Bấm vào khung kết quả để copy</p>
+      </div>
+    </section>
+
+    <p id="error" class="error-banner" aria-live="polite"></p>
+
+    <footer class="footer">
+      <div class="footer-shortcuts">
+        <span data-i18n-html="footerCapture"><kbd>Alt + Q</kbd> Chụp &amp; Giải</span>
+        <span data-i18n-html="footerToggle"><kbd>Alt + X</kbd> Bật/tắt</span>
+      </div>
+    </footer>
+  </main>
+
+  <script src="i18n.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

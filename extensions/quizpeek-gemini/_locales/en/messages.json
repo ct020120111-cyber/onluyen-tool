@@ -1,0 +1,14 @@
+{
+  "extName": {
+    "message": "QuizPeek Gemini Web"
+  },
+  "extDescription": {
+    "message": "Capture visible tabs for instant study answers using your logged-in Gemini Web (gemini.google.com) session — free and unlimited."
+  },
+  "cmdCapture": {
+    "message": "Capture and answer via Gemini Web"
+  },
+  "cmdToggleExt": {
+    "message": "Enable or disable QuizPeek Gemini Web"
+  }
+}
