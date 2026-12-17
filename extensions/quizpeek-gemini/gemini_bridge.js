@@ -8,6 +8,70 @@
     return String(el?.innerText || el?.textContent || "").trim();
   }
 
+  function cleanMathToPlain(tex) {
+    return String(tex || "")
+      .replace(/\\Delta/g, "Δ")
+      .replace(/\\alpha/g, "α")
+      .replace(/\\beta/g, "β")
+      .replace(/\\gamma/g, "γ")
+      .replace(/\\pi/g, "π")
+      .replace(/\\infty/g, "∞")
+      .replace(/\\le(?:q)?/g, "≤")
+      .replace(/\\ge(?:q)?/g, "≥")
+      .replace(/\\ne(?:q)?/g, "≠")
+      .replace(/\\approx/g, "≈")
+      .replace(/\\cdot/g, "·")
+      .replace(/\\times/g, "×")
+      .replace(/\\div/g, "÷")
+      .replace(/\\pm/g, "±")
+      .replace(/\\in\b/g, "∈")
+      .replace(/\\cup/g, "∪")
+      .replace(/\\cap/g, "∩")
+      .replace(/\\to|\\rightarrow/g, "→")
+      .replace(/\\Rightarrow/g, "⇒")
+      .replace(/\\Leftrightarrow/g, "⇔")
+      .replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)")
+      .replace(/\\sqrt\{([^{}]+)\}/g, "√($1)")
+      .replace(/\\left|\\right|\\text\{([^{}]+)\}|\\mathrm\{([^{}]+)\}/g, "$1$2")
+      .replace(/[{}]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function extractCleanNodeText(node) {
+    if (!node) return "";
+    let clone = null;
+    try {
+      clone = node.cloneNode(true);
+      // 1. Replace KaTeX blocks (which split every symbol vertically in innerText) with clean inline text
+      for (const k of clone.querySelectorAll(".katex, math-inline, math-block")) {
+        const ann = k.querySelector('annotation[encoding="application/x-tex"]');
+        const tex = ann ? cleanMathToPlain(ann.textContent || "") : "";
+        const replacement =
+          tex || (k.querySelector(".katex-mathml")?.textContent || k.textContent || "").replace(/\s+/g, " ").trim();
+        k.replaceWith(document.createTextNode(replacement));
+      }
+      // 2. Remove duplicate/hidden accessibility mathml spans & stray katex-html visual fragments
+      for (const m of clone.querySelectorAll(".katex-mathml, .katex-html, .cdk-visually-hidden")) {
+        m.remove();
+      }
+      // 3. Preserve line breaks for <br> and block elements on detached clone
+      for (const br of clone.querySelectorAll("br")) {
+        br.replaceWith(document.createTextNode("\n"));
+      }
+      for (const blk of clone.querySelectorAll("p, li, div, h1, h2, h3, h4, h5, h6, pre, blockquote")) {
+        blk.appendChild(document.createTextNode("\n"));
+      }
+      return String(clone.textContent || "")
+        .replace(/\r/g, "")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    } catch {
+      return textOf(node);
+    }
+  }
+
   function findComposer() {
     const sels = [
       'rich-textarea div.ql-editor[contenteditable="true"]',
@@ -270,7 +334,29 @@
     return false;
   }
 
-  function insertPrompt(composer, promptText) {
+  async function insertPromptReliable(composer, promptText) {
+    const hasPrompt = (el) => {
+      const txt = textOf(el);
+      return Boolean(txt.includes("TYPE:") && txt.includes("ANSWER:"));
+    };
+
+    const fireSyncEvents = (el) => {
+      try {
+        el.dispatchEvent(
+          new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: promptText })
+        );
+      } catch {}
+      try {
+        el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: promptText }));
+      } catch {
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: " ", code: "Space", keyCode: 32 }));
+      el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, key: " ", code: "Space", keyCode: 32 }));
+    };
+
+    // 1. Try execCommand('insertText') and verify DOM actually contains prompt
     composer.focus();
     try {
       const sel = window.getSelection();
@@ -278,21 +364,50 @@
       range.selectNodeContents(composer);
       sel.removeAllRanges();
       sel.addRange(range);
-      if (document.execCommand("insertText", false, promptText)) {
-        composer.dispatchEvent(new InputEvent("input", { bubbles: true, data: promptText }));
-        return true;
-      }
+      document.execCommand("delete", false);
+      document.execCommand("insertText", false, promptText);
+      fireSyncEvents(composer);
+      await sleep(160);
+      if (hasPrompt(composer)) return true;
     } catch {}
 
+    // 2. Try ClipboardEvent('paste') with text/plain (handled by Quill even in background tabs)
+    composer.focus();
+    try {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", promptText);
+      composer.dispatchEvent(
+        new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt })
+      );
+      await sleep(180);
+      if (hasPrompt(composer)) return true;
+    } catch {}
+
+    // 3. Direct Quill/Angular DOM <p> lines + input/keyup sync events (guaranteed in inactive tabs)
     if (composer.tagName === "TEXTAREA") {
       composer.value = promptText;
-      composer.dispatchEvent(new Event("input", { bubbles: true }));
-      return true;
+      fireSyncEvents(composer);
+      await sleep(180);
+      return hasPrompt(composer);
     }
 
-    composer.textContent = promptText;
-    composer.dispatchEvent(new InputEvent("input", { bubbles: true, data: promptText }));
-    return true;
+    while (composer.firstChild) {
+      composer.removeChild(composer.firstChild);
+    }
+    for (const line of promptText.split("\n")) {
+      const p = document.createElement("p");
+      if (line) {
+        p.textContent = line;
+      } else {
+        p.appendChild(document.createElement("br"));
+      }
+      composer.appendChild(p);
+    }
+    composer.classList.remove("ql-blank");
+    composer.focus();
+    fireSyncEvents(composer);
+    await sleep(360);
+    return hasPrompt(composer);
   }
 
   function findSendButton() {
@@ -322,7 +437,7 @@
         'model-response, .model-response-text, message-content, [data-test-id="model-response"]'
       ),
     ];
-    const texts = nodes.map(textOf).filter(Boolean);
+    const texts = nodes.map(extractCleanNodeText).filter(Boolean);
     const stopBtn = [...document.querySelectorAll("button")].some((b) => {
       if (b.offsetParent === null) return false;
       const lbl = ((b.getAttribute("aria-label") || "") + " " + textOf(b)).toLowerCase();
@@ -420,7 +535,7 @@
     }
 
     let answer = clean;
-    const ansMatch = clean.match(/\bANSWER\s*:\s*([\s\S]+)$/i);
+    const ansMatch = clean.match(/ANSWER\s*:\s*([\s\S]+)$/i);
     if (ansMatch) {
       answer = ansMatch[1].trim();
     } else {
@@ -437,12 +552,20 @@
       };
     }
 
-    // Strip any option text after A/B/C/D for MCQ
-    if (detectedType === "mcq" || (!detectedType && /^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[\s.:)\-]|$)/i.test(answer))) {
-      const mSingle = answer.match(
-        /^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[\s.:)\-].*)?$/is
-      );
-      const mMulti = answer.match(/^([A-D](?:\s*,\s*[A-D])+)$/i);
+    const firstLine = (answer.split("\n")[0] || "").trim();
+
+    // Extract single MCQ letter even if Gemini unexpectedly wrote explanation paragraphs
+    const mcqMatch =
+      answer.match(/^(?:đáp\s*án(?:\s*đúng)?(?:\s*là)?\s*[:\-]?\s*)?\(?([A-D])\)?(?:[.\s)\-]|$)/i) ||
+      answer.match(/(?:đáp\s*án\s*(?:đúng|chính\s*xác)\s*(?:là)?\s*[:\-]?\s*)\(?([A-D])\b\)?/i) ||
+      answer.match(/(?:vì\s*vậy|do\s*đó|suy\s*ra|chọn|kết\s*luận)[^A-D\n]{0,40}\b([A-D])\b[.)]?/i) ||
+      firstLine.match(/^\(?([A-D])\)?[.):]?$/i);
+
+    if (
+      detectedType === "mcq" ||
+      (!detectedType && mcqMatch && requestedType !== "essay" && requestedType !== "fill")
+    ) {
+      const mMulti = firstLine.match(/^([A-D](?:\s*,\s*[A-D])+)$/i);
       if (mMulti) {
         return {
           answer: mMulti[1].toUpperCase().replace(/\s+/g, ""),
@@ -450,14 +573,19 @@
           autoCopy: false,
         };
       }
-      if (mSingle && answer.length <= 160 && !answer.includes("\n")) {
+      if (mcqMatch) {
         return {
-          answer: mSingle[1].toUpperCase(),
+          answer: mcqMatch[1].toUpperCase(),
           questionType: "mcq",
           autoCopy: false,
         };
       }
     }
+
+    // Remove trailing chatbot conversational questions on essays/fills
+    answer = answer
+      .replace(/\n*(?:Bạn có muốn[^\n]*|Hãy cho mình biết[^\n]*|Would you like[^\n]*)\s*$/i, "")
+      .trim();
 
     if (!detectedType || detectedType === "tf") {
       if (answer.length <= 40 && !answer.includes("\n")) {
@@ -477,6 +605,9 @@
   let isSolving = false;
 
   async function triggerNewChat() {
+    if (getResponsesSnapshot().count === 0) {
+      return;
+    }
     const btn = document.querySelector(
       'a[href="/app"], button[aria-label*="New chat" i], button[aria-label*="Cuộc trò chuyện mới" i]'
     );
@@ -509,13 +640,15 @@
 
       if (newChat) {
         await triggerNewChat();
+        await waitForComposer(5000);
       }
 
-      const composer = findComposer();
+      let composer = findComposer();
       if (!composer) {
         return { ok: false, error: lang === "en" ? "Gemini input box not found." : "Không tìm thấy ô nhập Gemini." };
       }
 
+      // Attach screenshot FIRST so async paste/drop settles completely before inserting prompt
       const attached = await attachScreenshotToGemini(composer, imageDataUrl);
       if (!attached) {
         return {
@@ -527,9 +660,20 @@
         };
       }
 
-      const before = getResponsesSnapshot();
+      composer = findComposer() || composer;
       const prompt = buildPrompt({ mode, questionType, lang });
-      insertPrompt(composer, prompt);
+      const promptOk = await insertPromptReliable(composer, prompt);
+      if (!promptOk) {
+        return {
+          ok: false,
+          error:
+            lang === "en"
+              ? "Failed to write prompt into Gemini input box."
+              : "Không ghi được câu lệnh vào ô nhập Gemini Web.",
+        };
+      }
+
+      const before = getResponsesSnapshot();
 
       // Wait up to 4.5s for Send button to finish thumbnail upload and activate
       let sendBtn = null;

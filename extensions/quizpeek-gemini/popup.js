@@ -265,7 +265,7 @@ async function init() {
     questionType: "auto",
     quizPeekTheme: "dark",
     quizPeekPrivacyConsent: false,
-    newChatOnSolve: false,
+    newChatOnSolve: true,
     lastResult: null,
   });
 

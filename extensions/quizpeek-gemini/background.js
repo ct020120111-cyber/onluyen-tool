@@ -8,14 +8,14 @@ chrome.runtime.onInstalled.addListener(async () => {
     enabled: true,
     answerMode: "fast",
     questionType: "auto",
-    newChatOnSolve: false,
+    newChatOnSolve: true,
   });
 
   await chrome.storage.local.set({
     enabled: typeof data.enabled === "boolean" ? data.enabled : true,
     answerMode: data.answerMode === "accurate" ? "accurate" : "fast",
     questionType: sanitizeQuestionType(data.questionType),
-    newChatOnSolve: Boolean(data.newChatOnSolve),
+    newChatOnSolve: typeof data.newChatOnSolve === "boolean" ? data.newChatOnSolve : true,
   });
 });
 
@@ -214,7 +214,7 @@ async function captureAndAnswer(showToast, requestedMode = null, requestedQuesti
     answerMode: "fast",
     questionType: "auto",
     quizPeekPrivacyConsent: false,
-    newChatOnSolve: false,
+    newChatOnSolve: true,
   });
 
   const answerMode =
