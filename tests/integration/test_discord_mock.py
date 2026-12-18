@@ -18,6 +18,7 @@ from onluyen.core.account_worker import AccountRegistry, ThreadSupervisor
 from onluyen.discord import (
     ChannelMessenger,
     DiscordActionExecutor,
+    DiscordAuthNotifier,
     DiscordCommandQueue,
     DiscordGatewayService,
     DiscordRestClient,
@@ -63,10 +64,23 @@ class _FakeDiscordHandler(BaseHTTPRequestHandler):
                 {"id": "100000000000000001", "name": "thông-báo-bot-làm-bài", "type": 0},
                 {"id": "100000000000000002", "name": "đăng-nhập", "type": 0},
                 {"id": "100000000000000003", "name": "user-pass", "type": 0},
+                {"id": "100000000000000099", "name": "mua-key", "type": 0},
                 {"id": "100000000000000004", "name": "key", "type": 0},
+                {"id": "100000000000000005", "name": "tài-khoản", "type": 0},
+                {"id": "100000000000000006", "name": "đăng-xuất", "type": 0},
+                {"id": "100000000000000007", "name": "yêu-cầu-key", "type": 0},
+                {"id": "100000000000000008", "name": "key-đã-kích-hoạt", "type": 0},
+                {"id": "100000000000000009", "name": "chuyển-thiết-bị", "type": 0},
+                {"id": "100000000000000010", "name": "command", "type": 0},
+                {"id": "100000000000000011", "name": "chat-tổng", "type": 0},
             ])
         elif "/messages" in self.path:
-            self._reply(200, list(_FakeDiscordHandler.messages_in_channel))
+            cid = self.path.split("/channels/", 1)[1].split("/", 1)[0] if "/channels/" in self.path else ""
+            msgs = [
+                m for m in _FakeDiscordHandler.messages_in_channel
+                if not m.get("channel_id") or m.get("channel_id") == cid
+            ]
+            self._reply(200, msgs)
         else:
             self._reply(200, {})
 
@@ -90,6 +104,7 @@ class _FakeDiscordHandler(BaseHTTPRequestHandler):
             if self.headers.get("Content-Type", "").startswith("application/json"):
                 body = json.loads(raw.decode("utf-8"))
                 body["id"] = mid
+                body["channel_id"] = self.path.split("/channels/", 1)[1].split("/", 1)[0] if "/channels/" in self.path else ""
                 body["author"] = {"id": "123456789012345678", "bot": True}
                 _FakeDiscordHandler.messages_in_channel.insert(0, body)
             self._reply(200, {"id": mid})
@@ -141,18 +156,25 @@ class TestDiscordMockIntegration(unittest.TestCase):
         client = DiscordRestClient(config=cfg, api_base=f"http://127.0.0.1:{self.port}/api/v10")
         state_store = DiscordStateStore(paths=paths)
         messenger = ChannelMessenger(client, state_store)
+        auth_notifier = DiscordAuthNotifier(messenger)
+        auth.set_discord_notifier(auth_notifier.notify)
         sync_worker = DiscordSyncWorker(reg, messenger, config=cfg)
         queue = DiscordCommandQueue(paths=paths)
         executor = DiscordActionExecutor(reg, sup, auth, client, messenger, state_store, sync_worker, queue)
-        return cfg, auth, reg, client, messenger, sync_worker, executor
+        return cfg, auth, reg, client, messenger, auth_notifier, sync_worker, executor
 
     def test_automap_register_upsert_standardize_and_429(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            cfg, auth, reg, client, messenger, sync_worker, executor = self._build_stack(tmp)
-            ok_map, _msg, mapped = auto_map_guild_channels(client, force=True)
+            cfg, auth, reg, client, messenger, _auth_notifier, sync_worker, executor = self._build_stack(tmp)
+            # Simulate stale IDs from an old server; force=False must replace them automatically.
+            cfg.update({"discord_channels": {"key": "999999999999999999", "tiendo": "888888888888888888"}})
+            ok_map, _msg, mapped = auto_map_guild_channels(client, force=False)
             self.assertTrue(ok_map)
             self.assertEqual(mapped.get("tiendo"), "100000000000000001")
             self.assertEqual(mapped.get("danhsach"), "100000000000000003")
+            self.assertEqual(mapped.get("key"), "100000000000000004")
+            self.assertEqual(mapped.get("dangky"), "100000000000000005")
+            self.assertEqual(mapped.get("hotro"), "100000000000000011")
 
             self.assertTrue(register_commands(client, force=True))
             put_paths = [p for m, p, _ in _FakeDiscordHandler.requests_log if m == "PUT"]
@@ -186,7 +208,7 @@ class TestDiscordMockIntegration(unittest.TestCase):
 
     def test_gateway_dispatch_rbac_slash_and_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            _cfg, _auth, _reg, _client, _messenger, _sync, executor = self._build_stack(tmp)
+            _cfg, _auth, _reg, _client, _messenger, _auth_notifier, _sync, executor = self._build_stack(tmp)
             gw = DiscordGatewayService(executor)
 
             # Non-admin user (uid 999, no permissions) rejected cleanly
@@ -236,6 +258,51 @@ class TestDiscordMockIntegration(unittest.TestCase):
             )
             cb_post = [raw for m, p, raw in _FakeDiscordHandler.requests_log if m == "POST" and "/callbacks" not in p and p.endswith("/callback")][-1]
             self.assertIn("55 lệnh", cb_post.decode("utf-8"))
+
+    def test_auth_lifecycle_sends_discord_category_notices(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg, auth, _reg, client, _messenger, auth_notifier, _sync, _executor = self._build_stack(tmp)
+            auto_map_guild_channels(client, force=True)
+            _FakeDiscordHandler.requests_log.clear()
+
+            ok_reg, _m_reg, reg_res = auth.register_user("student9", "Pass1234!", email="s9@example.com")
+            self.assertTrue(ok_reg and reg_res)
+            tok = reg_res["token"]
+
+            ok_req, _m_req, _req_entry = auth.request_license_key(tok)
+            self.assertTrue(ok_req)
+
+            dyn = auth.get_dynamic_key()["key"]
+            ok_act, _m_act, _lic = auth.activate_license_key(tok, dyn)
+            self.assertTrue(ok_act)
+
+            ok_dev, _m_dev, _dev = auth.request_device_change(tok)
+            self.assertTrue(ok_dev)
+
+            auth.logout_user(tok)
+            ok_log, _m_log, _lres = auth.login_user("student9", "Pass1234!")
+            self.assertTrue(ok_log)
+
+            ok_del, _m_del, _dres = auth.admin_delete_license("student9", reason="test cleanup")
+            self.assertTrue(ok_del)
+            auth_notifier.flush(timeout=4.0)
+
+            posted_channels = [
+                p.split("/channels/")[1].split("/")[0]
+                for m, p, _raw in _FakeDiscordHandler.requests_log
+                if m == "POST" and "/channels/" in p and p.endswith("/messages")
+            ]
+            # dangky(5), yeucaukey(7), keydakichhoat(8), chuyenthietbi(9), dangxuat(6), dangnhap(2), key(4)
+            for expected_cid in (
+                "100000000000000005",
+                "100000000000000007",
+                "100000000000000008",
+                "100000000000000009",
+                "100000000000000006",
+                "100000000000000002",
+                "100000000000000004",
+            ):
+                self.assertIn(expected_cid, posted_channels)
 
 
 if __name__ == "__main__":

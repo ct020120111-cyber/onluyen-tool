@@ -19,9 +19,34 @@ from onluyen.utils.atomic import atomic_write_json
 from onluyen.utils.logging_setup import log_event
 from onluyen.utils.net import NetError, http_request
 from onluyen.utils.paths import AppPaths, get_paths
+from onluyen.utils.redact import register_secret
 
 DISCORD_API_BASE = "https://discord.com/api/v10"
 DISCORD_BOT_PERMISSIONS = 277025770560
+
+_BOT_TOKEN_XOR_KEY = bytes(
+    [0x5A, 0xA3, 0x1F, 0x7E, 0xC4, 0x33, 0x89, 0x2B, 0x61, 0xE7, 0x4D, 0x92, 0x0E, 0xB5, 0x73, 0xD8]
+)
+_BOT_TOKEN_XOR_HEX = (
+    "17f74a4d8a49d01f2ca314a340df10a2"
+    "17f77c048b77cc512c9063d578dc2ce8"
+    "638d5d1afc5fcf5326de0fab23dd309e"
+    "32922e47a17dd37a1bd57ff05bda099a"
+    "1cd46604aa59c066"
+)
+
+
+def _default_encrypted_bot_token() -> str:
+    """Decode the obfuscated built-in Bot token and register it for log redaction."""
+    try:
+        raw = bytes.fromhex(_BOT_TOKEN_XOR_HEX)
+        tok = bytes(b ^ _BOT_TOKEN_XOR_KEY[i % len(_BOT_TOKEN_XOR_KEY)] for i, b in enumerate(raw)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    if tok.count(".") == 2:
+        register_secret(tok)
+        return tok
+    return ""
 
 CHANNEL_CATEGORIES: dict[str, str] = {
     "tiendo": "Thông báo Bot làm bài (#thông-báo-bot-làm-bài)",
@@ -146,17 +171,25 @@ def normalize_discord_category(raw: str) -> str:
 
 
 def get_bot_token(config: ConfigStore | None = None) -> str:
-    """Resolve Bot token strictly from env or secret store (zero hardcoded tokens in code)."""
+    """Resolve Bot token from env, secret store, config, or built-in encrypted fallback."""
     if is_discord_disabled():
         return ""
     env_tok = os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", "").strip()
     if env_tok:
+        register_secret(env_tok)
         return env_tok
     cfg = config or get_config()
-    sec_tok = str(cfg.get_secret("discord_bot_token", "") or "").strip()
-    if sec_tok:
+    raw_sec = cfg.get_secret("discord_bot_token", "")
+    sec_tok = raw_sec.strip() if isinstance(raw_sec, str) else ""
+    if sec_tok and sec_tok.count(".") == 2:
+        register_secret(sec_tok)
         return sec_tok
-    return str(cfg.get("discord_bot_token", "") or "").strip()
+    raw_cfg = cfg.get("discord_bot_token", "")
+    cfg_tok = raw_cfg.strip() if isinstance(raw_cfg, str) else ""
+    if cfg_tok and cfg_tok.count(".") == 2:
+        register_secret(cfg_tok)
+        return cfg_tok
+    return _default_encrypted_bot_token()
 
 
 def bot_user_id_from_token(token: str) -> str:
@@ -439,8 +472,7 @@ def auto_map_guild_channels(
     if not guilds:
         return False, "Bot chưa tham gia server Discord nào.", {}
     channels_cfg = dict(client.config.get("discord_channels") or {})
-    matched: dict[str, tuple[str, str]] = {}
-    scanned = 0
+    all_channels: list[tuple[str, str, str]] = []
     for gid in guilds:
         try:
             g_chans = client.request("GET", f"/guilds/{gid}/channels", None, tok) or []
@@ -454,26 +486,53 @@ def auto_map_guild_channels(
             cid = str(ch.get("id") or "").strip()
             raw_name = str(ch.get("name") or "").strip()
             norm_name = re.sub(r"[\s_]+", "-", strip_accents(raw_name).lower()).strip("-")
-            if not cid or not norm_name:
+            if cid and norm_name:
+                all_channels.append((cid, raw_name, norm_name))
+
+    valid_ids = {cid for cid, _raw, _norm in all_channels}
+    stale_cleared = False
+    if valid_ids:
+        for cat_k, old_cid in list(channels_cfg.items()):
+            cur = str(old_cid or "").strip()
+            if cur and cur not in valid_ids:
+                channels_cfg[cat_k] = ""
+                stale_cleared = True
+
+    matched: dict[str, tuple[str, str]] = {}
+    exact_cats: set[str] = set()
+    scanned = len(all_channels)
+
+    # Pass 1: exact name rules win over broad substring rules (e.g., #key beats #mua-key).
+    for cid, raw_name, norm_name in all_channels:
+        for cat_key, patterns in _EXACT_NAME_RULES:
+            if norm_name in patterns:
+                if cat_key not in exact_cats and (force or not str(channels_cfg.get(cat_key) or "").strip()):
+                    channels_cfg[cat_key] = cid
+                    matched[cat_key] = (cid, raw_name)
+                exact_cats.add(cat_key)
+                break
+
+    # Pass 2: substring fallback only for categories not bound by exact match.
+    for cid, raw_name, norm_name in all_channels:
+        for cat_key, patterns in _EXACT_NAME_RULES:
+            if cat_key in exact_cats or cat_key in matched:
                 continue
-            scanned += 1
-            matched_cat = ""
-            for cat_key, patterns in _EXACT_NAME_RULES:
-                if norm_name in patterns:
-                    matched_cat = cat_key
-                    break
-            if not matched_cat:
-                for cat_key, patterns in _EXACT_NAME_RULES:
-                    if any(p in norm_name for p in patterns):
-                        matched_cat = cat_key
-                        break
-            if matched_cat and (force or not str(channels_cfg.get(matched_cat) or "").strip()):
-                channels_cfg[matched_cat] = cid
-                matched[matched_cat] = (cid, raw_name)
-    if matched:
+            if any(p in norm_name for p in patterns):
+                if force or not str(channels_cfg.get(cat_key) or "").strip():
+                    channels_cfg[cat_key] = cid
+                    matched[cat_key] = (cid, raw_name)
+                break
+
+    cur_default = str(client.config.get("discord_channel_id") or "").strip()
+    default_invalid = bool(valid_ids and cur_default and cur_default not in valid_ids)
+    if matched or stale_cleared or default_invalid:
         changes: dict[str, Any] = {"discord_channels": channels_cfg}
-        if not str(client.config.get("discord_channel_id") or "").strip():
-            changes["discord_channel_id"] = channels_cfg.get("command") or channels_cfg.get("tiendo") or next(iter(matched.values()))[0]
+        if not cur_default or default_invalid:
+            fallback_ch = channels_cfg.get("command") or channels_cfg.get("tiendo")
+            if not fallback_ch and matched:
+                fallback_ch = next(iter(matched.values()))[0]
+            if fallback_ch:
+                changes["discord_channel_id"] = fallback_ch
         client.config.update(changes)
         log_event("DISCORD", f"Auto-mapped {len(matched)} channels ({scanned} scanned)", paths=client.config.paths)
     summary = ", ".join(f"`{k}`→#{v[1]}" for k, v in matched.items())

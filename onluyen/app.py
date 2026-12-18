@@ -19,6 +19,7 @@ from onluyen.core.browser import is_browser_automation_supported
 from onluyen.discord import (
     ChannelMessenger,
     DiscordActionExecutor,
+    DiscordAuthNotifier,
     DiscordCommandQueue,
     DiscordGatewayService,
     DiscordRestClient,
@@ -53,6 +54,8 @@ def build_app_context(
     discord_state_store = DiscordStateStore(paths=resolved_paths)
     discord_client = DiscordRestClient(config=config)
     discord_messenger = ChannelMessenger(client=discord_client, state_store=discord_state_store)
+    discord_auth_notifier = DiscordAuthNotifier(messenger=discord_messenger)
+    auth_service.set_discord_notifier(discord_auth_notifier.notify)
 
     holder: dict[str, AppContext] = {}
 
@@ -108,6 +111,7 @@ def build_app_context(
     )
     holder["ctx"] = ctx
     ctx._snapshot_loop = snapshot_loop  # type: ignore[attr-defined]
+    ctx._discord_auth_notifier = discord_auth_notifier  # type: ignore[attr-defined]
     return ctx
 
 

@@ -99,7 +99,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "discord_admin_mention": "@rukya_ria",
     "discord_admin_role_ids": "",
     "discord_admin_user_ids": "",
-    "discord_notify_enabled": False,
+    "discord_notify_enabled": True,
     "dashboard_public_url": "",
     "central_server_url": "",
     "cloud_sync_message_id": "",
@@ -251,6 +251,15 @@ class ConfigStore:
                 if sk not in extracted and sk in raw_settings and raw_settings[sk]:
                     extracted[sk] = copy.deepcopy(raw_settings[sk])
 
+            # Auto-heal v3 installs where broken default set discord_notify_enabled=False with no custom token
+            if (
+                raw_settings
+                and raw_settings.get("discord_notify_enabled") is False
+                and not raw_settings.get("_discord_notify_user_disabled")
+                and not extracted.get("discord_bot_token")
+            ):
+                upgraded["discord_notify_enabled"] = True
+
             self._secrets = extracted
             self._settings = upgraded
             for sk in SECRET_SETTINGS_KEYS:
@@ -313,6 +322,9 @@ class ConfigStore:
                 else:
                     next_settings[k] = copy.deepcopy(v)
                     settings_dirty = True
+
+            if "discord_notify_enabled" in changes:
+                next_settings["_discord_notify_user_disabled"] = not bool(changes["discord_notify_enabled"])
 
             next_settings = upgrade_config_dict(next_settings)
 

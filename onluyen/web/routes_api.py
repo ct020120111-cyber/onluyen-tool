@@ -28,7 +28,7 @@ from onluyen.discord.channels import CHANNEL_CATEGORIES, get_bot_token, resolve_
 from onluyen.export.xlsx import build_accounts_snapshot_xlsx
 from onluyen.utils.atomic import atomic_write_text
 from onluyen.utils.logging_setup import log_event
-from onluyen.utils.net import local_ipv4_addresses
+from onluyen.utils.net import NetError, local_ipv4_addresses
 from onluyen.web.security import (
     client_context,
     client_rate_key,
@@ -438,10 +438,17 @@ def _handle_auth_and_support_post(handler: Any, ctx: Any, path_only: str, payloa
                         }
                     ],
                 }
-                status, _ = ctx.discord_client.request("POST", f"/channels/{ch_id}/messages", embed, bot_token=tok)
-                sent_discord = 200 <= int(status) < 300
-                if not sent_discord:
-                    send_err = f"HTTP_{status}"
+                try:
+                    resp = ctx.discord_client.request("POST", f"/channels/{ch_id}/messages", embed, bot_token=tok)
+                    sent_discord = isinstance(resp, dict) and bool(resp)
+                    if not sent_discord:
+                        send_err = "NO_RESPONSE"
+                except NetError as exc:
+                    sent_discord = False
+                    send_err = f"HTTP_{exc.status or 0}" if exc.status else "NET_ERROR"
+                except (OSError, ValueError) as exc:
+                    sent_discord = False
+                    send_err = type(exc).__name__
         if ctx.discord_state_store is not None:
             st = ctx.discord_state_store.load()
             tickets = st.setdefault("support_tickets", [])

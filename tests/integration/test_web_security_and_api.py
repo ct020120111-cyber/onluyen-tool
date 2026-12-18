@@ -212,3 +212,23 @@ def test_sse_events_and_public_token_isolation(web_env):
         assert isinstance(payload.get("accounts"), list)
     finally:
         conn.close()
+
+
+def test_support_endpoint_with_discord_client_dict_response(web_env, monkeypatch: pytest.MonkeyPatch):
+    srv, ctx = web_env
+    monkeypatch.delenv("ONLUYEN_DISABLE_DISCORD", raising=False)
+    ctx.config.update({"discord_channels": {"hotro": "100000000000000011"}})
+    monkeypatch.setattr(ctx.discord_client, "token", lambda: "fake.bot.token")
+    calls: list[tuple[str, str]] = []
+
+    def _fake_request(method: str, path: str, payload=None, bot_token: str = "", timeout: float = 12.0):
+        calls.append((method, path))
+        return {"id": "msg_support_1"}
+
+    monkeypatch.setattr(ctx.discord_client, "request", _fake_request)
+    code, _, raw = _http(srv.port, "POST", "/api/support", {"username": "tester", "message": "Help test message"})
+    assert code == 200
+    body = json.loads(raw)
+    assert body["ok"] is True
+    assert "Discord" in body["message"]
+    assert calls == [("POST", "/channels/100000000000000011/messages")]

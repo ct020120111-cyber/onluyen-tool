@@ -250,8 +250,8 @@ class DiscordGatewayService:
             self._handle_interaction(data, token)
 
     def _on_ready_sync(self, token: str) -> None:
-        register_commands(self.client, token)
         auto_map_guild_channels(self.client, token, force=False)
+        register_commands(self.client, token)
 
     def _handle_message(self, d: dict[str, Any], token: str) -> None:
         author = d.get("author") or {}

@@ -1,5 +1,6 @@
 """Discord Bot package: 55 slash commands, prefix parser, 1-message upsert, gateway, and Excel snapshots."""
 
+from .auth_notices import DiscordAuthNotifier
 from .channels import (
     CHANNEL_CATEGORIES,
     ChannelMessenger,
@@ -32,6 +33,7 @@ __all__ = [
     "COMMAND_MAP",
     "ChannelMessenger",
     "DiscordActionExecutor",
+    "DiscordAuthNotifier",
     "DiscordCommandQueue",
     "DiscordGatewayService",
     "DiscordRestClient",

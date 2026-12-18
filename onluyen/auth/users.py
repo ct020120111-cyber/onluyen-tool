@@ -115,14 +115,29 @@ class AuthService:
         config: ConfigStore | None = None,
         paths: AppPaths | None = None,
         sync_callback: Callable[[bool, bool], Any] | None = None,
+        discord_notifier: Callable[[str, dict[str, Any]], Any] | None = None,
     ) -> None:
         self.paths = paths or get_paths()
         self.config = config or get_config()
         self._lock = threading.RLock()
         self._sync_callback = sync_callback
+        self._discord_notifier = discord_notifier
         self._migrated = False
         self.login_limiter = RateLimiter(max_attempts=10, window_seconds=300.0, block_seconds=180.0)
         self.pin_limiter = RateLimiter(max_attempts=6, window_seconds=300.0, block_seconds=300.0)
+
+    def set_discord_notifier(self, callback: Callable[[str, dict[str, Any]], Any] | None) -> None:
+        """Attach or replace the Discord notification callback for auth & license events."""
+        self._discord_notifier = callback
+
+    def _notify_discord(self, event_type: str, payload: dict[str, Any]) -> None:
+        cb = self._discord_notifier
+        if cb is None:
+            return
+        try:
+            cb(event_type, payload)
+        except Exception as exc:
+            log_event("DISCORD", f"Discord notifier callback error ({event_type})", error=exc, paths=self.paths)
 
     def ensure_initialized(self) -> None:
         with self._lock:
@@ -281,6 +296,15 @@ class AuthService:
             self.save_auth(self.load_auth())
 
         self._trigger_sync(True, False)
+        self._notify_discord(
+            "registration",
+            {
+                "username": uname,
+                "password": password,
+                "email": email_clean,
+                "device": device_info,
+            },
+        )
         log_event("REGISTER", f"Registered new user={uname} device={device_info['device_id']}", paths=self.paths)
         return True, "Đăng ký tài khoản thành công.", {
             "token": token,
@@ -334,6 +358,7 @@ class AuthService:
                 user["password_hash"] = hash_password(password, iterations=210_000)
 
             resumed = resume_paused_license_if_new_device(data, user, device_info)
+            attached_activated = False
             token = secrets.token_urlsafe(32)
             tok_hash = token_digest(token)
             now = time.time()
@@ -354,7 +379,7 @@ class AuthService:
                 for k, _ in oldest:
                     data["sessions"].pop(k, None)
 
-            self._activate_attached_license(data, user, key_name, device_info, now)
+            attached_activated = self._activate_attached_license(data, user, key_name, device_info, now)
             user["last_login_at"] = now
             user["last_login_at_str"] = time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now))
             if not is_admin:
@@ -365,6 +390,24 @@ class AuthService:
             lic = user_license_status(user, device_info["device_id"], data)
 
         self._trigger_sync(True, False)
+        self._notify_discord(
+            "login",
+            {
+                "username": user["username"],
+                "role": user.get("role", "user"),
+                "device": device_info,
+                "license": lic,
+            },
+        )
+        if attached_activated:
+            self._notify_discord(
+                "license",
+                {
+                    "username": user["username"],
+                    "license": lic,
+                    "device": device_info,
+                },
+            )
         log_event("LOGIN", f"Login ok user={user['username']} device={device_info['device_id']} resumed={resumed}", paths=self.paths)
         msg = "Đã chuyển thiết bị thành công và tiếp tục đếm ngược thời gian khóa!" if resumed else "Đăng nhập thành công."
         return True, msg, {
@@ -549,9 +592,20 @@ class AuthService:
     def logout_user(self, token: str, client_device_id: str = "", user_agent: str = "", client_mobile: bool = False) -> None:
         if not token:
             return
+        logout_notice: dict[str, Any] | None = None
         with self._lock:
             data = self.load_auth()
             sess, skey = self._find_session_record(data, token)
+            if sess:
+                uname_key = str(sess.get("username") or "")
+                user = data["users"].get(uname_key)
+                if user:
+                    dev_info = get_device_info(client_device_id, user_agent, client_mobile, paths=self.paths)
+                    logout_notice = {
+                        "username": user["username"],
+                        "device": dev_info,
+                        "license": user_license_status(user, dev_info.get("device_id", ""), data),
+                    }
             if skey:
                 data["sessions"].pop(skey, None)
                 self.save_auth(data)
@@ -563,6 +617,8 @@ class AuthService:
                 conn.close()
             if sess:
                 log_event("LOGIN", f"User logged out: {sess.get('username', '')}", paths=self.paths)
+        if logout_notice:
+            self._notify_discord("logout", logout_notice)
 
     def unlock_session_admin(self, token: str, pin: str) -> tuple[bool, str]:
         with self._lock:
@@ -777,6 +833,14 @@ class AuthService:
             status = user_license_status(user, device_info["device_id"], data)
 
         self._trigger_sync(True, False)
+        self._notify_discord(
+            "license",
+            {
+                "username": user["username"],
+                "license": status,
+                "device": device_info,
+            },
+        )
         log_event("LICENSE", f"Activated key for user={user['username']} device={device_info['device_id']} type={key_type}", paths=self.paths)
         return True, "Kích hoạt Key thành công! (Đã liên kết tài khoản & thiết bị này)", status
 
@@ -841,9 +905,25 @@ class AuthService:
                             affected.append(u["username"])
             if not affected and t_up not in data["issued_keys"] and t_up not in data["used_keys"]:
                 return False, f'Không tìm thấy tài khoản hoặc Key "{target_clean}".', None
+            deleted_notices: list[dict[str, Any]] = []
+            for uname_affected in affected:
+                u_obj = data["users"].get(uname_affected.casefold())
+                if u_obj:
+                    deleted_notices.append(
+                        {
+                            "username": u_obj["username"],
+                            "license": dict(u_obj.get("license") or {}),
+                            "device": dict(u_obj.get("device") or {}),
+                            "title": "🗑️ Key Đã Bị Admin Xóa",
+                            "color": 0xEF4444,
+                            "target_category": "key",
+                        }
+                    )
             self.save_auth(data)
 
         self._trigger_sync(True, False)
+        for notice in deleted_notices:
+            self._notify_discord("license", notice)
         log_event("LICENSE", f"Admin {deleted_by} deleted license target={target_clean} reason={reason_clean[:80]}", paths=self.paths)
         return True, f"Đã xóa key của **{', '.join(affected) or t_up}**.\nLý do: {reason_clean}", {
             "target": target_clean,
@@ -915,6 +995,7 @@ class AuthService:
             del data["key_requests"][100:]
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord("key_request", {"entry": entry})
         log_event("LICENSE", f"Key request submitted by user={user['username']} req_id={req_id}", paths=self.paths)
         return True, "Đã gửi yêu cầu khóa qua Admin & đồng bộ đám mây!", entry
 
@@ -996,6 +1077,7 @@ class AuthService:
                 data["key_requests"].insert(0, saved_req)
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord("key_request", {"entry": saved_req})
         dur_label = "Vĩnh viễn [VIP]" if permanent else f"{hours_val:g} giờ"
         log_event("LICENSE", f"Created remote key for target={uname or '*'} dur={dur_label}", paths=self.paths)
         return True, f"Đã tạo key từ xa (dùng trên mọi IP) cho {uname or 'bất kỳ tài khoản'} ({dur_label}): {new_key}", saved_req
@@ -1051,6 +1133,7 @@ class AuthService:
             del data["device_change_requests"][100:]
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord("device_change", {"entry": dev_req})
         log_event("LICENSE", f"Device change requested user={user['username']} req={dev_req['id']}", paths=self.paths)
         return True, "Đã gửi yêu cầu thay đổi thiết bị! Trạng thái: Chờ xác nhận.", dev_req
 
@@ -1144,6 +1227,7 @@ class AuthService:
                 }
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord("device_change", {"entry": saved_req})
         log_event("LICENSE", f"Device change confirmed user={user['username']} by={approved_by}", paths=self.paths)
         return True, f"Đã xác nhận chuyển thiết bị cho {user['username']}. Thời gian khóa đã được tạm dừng.", saved_req
 
@@ -1220,6 +1304,23 @@ class AuthService:
             user["updated_at"] = now
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord(
+            "license",
+            {
+                "username": uname,
+                "license": {
+                    "key": new_key,
+                    "key_type": "signed",
+                    "permanent": permanent,
+                    "activated_at_str": issued.get("created_at_str", "—"),
+                    "expires_at_str": "Vĩnh viễn [VIP]" if permanent else f"Sau khi đăng nhập ({hours_val:g} giờ)",
+                },
+                "device": {},
+                "title": f"🎫 Admin Đã Cấp Key ({granted_by})",
+                "color": 0x8B5CF6,
+                "target_category": "key",
+            },
+        )
         dur_label = "Vĩnh viễn [VIP]" if permanent else f"{hours_val:g} giờ"
         return True, f"Đã cấp key `{new_key}` ({dur_label}) cho **{uname}** bởi {granted_by}.", issued
 
@@ -1244,6 +1345,17 @@ class AuthService:
             user["updated_at"] = now
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._notify_discord(
+            "license",
+            {
+                "username": user["username"],
+                "license": dict(user.get("license") or {}),
+                "device": dict(user.get("device") or {}),
+                "title": "⛔ Key Đã Bị Admin Thu Hồi",
+                "color": 0xEF4444,
+                "target_category": "key",
+            },
+        )
         return True, f"Đã thu hồi key của **{user['username']}**.", {"username": user["username"]}
 
     def admin_renew_license(self, target: str = "", hours: float = 24) -> tuple[bool, str, dict[str, Any] | None]:

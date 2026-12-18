@@ -93,8 +93,26 @@ class TestDiscordUnits(unittest.TestCase):
 
             # Verify no embedded token anywhere in onluyen/ source and disable flag works
             cfg = ConfigStore(paths=paths)
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ONLUYEN_DISABLE_DISCORD", None)
+                os.environ.pop("ONLUYEN_DISCORD_BOT_TOKEN", None)
+                tok = get_bot_token(cfg)
+                self.assertEqual(tok.count("."), 2)
+                self.assertGreater(len(tok), 40)
             with patch.dict(os.environ, {"ONLUYEN_DISABLE_DISCORD": "1", "ONLUYEN_DISCORD_BOT_TOKEN": "MTIz.abc.xyz"}):
                 self.assertEqual(get_bot_token(cfg), "")
+
+            # Auto-heal broken v3 default discord_notify_enabled=False when no user-disabled flag exists
+            cfg.paths.dashboard_settings_file.write_text(
+                '{"schema_version": 2, "discord_notify_enabled": false}', encoding="utf-8"
+            )
+            healed = ConfigStore(paths=paths)
+            self.assertTrue(healed.get("discord_notify_enabled"))
+
+            # Explicit user disable stays disabled across reload
+            healed.update({"discord_notify_enabled": False})
+            reloaded = ConfigStore(paths=paths)
+            self.assertFalse(reloaded.get("discord_notify_enabled"))
 
             discord_dir = Path(__file__).resolve().parents[2] / "onluyen" / "discord"
             for py_file in discord_dir.glob("*.py"):
