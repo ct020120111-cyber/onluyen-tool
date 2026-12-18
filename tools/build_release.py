@@ -32,7 +32,7 @@ INCLUDE_ROOT_FILES = (
 
 INCLUDE_DIRS = ("onluyen", "extensions", "docs", "tools")
 
-SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".venv", "release", "releases", "data", "logs", "backups"}
+SKIP_PARTS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".git", ".venv", "release", "releases", "data", "logs", "backups", "build", ".gradle", ".kotlin", ".cxx"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".tmp", ".db", ".sqlite"}
 FORBIDDEN_PREFIXES = ("data/", "tests/", "legacy/", ".venv/", ".git/", "logs/", "backups/", "release/", "releases/")
 FORBIDDEN_NAMES = {"secrets.json", "onluyen_rukya.db", "tool_users.json", "dashboard_settings.json"}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">QuizPeek Gemini</string>
+    <string name="gemini_login_title">Đăng nhập Gemini Web</string>
+</resources>

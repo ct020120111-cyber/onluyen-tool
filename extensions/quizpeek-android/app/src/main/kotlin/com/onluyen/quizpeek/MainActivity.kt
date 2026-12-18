@@ -1,0 +1,462 @@
+package com.onluyen.quizpeek
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.onluyen.quizpeek.data.QuizPeekPrefs
+import com.onluyen.quizpeek.service.QuizPeekOverlayService
+import com.onluyen.quizpeek.ui.GeminiLoginActivity
+
+class MainActivity : ComponentActivity() {
+  private lateinit var prefs: QuizPeekPrefs
+
+  private var hasOverlayPerm by mutableStateOf(false)
+  private var serviceRunning by mutableStateOf(false)
+  private var geminiLoggedIn by mutableStateOf(false)
+  private var geminiEmail by mutableStateOf("")
+  private var answerMode by mutableStateOf("fast")
+  private var questionType by mutableStateOf("auto")
+  private var newChatOnSolve by mutableStateOf(true)
+  private var lastAnswer by mutableStateOf("")
+  private var lastLabel by mutableStateOf("")
+  private var statusMsg by mutableStateOf("")
+
+  private val notifPermLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) {
+    requestScreenCaptureAndStartBubble()
+  }
+
+  private val overlayPermLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult(),
+  ) {
+    refreshUiState()
+  }
+
+  private val projectionLauncher = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult(),
+  ) { result ->
+    if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+      val svcIntent = Intent(this, QuizPeekOverlayService::class.java).apply {
+        action = QuizPeekOverlayService.ACTION_START
+        putExtra(QuizPeekOverlayService.EXTRA_RESULT_CODE, result.resultCode)
+        putExtra(QuizPeekOverlayService.EXTRA_RESULT_DATA, result.data)
+      }
+      ContextCompat.startForegroundService(this, svcIntent)
+      serviceRunning = true
+      statusMsg = "Đã bật bong bóng nổi! Chuyển sang app/web thi và chạm bong bóng để chụp giải."
+    } else {
+      statusMsg = "Bạn đã hủy cấp quyền chụp màn hình."
+    }
+  }
+
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    prefs = QuizPeekPrefs(this)
+    enableEdgeToEdge()
+    refreshUiState()
+
+    setContent {
+      Surface(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(Color(0xFF090D13))
+          .safeDrawingPadding(),
+        color = Color(0xFF090D13),
+      ) {
+        MainControlScreen()
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    refreshUiState()
+  }
+
+  private fun refreshUiState() {
+    hasOverlayPerm = Settings.canDrawOverlays(this)
+    serviceRunning = QuizPeekOverlayService.isRunning
+    geminiLoggedIn = prefs.geminiLoggedIn
+    geminiEmail = prefs.geminiEmail
+    answerMode = prefs.answerMode
+    questionType = prefs.questionType
+    newChatOnSolve = prefs.newChatOnSolve
+    lastAnswer = prefs.lastAnswer
+    lastLabel = prefs.lastQuestionLabel
+  }
+
+  private fun startBubbleFlow() {
+    if (!Settings.canDrawOverlays(this)) {
+      statusMsg = "Hãy bật quyền 'Hiển thị trên ứng dụng khác' cho QuizPeek rồi quay lại."
+      val intent = Intent(
+        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+        Uri.parse("package:$packageName"),
+      )
+      overlayPermLauncher.launch(intent)
+      return
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+    ) {
+      notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      return
+    }
+    requestScreenCaptureAndStartBubble()
+  }
+
+  private fun requestScreenCaptureAndStartBubble() {
+    val mgr = getSystemService(MediaProjectionManager::class.java)
+    if (mgr == null) {
+      statusMsg = "Thiết bị không hỗ trợ MediaProjection."
+      return
+    }
+    projectionLauncher.launch(mgr.createScreenCaptureIntent())
+  }
+
+  private fun stopBubble() {
+    startService(
+      Intent(this, QuizPeekOverlayService::class.java).apply {
+        action = QuizPeekOverlayService.ACTION_STOP
+      },
+    )
+    serviceRunning = false
+    statusMsg = "Đã tắt bong bóng."
+  }
+
+  @Composable
+  private fun MainControlScreen() {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .padding(16.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      // Header
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(RoundedCornerShape(12.dp))
+              .background(Brush.linearGradient(listOf(Color(0xFF7B61FF), Color(0xFF3D8BFF)))),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text("✦", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+          }
+          Column {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text("QuizPeek", color = Color(0xFFF0F4F8), fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+              Box(
+                modifier = Modifier
+                  .clip(RoundedCornerShape(99.dp))
+                  .background(Color(0x266857F5))
+                  .border(1.dp, Color(0x5C6857F5), RoundedCornerShape(99.dp))
+                  .padding(horizontal = 7.dp, vertical = 2.dp),
+              ) {
+                Text("GEMINI APK", color = Color(0xFF8A7BF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+              }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+              Box(
+                modifier = Modifier
+                  .size(8.dp)
+                  .clip(CircleShape)
+                  .background(if (serviceRunning) Color(0xFF2ECC71) else Color(0xFF76859A)),
+              )
+              Text(
+                text = if (serviceRunning) "Bong bóng đang chạy ngầm" else "Chưa bật bong bóng",
+                color = if (serviceRunning) Color(0xFF2ECC71) else Color(0xFFA2B0C2),
+                fontSize = 12.sp,
+              )
+            }
+          }
+        }
+      }
+
+      // Card 1: Gemini Web Session
+      SectionCard {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("1. Gemini Web ẩn (miễn phí)", color = Color(0xFFF0F4F8), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+              text = if (geminiLoggedIn) {
+                "Đã đăng nhập · ${geminiEmail.ifBlank { "Gemini Session" }}"
+              } else {
+                "Đăng nhập 1 lần qua gemini.google.com để chạy ngầm"
+              },
+              color = if (geminiLoggedIn) Color(0xFF2ECC71) else Color(0xFFA2B0C2),
+              fontSize = 12.sp,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedButton(
+          onClick = { startActivity(Intent(this@MainActivity, GeminiLoginActivity::class.java)) },
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(10.dp),
+        ) {
+          Text(
+            text = if (geminiLoggedIn) "Kiểm tra / Đổi tài khoản Gemini" else "Mở & Đăng nhập Gemini Web",
+            color = Color(0xFFF0F4F8),
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
+      // Card 2: Overlay Permission
+      SectionCard {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("2. Quyền bong bóng nổi", color = Color(0xFFF0F4F8), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text(
+              text = if (hasOverlayPerm) "Đã cấp quyền hiển thị trên ứng dụng khác" else "Cần bật để hiện bong bóng & khung đáp án góc màn hình",
+              color = if (hasOverlayPerm) Color(0xFF2ECC71) else Color(0xFFF59E0B),
+              fontSize = 12.sp,
+            )
+          }
+          if (!hasOverlayPerm) {
+            Button(
+              onClick = {
+                overlayPermLauncher.launch(
+                  Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")),
+                )
+              },
+              shape = RoundedCornerShape(9.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+            ) {
+              Text("Cấp quyền", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+
+      // Card 3: Mode & Question Type
+      SectionCard {
+        Text("CHẾ ĐỘ TRẢ LỜI", color = Color(0xFF76859A), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          SelectPill(
+            modifier = Modifier.weight(1f),
+            label = "⚡ Nhanh",
+            selected = answerMode == "fast",
+          ) {
+            answerMode = "fast"
+            prefs.answerMode = "fast"
+          }
+          SelectPill(
+            modifier = Modifier.weight(1f),
+            label = "🎯 Chính xác",
+            selected = answerMode == "accurate",
+          ) {
+            answerMode = "accurate"
+            prefs.answerMode = "accurate"
+          }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+        Text("LOẠI CÂU HỎI", color = Color(0xFF76859A), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          val types = listOf("auto" to "Tự động", "mcq" to "Trắc nghiệm", "fill" to "Điền", "essay" to "Tự luận")
+          for ((k, title) in types) {
+            SelectPill(
+              modifier = Modifier.weight(1f),
+              label = title,
+              selected = questionType == k,
+            ) {
+              questionType = k
+              prefs.questionType = k
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text("Mở chat mới mỗi lần chụp", color = Color(0xFFA2B0C2), fontSize = 13.sp)
+          Switch(
+            checked = newChatOnSolve,
+            onCheckedChange = {
+              newChatOnSolve = it
+              prefs.newChatOnSolve = it
+            },
+            colors = SwitchDefaults.colors(checkedTrackColor = Color(0xFF6857F5)),
+          )
+        }
+      }
+
+      // Main CTA
+      Button(
+        onClick = { if (serviceRunning) stopBubble() else startBubbleFlow() },
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(52.dp),
+        shape = RoundedCornerShape(14.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = if (serviceRunning) Color(0xFFE74C3C) else Color(0xFF6857F5),
+        ),
+      ) {
+        Text(
+          text = if (serviceRunning) "Tắt bong bóng nổi" else "Bật Bong Bóng Chụp & Giải",
+          color = Color.White,
+          fontSize = 15.sp,
+          fontWeight = FontWeight.ExtraBold,
+        )
+      }
+
+      if (statusMsg.isNotBlank()) {
+        Text(
+          text = statusMsg,
+          color = Color(0xFFC4B5FD),
+          fontSize = 12.5.sp,
+          modifier = Modifier.padding(horizontal = 4.dp),
+        )
+      }
+
+      // Last answer preview
+      SectionCard {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("ĐÁP ÁN GẦN NHẤT", color = Color(0xFF76859A), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+          if (lastLabel.isNotBlank()) {
+            Text(lastLabel, color = Color(0xFFC4B5FD), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+          }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF182030))
+            .clickable(enabled = lastAnswer.isNotBlank()) {
+              val cm = getSystemService(ClipboardManager::class.java)
+              cm?.setPrimaryClip(ClipData.newPlainText("QuizPeek Answer", lastAnswer))
+              statusMsg = "Đã chép đáp án vào bộ nhớ tạm!"
+            }
+            .padding(12.dp),
+        ) {
+          Text(
+            text = lastAnswer.ifBlank { "Chạm vào bong bóng khi đang mở đề thi để chụp màn hình và xem đáp án ở góc." },
+            color = if (lastAnswer.isNotBlank()) Color.White else Color(0xFF76859A),
+            fontSize = if (lastAnswer.isNotBlank() && lastAnswer.length <= 6) 24.sp else 13.5.sp,
+            fontWeight = if (lastAnswer.isNotBlank()) FontWeight.Bold else FontWeight.Normal,
+          )
+        }
+      }
+    }
+  }
+
+  @Composable
+  private fun SectionCard(content: @Composable () -> Unit) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .background(Color(0xFF121824))
+        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+        .padding(13.dp),
+    ) {
+      content()
+    }
+  }
+
+  @Composable
+  private fun SelectPill(
+    modifier: Modifier = Modifier,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+  ) {
+    Box(
+      modifier = modifier
+        .clip(RoundedCornerShape(10.dp))
+        .background(if (selected) Color(0x296857F5) else Color(0xFF182030))
+        .border(1.dp, if (selected) Color(0x666857F5) else Color(0x14FFFFFF), RoundedCornerShape(10.dp))
+        .clickable(onClick = onClick)
+        .padding(vertical = 8.dp, horizontal = 6.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        color = if (selected) Color.White else Color(0xFFA2B0C2),
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+      )
+    }
+  }
+}
