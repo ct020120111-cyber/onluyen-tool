@@ -52,6 +52,8 @@ SECRET_SETTINGS_KEYS = frozenset(
         "discord_accounts_webhook_url",
         "key_sign_secret",
         "widget_pairing_key",
+        "google_oauth_client_id",
+        "google_oauth_client_secret",
     )
 )
 

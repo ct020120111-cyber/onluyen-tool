@@ -107,12 +107,25 @@ def is_remote_client(handler: Any) -> bool:
     return client_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
 
 
+def is_trusted_extension_origin(handler: Any, path_only: str = "") -> bool:
+    """Allow local browser extension calls strictly on loopback auth/widget endpoints."""
+    if is_remote_client(handler) or host_is_external(handler):
+        return False
+    origin = str(handler.headers.get("Origin") or "").strip().lower()
+    if not origin.startswith(("chrome-extension://", "extension://", "moz-extension://")):
+        return False
+    return path_only.startswith(("/api/auth/", "/api/license/", "/api/widget/"))
+
+
 def same_origin(handler: Any) -> bool:
     """Enforce Same-Origin checks for browser POST requests from Origin or Referer."""
     host = (handler.headers.get("Host") or "").strip()
     origin = (handler.headers.get("Origin") or "").strip()
     referer = (handler.headers.get("Referer") or "").strip()
     if not origin and not referer:
+        return True
+    path_only = str(getattr(handler, "path", "") or "").split("?", 1)[0]
+    if is_trusted_extension_origin(handler, path_only):
         return True
     target = origin or referer
     parsed = urllib.parse.urlparse(target)

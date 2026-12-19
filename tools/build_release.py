@@ -39,6 +39,7 @@ FORBIDDEN_NAMES = {"secrets.json", "onluyen_rukya.db", "tool_users.json", "dashb
 SECRET_PATTERNS = (
     re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
     re.compile(r"gsk_[A-Za-z0-9]{16,}"),
+    re.compile(r"GOCSPX-[0-9A-Za-z_-]{16,}"),
 )
 CODE_SECRET_PATTERNS = (re.compile(r"_DISCORD_BOT_TOKEN_" + r"EMBEDDED_B64"),)
 

@@ -158,6 +158,20 @@ button { font: inherit; border: 0; cursor: pointer; color: inherit; }
   background: var(--green-soft); color: var(--green);
 }
 
+.tool-auth-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-bottom: 6px; }
+.tool-auth-fields { display: grid; gap: 5px; margin-bottom: 6px; }
+.tool-input {
+  width: 100%; padding: 6px 9px; border-radius: 8px; font: inherit; font-size: 11.5px;
+  background: var(--surface2); border: 1px solid var(--border); color: var(--text);
+}
+.tool-auth-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.tool-submit-btn { height: 32px; font-weight: 700; background: var(--accent); color: #fff; border-color: transparent; }
+.tool-google-btn { height: 32px; font-size: 11.5px; border-radius: 8px; }
+.tool-user-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tool-user-summary { font-size: 11.5px; color: var(--text-sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-auth-msg { font-size: 11px; color: var(--amber); margin-top: 5px; min-height: 0; }
+.tool-auth-msg:empty { display: none; }
+
 .answer-mode-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; }
 .answer-mode-label { font-size: 10.5px; font-weight: 800; letter-spacing: .06em; color: var(--text-muted); }
 .answer-mode-subtext { font-size: 11px; color: var(--text-muted); }

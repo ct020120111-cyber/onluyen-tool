@@ -6,10 +6,17 @@ import html
 import json
 import mimetypes
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
 from onluyen.ai.filters import clean
+from onluyen.auth.google_oauth import (
+    DEFAULT_REDIRECT_URI,
+    consume_oauth_state,
+    exchange_code_for_profile,
+    store_ext_ticket,
+)
 from onluyen.core.scoring import compute_account_score
 
 _PKG_DIR = Path(__file__).resolve().parent
@@ -155,6 +162,113 @@ def handle_page_or_static_get(handler: Any, ctx: Any, path_only: str, qs: dict[s
         body = render_discord_ping_html(ctx.registry.get(acc_id), mention)
         handler._send(200, body.encode("utf-8"), "text/html; charset=utf-8")
         return True
+
+    if path_only == "/auth/google/callback":
+        from onluyen.web.security import client_context
+
+        err_param = str((qs.get("error") or [""])[0] or "").strip()
+        code_param = str((qs.get("code") or [""])[0] or "").strip()
+        state_param = str((qs.get("state") or [""])[0] or "").strip()
+        state_info = consume_oauth_state(state_param)
+
+        def _render_cb(ok: bool, msg: str, token: str = "", user_obj: dict[str, Any] | None = None, source: str = "web") -> None:
+            payload_json = json.dumps({"ok": ok, "message": msg, "token": token, "user": user_obj, "source": source}, ensure_ascii=False)
+            color = "#10B981" if ok else "#EF4444"
+            title = "Đăng nhập Google thành công" if ok else "Đăng nhập Google thất bại"
+            body = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{_esc(title)}</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#090D13;color:#F0F4F8;font-family:system-ui,sans-serif;padding:20px}}
+.card{{max-width:420px;width:100%;background:#121824;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;text-align:center}}
+h1{{margin:0 0 8px;font-size:19px;color:{color}}}p{{margin:0 0 14px;color:#A2B0C2;font-size:13.5px;line-height:1.5}}
+a,button{{display:inline-block;padding:10px 16px;border-radius:10px;background:#6857F5;color:#fff;text-decoration:none;font-weight:700;border:0;cursor:pointer}}</style></head>
+<body><div class="card"><h1>{_esc(title)}</h1><p>{_esc(msg)}</p><a href="/" id="backBtn">Quay lại OnLuyen Studio</a></div>
+<script>
+(function(){{
+  var res={payload_json};
+  if(res.ok && res.token){{
+    try{{localStorage.setItem('onluyen.dashboard.auth_token',res.token);}}catch(e){{}}
+    try{{if(window.opener && !window.opener.closed){{window.opener.postMessage({{type:'onluyen_google_auth',ok:true,token:res.token,user:res.user}},'*');}}}}catch(e){{}}
+    if(res.source==='extension' || res.source==='widget' || res.source==='quizpeek'){{
+      setTimeout(function(){{window.close();}},1200);
+    }}else{{
+      setTimeout(function(){{window.location.replace('/');}},700);
+    }}
+  }}else if(window.opener && !window.opener.closed){{
+    try{{window.opener.postMessage({{type:'onluyen_google_auth',ok:false,message:res.message}},'*');}}catch(e){{}}
+  }}
+}})();
+</script></body></html>"""
+            handler._send(200 if ok else 400, body.encode("utf-8"), "text/html; charset=utf-8", extra_headers=[("Cache-Control", "no-store")])
+
+        if err_param:
+            _render_cb(False, f"Google từ chối cấp quyền: {err_param}")
+            return True
+        if not code_param or not state_info:
+            _render_cb(False, "Phiên đăng nhập Google không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.")
+            return True
+        try:
+            profile = exchange_code_for_profile(
+                code_param,
+                redirect_uri=str(state_info.get("redirect_uri") or DEFAULT_REDIRECT_URI),
+                config=ctx.config,
+            )
+            dev_id, ua, is_mob = client_context(handler)
+            ok, msg, user = ctx.auth_service.login_with_google(
+                google_sub=str(profile.get("sub") or ""),
+                email=str(profile.get("email") or ""),
+                name=str(profile.get("name") or ""),
+                picture=str(profile.get("picture") or ""),
+                client_device_id=dev_id,
+                user_agent=ua,
+                client_mobile=is_mob,
+            )
+            if not ok or not user:
+                _render_cb(False, msg or "Không thể đăng nhập bằng Google.")
+                return True
+            src = str(state_info.get("source") or "web")
+            tkt = str(state_info.get("ticket") or "")
+            if tkt:
+                store_ext_ticket(tkt, user["token"], user)
+            hdr_cookie = f"onluyen_session={user['token']}; Path=/; Max-Age={30 * 86400}; SameSite=Lax; HttpOnly"
+            payload_json = json.dumps({"ok": True, "message": msg, "token": user["token"], "user": user, "source": src}, ensure_ascii=False)
+            if src in ("extension", "widget", "quizpeek"):
+                note = f"{msg} Tab này sẽ tự đóng — quay lại popup Extension để tiếp tục."
+            elif src == "android":
+                note = f"{msg} Chạm nút bên dưới nếu ứng dụng chưa tự mở lại."
+            else:
+                note = f"{msg} Đang chuyển vào OnLuyen Studio…"
+            btn_href = (
+                f"onluyenstudio://auth?token={urllib.parse.quote(user['token'])}"
+                if src == "android"
+                else "/"
+            )
+            btn_label = "Quay lại ứng dụng OnLuyen Studio" if src == "android" else "Vào OnLuyen Studio"
+            html_doc = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Đăng nhập Google thành công</title>
+<style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#090D13;color:#F0F4F8;font-family:system-ui,sans-serif;padding:20px}}
+.card{{max-width:420px;width:100%;background:#121824;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;text-align:center}}
+h1{{margin:0 0 8px;font-size:19px;color:#10B981}}p{{margin:0 0 14px;color:#A2B0C2;font-size:13.5px;line-height:1.5}}
+a{{display:inline-block;padding:10px 16px;border-radius:10px;background:#6857F5;color:#fff;text-decoration:none;font-weight:700}}</style></head>
+<body><div class="card"><h1>Đăng nhập Google thành công</h1><p>{_esc(note)}</p><a href="{_esc(btn_href)}" id="retBtn">{_esc(btn_label)}</a></div>
+<script>
+(function(){{
+  var res={payload_json};
+  try{{localStorage.setItem('onluyen.dashboard.auth_token',res.token);}}catch(e){{}}
+  try{{if(window.opener && !window.opener.closed){{window.opener.postMessage({{type:'onluyen_google_auth',ok:true,token:res.token,user:res.user}},'*');}}}}catch(e){{}}
+  if(res.source==='extension' || res.source==='widget' || res.source==='quizpeek'){{
+    setTimeout(function(){{window.close();}},1000);
+  }}else if(res.source==='android'){{
+    setTimeout(function(){{window.location.href={json.dumps(btn_href)};}},350);
+  }}else{{
+    setTimeout(function(){{window.location.replace('/');}},600);
+  }}
+}})();
+</script></body></html>"""
+            handler._send(200, html_doc.encode("utf-8"), "text/html; charset=utf-8", extra_headers=[("Cache-Control", "no-store"), ("Set-Cookie", hdr_cookie)])
+            return True
+        except Exception as exc:
+            _render_cb(False, str(exc))
+            return True
 
     if path_only == "/discord/create-key":
         req_id = str((qs.get("req") or [""])[0])

@@ -261,6 +261,118 @@ captureButton.onclick = async () => {
   }
 };
 
+const toolAuthSub = document.getElementById("toolAuthSub");
+const toolAuthBadge = document.getElementById("toolAuthBadge");
+const toolUserBox = document.getElementById("toolUserBox");
+const toolUserSummary = document.getElementById("toolUserSummary");
+const toolLogoutBtn = document.getElementById("toolLogoutBtn");
+const toolGuestBox = document.getElementById("toolGuestBox");
+const toolTabLogin = document.getElementById("toolTabLogin");
+const toolTabRegister = document.getElementById("toolTabRegister");
+const toolUsername = document.getElementById("toolUsername");
+const toolEmail = document.getElementById("toolEmail");
+const toolPassword = document.getElementById("toolPassword");
+const toolSubmitBtn = document.getElementById("toolSubmitBtn");
+const toolGoogleBtn = document.getElementById("toolGoogleBtn");
+const toolAuthMsg = document.getElementById("toolAuthMsg");
+
+let toolAuthMode = "login";
+let toolGooglePollTimer = null;
+
+function setToolAuthMode(mode) {
+  toolAuthMode = mode === "register" ? "register" : "login";
+  const isReg = toolAuthMode === "register";
+  if (toolTabLogin) toolTabLogin.classList.toggle("is-selected", !isReg);
+  if (toolTabRegister) toolTabRegister.classList.toggle("is-selected", isReg);
+  if (toolEmail) toolEmail.hidden = !isReg;
+  if (toolSubmitBtn) toolSubmitBtn.textContent = isReg ? "Đăng ký" : "Đăng nhập";
+  if (toolAuthMsg) toolAuthMsg.textContent = "";
+}
+
+function renderToolAuthUser(user) {
+  const ok = Boolean(user && user.username);
+  if (toolUserBox) toolUserBox.hidden = !ok;
+  if (toolGuestBox) toolGuestBox.hidden = ok;
+  if (toolAuthBadge) toolAuthBadge.textContent = ok ? "Đã đăng nhập" : "Chưa đăng nhập";
+  if (ok) {
+    const prov = user.auth_provider === "google" ? "Google" : "Thường";
+    if (toolUserSummary) {
+      toolUserSummary.textContent = `${user.username}${user.email ? " · " + user.email : ""} (${prov})`;
+    }
+    if (toolAuthSub) toolAuthSub.textContent = "Đã liên kết tài khoản OnLuyen Tool";
+  } else if (toolAuthSub) {
+    toolAuthSub.textContent = "Đăng nhập bằng Google hoặc tài khoản / mật khẩu thường";
+  }
+}
+
+toolTabLogin?.addEventListener("click", () => setToolAuthMode("login"));
+toolTabRegister?.addEventListener("click", () => setToolAuthMode("register"));
+
+toolSubmitBtn?.addEventListener("click", async () => {
+  const username = toolUsername?.value.trim() || "";
+  const password = toolPassword?.value || "";
+  const email = toolEmail?.value.trim() || "";
+  if (toolAuthMsg) toolAuthMsg.textContent = "";
+  if (!username || !password) {
+    if (toolAuthMsg) toolAuthMsg.textContent = "Vui lòng nhập tài khoản và mật khẩu.";
+    return;
+  }
+  toolSubmitBtn.disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: toolAuthMode === "register" ? "TOOL_AUTH_REGISTER" : "TOOL_AUTH_LOGIN",
+      username,
+      password,
+      email,
+    });
+    if (res?.ok) {
+      if (toolPassword) toolPassword.value = "";
+      if (toolAuthMsg) toolAuthMsg.textContent = res.message || "Thành công!";
+      renderToolAuthUser(res.user);
+    } else if (toolAuthMsg) {
+      toolAuthMsg.textContent = res?.error || "Đăng nhập thất bại.";
+    }
+  } finally {
+    toolSubmitBtn.disabled = false;
+  }
+});
+
+toolGoogleBtn?.addEventListener("click", async () => {
+  const ticket = "qp_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  toolGoogleBtn.disabled = true;
+  if (toolAuthMsg) toolAuthMsg.textContent = "Đang mở Google OAuth…";
+  const res = await chrome.runtime.sendMessage({ type: "TOOL_GOOGLE_URL", ticket });
+  if (!res?.ok || !res.url) {
+    toolGoogleBtn.disabled = false;
+    if (toolAuthMsg) toolAuthMsg.textContent = res?.message || "Không mở được đăng nhập Google.";
+    return;
+  }
+  await chrome.tabs.create({ url: res.url });
+  clearInterval(toolGooglePollTimer);
+  let tries = 0;
+  toolGooglePollTimer = setInterval(async () => {
+    tries += 1;
+    if (tries > 90) {
+      clearInterval(toolGooglePollTimer);
+      toolGoogleBtn.disabled = false;
+      return;
+    }
+    const pr = await chrome.runtime.sendMessage({ type: "TOOL_GOOGLE_POLL", ticket });
+    if (pr?.ready) {
+      clearInterval(toolGooglePollTimer);
+      toolGoogleBtn.disabled = false;
+      if (toolAuthMsg) toolAuthMsg.textContent = "Đăng nhập Google thành công!";
+      renderToolAuthUser(pr.user);
+    }
+  }, 1000);
+});
+
+toolLogoutBtn?.addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "TOOL_AUTH_LOGOUT" });
+  renderToolAuthUser(null);
+  if (toolAuthMsg) toolAuthMsg.textContent = "Đã đăng xuất tài khoản OnLuyen.";
+});
+
 async function init() {
   await window.QuizPeekI18n.initLang();
   const data = await chrome.storage.local.get({
@@ -301,6 +413,12 @@ async function init() {
   }
 
   await checkGeminiStatus(true);
+  try {
+    const authRes = await chrome.runtime.sendMessage({ type: "TOOL_AUTH_STATUS" });
+    renderToolAuthUser(authRes?.authenticated ? authRes.user : null);
+  } catch {
+    renderToolAuthUser(null);
+  }
 }
 
 init();

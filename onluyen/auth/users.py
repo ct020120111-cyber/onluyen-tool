@@ -1447,3 +1447,27 @@ class AuthService:
             self.save_auth(data)
         self._trigger_sync(True, False)
         return True, f"Đã đổi mật khẩu cho `{user['username']}`."
+
+    def login_with_google(
+        self,
+        google_sub: str,
+        email: str,
+        name: str = "",
+        picture: str = "",
+        client_device_id: str = "",
+        user_agent: str = "",
+        client_mobile: bool = False,
+    ) -> tuple[bool, str, dict[str, Any] | None]:
+        """Sign in or auto-register a tool user verified by Google OAuth 2.0."""
+        from .google_oauth import perform_google_login
+
+        return perform_google_login(
+            self,
+            google_sub=google_sub,
+            email=email,
+            name=name,
+            picture=picture,
+            client_device_id=client_device_id,
+            user_agent=user_agent,
+            client_mobile=client_mobile,
+        )

@@ -13,6 +13,7 @@ import logging
 import os
 import platform
 import shutil
+import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -178,7 +179,10 @@ class AppPaths:
 
 def build_paths(root: Path | str | None = None, data_dir: Path | str | None = None) -> AppPaths:
     """Construct ``AppPaths`` from explicit paths or environment overrides."""
-    default_root = Path(__file__).resolve().parents[2]
+    if getattr(sys, "frozen", False):
+        default_root = Path(sys.executable).resolve().parent
+    else:
+        default_root = Path(__file__).resolve().parents[2]
     env_home = str(os.environ.get("ONLUYEN_HOME") or "").strip()
     resolved_root = Path(root or env_home or default_root).resolve()
     env_data = str(os.environ.get("ONLUYEN_DATA_DIR") or "").strip()

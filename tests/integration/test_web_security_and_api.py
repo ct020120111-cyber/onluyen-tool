@@ -214,6 +214,54 @@ def test_sse_events_and_public_token_isolation(web_env):
         conn.close()
 
 
+def test_google_oauth_routes_and_extension_origin(web_env, monkeypatch: pytest.MonkeyPatch):
+    srv, _ = web_env
+
+    # 1. Get Google OAuth consent URL with source=widget & ticket
+    c_u, _, raw_u = _http(srv.port, "GET", "/api/auth/google/url?source=widget&ticket=ext_ticket_12345")
+    assert c_u == 200
+    data_u = json.loads(raw_u)
+    assert data_u["ok"] is True
+    assert "state=" in data_u["url"]
+    state = data_u["state"]
+
+    # 2. Simulate Google callback with mocked code exchange
+    import onluyen.auth.google_oauth as goauth
+    import onluyen.web.routes_pages as rpages
+
+    def fake_exchange(code, redirect_uri="", config=None):
+        return {
+            "sub": "google_sub_999",
+            "email": "ext.student@gmail.com",
+            "name": "Ext Student",
+            "picture": "",
+        }
+    monkeypatch.setattr(goauth, "exchange_code_for_profile", fake_exchange)
+    monkeypatch.setattr(rpages, "exchange_code_for_profile", fake_exchange)
+    c_cb, _, raw_cb = _http(srv.port, "GET", f"/auth/google/callback?code=fake_code&state={state}")
+    assert c_cb == 200
+    assert b"ext.student" in raw_cb
+
+    # 3. Extension polls ticket once and receives session token + user
+    c_poll, _, raw_poll = _http(srv.port, "GET", "/api/auth/google/poll?ticket=ext_ticket_12345")
+    assert c_poll == 200
+    poll_data = json.loads(raw_poll)
+    assert poll_data["ready"] is True and poll_data["user"]["username"] == "ext.student"
+
+    c_poll2, _, raw_poll2 = _http(srv.port, "GET", "/api/auth/google/poll?ticket=ext_ticket_12345")
+    assert c_poll2 == 200 and json.loads(raw_poll2)["ready"] is False
+
+    # 4. Extension Origin POST /api/auth/register + /api/auth/login allowed on loopback
+    c_ext, _, raw_ext = _http(
+        srv.port,
+        "POST",
+        "/api/auth/register",
+        {"username": "extplain1", "password": "Password123!"},
+        headers={"Origin": "chrome-extension://abcdefghijklmnop"},
+    )
+    assert c_ext == 200 and json.loads(raw_ext)["ok"] is True
+
+
 def test_support_endpoint_with_discord_client_dict_response(web_env, monkeypatch: pytest.MonkeyPatch):
     srv, ctx = web_env
     monkeypatch.delenv("ONLUYEN_DISABLE_DISCORD", raising=False)

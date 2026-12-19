@@ -20,10 +20,12 @@ function extractPort(apiUrl) {
 }
 
 async function getConfig() {
-  const res = await chrome.storage.local.get({ apiBase: DEFAULT_API, widgetKey: '' });
+  const res = await chrome.storage.local.get({ apiBase: DEFAULT_API, widgetKey: '', authToken: '', authUser: null });
   return {
     apiBase: String(res.apiBase || DEFAULT_API).replace(/\/+$/, ''),
-    widgetKey: String(res.widgetKey || '').trim()
+    widgetKey: String(res.widgetKey || '').trim(),
+    authToken: String(res.authToken || '').trim(),
+    authUser: res.authUser || null
   };
 }
 
@@ -106,6 +108,88 @@ async function submitAccount(id) {
   }
 }
 
+async function handlePasswordAuth(kind, msg) {
+  const cfg = await getConfig();
+  const path = kind === 'authRegister' ? '/api/auth/register' : '/api/auth/login';
+  try {
+    const body = { username: String(msg.username || ''), password: String(msg.password || '') };
+    if (kind === 'authRegister' && msg.email) body.email = String(msg.email || '');
+    const resp = await fetch(cfg.apiBase + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    if (!data || !data.ok) return { ok: false, message: (data && data.message) || 'Xác thực thất bại.' };
+    const tok = data.token || (data.user && data.user.token) || '';
+    const user = data.user || null;
+    await chrome.storage.local.set({ authToken: tok, authUser: user });
+    return { ok: true, message: data.message || 'Thành công.', token: tok, user };
+  } catch (_) {
+    return { ok: false, message: `Không kết nối được OnLuyen Tool (${extractPort(cfg.apiBase)}).` };
+  }
+}
+
+async function handleGoogleUrl(ticket) {
+  const cfg = await getConfig();
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/auth/google/url?source=widget&ticket=${encodeURIComponent(ticket)}`, { cache: 'no-store' });
+    return await resp.json();
+  } catch (_) {
+    return { ok: false, message: `Hãy mở OnLuyen Tool (${extractPort(cfg.apiBase)}) trước khi đăng nhập Google.` };
+  }
+}
+
+async function handleGooglePoll(ticket) {
+  const cfg = await getConfig();
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/auth/google/poll?ticket=${encodeURIComponent(ticket)}`, { cache: 'no-store' });
+    const data = await resp.json();
+    if (data && data.ready && data.token) {
+      await chrome.storage.local.set({ authToken: data.token, authUser: data.user || null });
+    }
+    return data;
+  } catch (_) {
+    return { ok: false, ready: false };
+  }
+}
+
+async function handleAuthStatus() {
+  const cfg = await getConfig();
+  if (!cfg.authToken) return { ok: true, authenticated: false, user: null };
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/auth/me`, {
+      headers: { Authorization: 'Bearer ' + cfg.authToken },
+      cache: 'no-store'
+    });
+    const data = await resp.json();
+    if (data && data.authenticated && data.user) {
+      await chrome.storage.local.set({ authUser: data.user });
+      return { ok: true, authenticated: true, user: data.user };
+    }
+    if (data && data.authenticated === false) {
+      await chrome.storage.local.set({ authToken: '', authUser: null });
+      return { ok: true, authenticated: false, user: null };
+    }
+  } catch (_) {}
+  return { ok: true, authenticated: Boolean(cfg.authToken && cfg.authUser), user: cfg.authUser, offline: true };
+}
+
+async function handleAuthLogout() {
+  const cfg = await getConfig();
+  if (cfg.authToken) {
+    try {
+      await fetch(`${cfg.apiBase}/api/auth/logout`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.authToken },
+        body: '{}'
+      });
+    } catch (_) {}
+  }
+  await chrome.storage.local.set({ authToken: '', authUser: null });
+  return { ok: true };
+}
+
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'ol-widget') return;
   ports.add(port);
@@ -132,6 +216,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === 'submit') {
     submitAccount(msg.id).then(sendResponse).catch(() => sendResponse({ ok: false, message: 'Lỗi gửi lệnh nộp.' }));
+    return true;
+  }
+  if (msg.type === 'authLogin' || msg.type === 'authRegister') {
+    handlePasswordAuth(msg.type, msg).then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'authGoogleUrl') {
+    handleGoogleUrl(msg.ticket).then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'authGooglePoll') {
+    handleGooglePoll(msg.ticket).then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'authStatus') {
+    handleAuthStatus().then(sendResponse);
+    return true;
+  }
+  if (msg.type === 'authLogout') {
+    handleAuthLogout().then(sendResponse);
     return true;
   }
   return false;

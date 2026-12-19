@@ -1,7 +1,110 @@
 const GEMINI_APP_URL = "https://gemini.google.com/app";
+const DEFAULT_TOOL_API = "http://127.0.0.1:8765";
 const MAX_IMAGE_DIMENSION = 1366;
 const JPEG_QUALITY = 0.82;
 const pendingTabs = new Set();
+
+async function getToolAuthConfig() {
+  const res = await chrome.storage.local.get({
+    toolApiBase: DEFAULT_TOOL_API,
+    toolAuthToken: "",
+    toolAuthUser: null,
+  });
+  return {
+    apiBase: String(res.toolApiBase || DEFAULT_TOOL_API).replace(/\/+$/, ""),
+    token: String(res.toolAuthToken || "").trim(),
+    user: res.toolAuthUser || null,
+  };
+}
+
+async function toolPasswordAuth(kind, msg) {
+  const cfg = await getToolAuthConfig();
+  const path = kind === "TOOL_AUTH_REGISTER" ? "/api/auth/register" : "/api/auth/login";
+  try {
+    const body = { username: String(msg.username || ""), password: String(msg.password || "") };
+    if (kind === "TOOL_AUTH_REGISTER" && msg.email) body.email = String(msg.email || "");
+    const resp = await fetch(cfg.apiBase + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await resp.json();
+    if (!data || !data.ok) {
+      return { ok: false, error: (data && data.message) || "Xác thực thất bại." };
+    }
+    const token = data.token || (data.user && data.user.token) || "";
+    const user = data.user || null;
+    await chrome.storage.local.set({ toolAuthToken: token, toolAuthUser: user });
+    return { ok: true, message: data.message || "Đăng nhập thành công!", token, user };
+  } catch {
+    return { ok: false, error: `Không kết nối được OnLuyen Tool (${cfg.apiBase}).` };
+  }
+}
+
+async function toolGoogleUrl(ticket) {
+  const cfg = await getToolAuthConfig();
+  try {
+    const resp = await fetch(
+      `${cfg.apiBase}/api/auth/google/url?source=quizpeek&ticket=${encodeURIComponent(ticket)}`,
+      { cache: "no-store" }
+    );
+    return await resp.json();
+  } catch {
+    return { ok: false, message: `Hãy mở OnLuyen Tool (${cfg.apiBase}) trước khi đăng nhập Google.` };
+  }
+}
+
+async function toolGooglePoll(ticket) {
+  const cfg = await getToolAuthConfig();
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/auth/google/poll?ticket=${encodeURIComponent(ticket)}`, {
+      cache: "no-store",
+    });
+    const data = await resp.json();
+    if (data && data.ready && data.token) {
+      await chrome.storage.local.set({ toolAuthToken: data.token, toolAuthUser: data.user || null });
+    }
+    return data;
+  } catch {
+    return { ok: false, ready: false };
+  }
+}
+
+async function toolAuthStatus() {
+  const cfg = await getToolAuthConfig();
+  if (!cfg.token) return { ok: true, authenticated: false, user: null };
+  try {
+    const resp = await fetch(`${cfg.apiBase}/api/auth/me`, {
+      headers: { Authorization: "Bearer " + cfg.token },
+      cache: "no-store",
+    });
+    const data = await resp.json();
+    if (data && data.authenticated && data.user) {
+      await chrome.storage.local.set({ toolAuthUser: data.user });
+      return { ok: true, authenticated: true, user: data.user };
+    }
+    if (data && data.authenticated === false) {
+      await chrome.storage.local.set({ toolAuthToken: "", toolAuthUser: null });
+      return { ok: true, authenticated: false, user: null };
+    }
+  } catch {}
+  return { ok: true, authenticated: Boolean(cfg.token && cfg.user), user: cfg.user, offline: true };
+}
+
+async function toolAuthLogout() {
+  const cfg = await getToolAuthConfig();
+  if (cfg.token) {
+    try {
+      await fetch(`${cfg.apiBase}/api/auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.token },
+        body: "{}",
+      });
+    } catch {}
+  }
+  await chrome.storage.local.set({ toolAuthToken: "", toolAuthUser: null });
+  return { ok: true };
+}
 
 async function applyMediaBlockPolicy(blockEnabled) {
   const active = blockEnabled !== false;
@@ -98,6 +201,41 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     openOrFocusGeminiTab()
       .then(sendResponse)
       .catch((err) => sendResponse({ ok: false, error: err?.message || "OPEN_ERROR" }));
+    return true;
+  }
+
+  if (message.type === "TOOL_AUTH_LOGIN" || message.type === "TOOL_AUTH_REGISTER") {
+    toolPasswordAuth(message.type, message)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: err?.message || "AUTH_ERROR" }));
+    return true;
+  }
+
+  if (message.type === "TOOL_GOOGLE_URL") {
+    toolGoogleUrl(message.ticket)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, message: err?.message || "GOOGLE_URL_ERROR" }));
+    return true;
+  }
+
+  if (message.type === "TOOL_GOOGLE_POLL") {
+    toolGooglePoll(message.ticket)
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false, ready: false }));
+    return true;
+  }
+
+  if (message.type === "TOOL_AUTH_STATUS") {
+    toolAuthStatus()
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false, authenticated: false, user: null }));
+    return true;
+  }
+
+  if (message.type === "TOOL_AUTH_LOGOUT") {
+    toolAuthLogout()
+      .then(sendResponse)
+      .catch(() => sendResponse({ ok: false }));
     return true;
   }
 

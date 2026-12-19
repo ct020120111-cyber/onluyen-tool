@@ -93,6 +93,9 @@ body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopB
 .astraSubmit:hover:not(:disabled){background:var(--ux-ink);filter:brightness(1.12);transform:translateY(-1px)}
 .astraSubmit::after{content:"";position:absolute;inset:0 auto 0 -65%;width:36%;transform:skewX(-20deg);background:linear-gradient(90deg,transparent,rgba(255,255,255,.24),transparent);transition:left .65s var(--ux-ease);pointer-events:none}
 .astraSubmit:hover::after{left:135%}
+.astraGoogleBtn{width:100%;min-height:44px;margin-top:10px;border-radius:999px;border:1px solid var(--ux-line-2);background:var(--ux-surface-2);color:var(--ux-ink);font-size:13.5px;font-weight:750;display:inline-flex;align-items:center;justify-content:center;gap:9px;cursor:pointer;transition:background .18s,border-color .18s,transform .15s}
+.astraGoogleBtn:hover:not(:disabled){background:var(--ux-surface-3);border-color:var(--ux-accent);transform:translateY(-1px)}
+.astraGoogleBtn:disabled{opacity:.6;cursor:wait}
 .astraForgotBox{margin-top:12px;padding:14px;border-radius:16px;background:var(--ux-surface-2);border:1px solid var(--ux-line-2);animation:uxViewIn .25s var(--ux-ease)}
 .astraForgotBox[hidden]{display:none!important}
 /* #036 Password strength meter */

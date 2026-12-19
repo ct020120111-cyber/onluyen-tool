@@ -4,33 +4,84 @@
   <meta charset="utf-8">
   <title>OnLuyen Studio Widget</title>
   <style>
-    body{margin:0;padding:12px;width:300px;background:#0f172a;color:#f1f5f9;font:12.5px/1.45 system-ui,sans-serif}
-    h1{margin:0 0 6px;font-size:14.5px;display:flex;align-items:center;justify-content:space-between}
+    body{margin:0;padding:12px;width:320px;background:#0f172a;color:#f1f5f9;font:12.5px/1.45 system-ui,sans-serif}
+    h1{margin:0 0 8px;font-size:14.5px;display:flex;align-items:center;justify-content:space-between}
     .ver{font-size:11px;color:#93c5fd;font-weight:700}
     .box{padding:10px;border-radius:12px;background:#16223b;border:1px solid #26395f;margin-bottom:10px}
-    label{display:block;font-size:11px;color:#94a3b8;margin-bottom:4px}
-    input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e2e8f0;font-size:12px;margin-bottom:8px}
+    .subHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1}
+    label{display:block;font-size:11px;color:#94a3b8;margin-bottom:3px}
+    input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e2e8f0;font-size:12px;margin-bottom:7px}
     .row{display:flex;gap:6px}
+    .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0b1220;padding:3px;border-radius:9px;margin-bottom:8px}
+    .tab{padding:5px;border-radius:7px;background:transparent;color:#94a3b8;font-size:11.5px;font-weight:700}
+    .tab.active{background:#6A57F2;color:#fff}
     button{flex:1;padding:8px;border:0;border-radius:8px;background:#6A57F2;color:#fff;font-weight:700;font-size:12px;cursor:pointer}
     button.soft{background:#253554;color:#e2e8f0}
+    button.google{background:#fff;color:#111827;margin-top:6px;display:flex;align-items:center;justify-content:center;gap:6px;width:100%}
     .msg{font-size:11px;color:#fbbf24;margin-top:6px;min-height:14px}
     .acc{font-size:12px;padding:4px 0;border-top:1px solid #243456}
     .acc:first-child{border-top:0}
+    .badge{font-size:10px;padding:2px 7px;border-radius:999px;background:#14532d;color:#6ee7b7;font-weight:700}
+    .userMeta{font-size:11px;color:#94a3b8;margin-bottom:8px}
+    [hidden]{display:none!important}
   </style>
 </head>
 <body>
   <h1>OnLuyen Studio <span class="ver">v1.1.0</span></h1>
+
+  <div class="box" id="authBox">
+    <div class="subHead">
+      <span>Tài khoản OnLuyen</span>
+      <span class="badge" id="authStatusBadge" hidden>Đã đăng nhập</span>
+    </div>
+
+    <div id="authSignedInView" hidden>
+      <div class="userMeta">
+        <strong id="authUserName" style="color:#fff;font-size:12.5px">User</strong><br>
+        <span id="authUserEmail"></span>
+      </div>
+      <div class="row">
+        <button id="authLogoutBtn" class="soft" type="button">Đăng xuất</button>
+      </div>
+    </div>
+
+    <div id="authGuestView">
+      <div class="tabs">
+        <button id="tabLogin" class="tab active" type="button">Đăng nhập</button>
+        <button id="tabRegister" class="tab" type="button">Đăng ký</button>
+      </div>
+      <label for="authUser">Tên tài khoản</label>
+      <input id="authUser" type="text" autocomplete="username" placeholder="3–64 ký tự">
+      <div id="authEmailWrap" hidden>
+        <label for="authEmail">Email khôi phục</label>
+        <input id="authEmail" type="email" autocomplete="email" placeholder="ten@gmail.com">
+      </div>
+      <label for="authPass">Mật khẩu</label>
+      <input id="authPass" type="password" autocomplete="current-password" placeholder="Tối thiểu 4 ký tự">
+      <div class="row">
+        <button id="authSubmitBtn" type="button">Đăng nhập</button>
+      </div>
+      <button id="authGoogleBtn" class="google" type="button">
+        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
+        <span>Đăng nhập bằng Google</span>
+      </button>
+    </div>
+    <div class="msg" id="authMsg" aria-live="polite"></div>
+  </div>
+
   <div class="box" id="statusBox">Đang tải trạng thái…</div>
+
   <div class="box">
     <label for="keyInput">Mã ghép nối Widget (X-Widget-Key)</label>
     <input id="keyInput" type="password" placeholder="olw_... (lấy từ Cài đặt / /widget/pair)">
     <div class="row">
-      <button id="saveKeyBtn">Lưu mã</button>
-      <button id="pairBtn" class="soft">Ghép nối</button>
-      <button id="optBtn" class="soft">Tùy chọn</button>
+      <button id="saveKeyBtn" type="button">Lưu mã</button>
+      <button id="pairBtn" class="soft" type="button">Ghép nối</button>
+      <button id="optBtn" class="soft" type="button">Tùy chọn</button>
     </div>
     <div class="msg" id="msg" aria-live="polite"></div>
   </div>
+
   <script src="popup.js"></script>
 </body>
 </html>

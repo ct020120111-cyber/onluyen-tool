@@ -95,8 +95,8 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   let lang=localStorage.getItem('onluyen.auth.lang')||'vi';
   if(langSel)langSel.value=lang;
   const I18N={
-    vi:{eyebrow:'HỌC TẬP THÔNG MINH HƠN',heroTitle:'Chào mừng đến với <span>OnLuyen.</span>',heroDesc:'Không gian học tập và quản lý nhiều tài khoản gọn gàng, tích hợp chấm điểm GDPT 2025, đồng bộ Discord Bot & bản quyền theo thời gian thực.',p1:'⚡ Điều khiển đa tài khoản',p2:'🎯 Chấm điểm chuẩn GDPT 2025',p3:'🔐 Bảo mật & Đồng bộ 1 tin',status:'Sẵn sàng xác thực',login:'Đăng nhập',register:'Đăng ký',hLogin:'Chào mừng trở lại!',hReg:'Tạo tài khoản mới',iLogin:'Đăng nhập để tiếp tục quản lý và sử dụng OnLuyen Tool.',iReg:'Đăng ký tài khoản để bắt đầu sử dụng OnLuyen Tool và sao lưu khôi phục.',uLbl:'Tên tài khoản',pLbl:'Mật khẩu',rem:'Ghi nhớ tài khoản',forgot:'Quên mật khẩu?',sLogin:'Đăng nhập',sReg:'Tạo tài khoản',eLbl:'Email khôi phục',cLbl:'Xác nhận mật khẩu',kLbl:'Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)',div:'HỖ TRỢ',spPrompt:'Bạn cần trợ giúp hoặc cấp khóa?',spDc:'Tham gia Discord Admin',spMsg:'Gửi tin nhắn hỗ trợ',pwStr:'Độ mạnh mật khẩu',lv:['Chưa nhập','Yếu','Trung bình','Khá','Mạnh'],mismatch:'Mật khẩu xác nhận không khớp.',badEmail:'Địa chỉ email không hợp lệ.',emptyReg:'Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.'},
-    en:{eyebrow:'LEARN SMARTER',heroTitle:'Welcome to <span>OnLuyen.</span>',heroDesc:'Streamlined workspace for multi-account study automation, real-time GDPT 2025 scoring, Discord Bot sync & license management.',p1:'⚡ Multi-account runner',p2:'🎯 GDPT 2025 Live Scoring',p3:'🔐 Encrypted & Bot Sync',status:'Auth gateway ready',login:'Sign in',register:'Create account',hLogin:'Welcome back!',hReg:'Create your account',iLogin:'Sign in to continue managing your OnLuyen Tool workspace.',iReg:'Create an account to access OnLuyen Tool with backup recovery.',uLbl:'Username',pLbl:'Password',rem:'Remember username',forgot:'Forgot password?',sLogin:'Sign in',sReg:'Create account',eLbl:'Recovery email',cLbl:'Confirm password',kLbl:'License key (optional — if already issued)',div:'SUPPORT',spPrompt:'Need help or a license key?',spDc:'Join Admin Discord',spMsg:'Send support message',pwStr:'Password strength',lv:['Not entered','Weak','Fair','Good','Strong'],mismatch:'Confirmation password does not match.',badEmail:'Please enter a valid email address.',emptyReg:'Please fill in username and password.'}
+    vi:{eyebrow:'HỌC TẬP THÔNG MINH HƠN',heroTitle:'Chào mừng đến với <span>OnLuyen.</span>',heroDesc:'Không gian học tập và quản lý nhiều tài khoản gọn gàng, tích hợp chấm điểm GDPT 2025, đồng bộ Discord Bot & bản quyền theo thời gian thực.',p1:'⚡ Điều khiển đa tài khoản',p2:'🎯 Chấm điểm chuẩn GDPT 2025',p3:'🔐 Bảo mật & Đồng bộ 1 tin',status:'Sẵn sàng xác thực',login:'Đăng nhập',register:'Đăng ký',hLogin:'Chào mừng trở lại!',hReg:'Tạo tài khoản mới',iLogin:'Đăng nhập để tiếp tục quản lý và sử dụng OnLuyen Tool.',iReg:'Đăng ký tài khoản để bắt đầu sử dụng OnLuyen Tool và sao lưu khôi phục.',uLbl:'Tên tài khoản',pLbl:'Mật khẩu',rem:'Ghi nhớ tài khoản',forgot:'Quên mật khẩu?',sLogin:'Đăng nhập',sReg:'Tạo tài khoản',gLogin:'Tiếp tục với Google',gReg:'Đăng ký nhanh bằng Google',eLbl:'Email khôi phục',cLbl:'Xác nhận mật khẩu',kLbl:'Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)',div:'HỖ TRỢ',spPrompt:'Bạn cần trợ giúp hoặc cấp khóa?',spDc:'Tham gia Discord Admin',spMsg:'Gửi tin nhắn hỗ trợ',pwStr:'Độ mạnh mật khẩu',lv:['Chưa nhập','Yếu','Trung bình','Khá','Mạnh'],mismatch:'Mật khẩu xác nhận không khớp.',badEmail:'Địa chỉ email không hợp lệ.',emptyReg:'Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.'},
+    en:{eyebrow:'LEARN SMARTER',heroTitle:'Welcome to <span>OnLuyen.</span>',heroDesc:'Streamlined workspace for multi-account study automation, real-time GDPT 2025 scoring, Discord Bot sync & license management.',p1:'⚡ Multi-account runner',p2:'🎯 GDPT 2025 Live Scoring',p3:'🔐 Encrypted & Bot Sync',status:'Auth gateway ready',login:'Sign in',register:'Create account',hLogin:'Welcome back!',hReg:'Create your account',iLogin:'Sign in to continue managing your OnLuyen Tool workspace.',iReg:'Create an account to access OnLuyen Tool with backup recovery.',uLbl:'Username',pLbl:'Password',rem:'Remember username',forgot:'Forgot password?',sLogin:'Sign in',sReg:'Create account',gLogin:'Continue with Google',gReg:'Sign up with Google',eLbl:'Recovery email',cLbl:'Confirm password',kLbl:'License key (optional — if already issued)',div:'SUPPORT',spPrompt:'Need help or a license key?',spDc:'Join Admin Discord',spMsg:'Send support message',pwStr:'Password strength',lv:['Not entered','Weak','Fair','Good','Strong'],mismatch:'Confirmation password does not match.',badEmail:'Please enter a valid email address.',emptyReg:'Please fill in username and password.'}
   };
   const authTabs=document.getElementById('authTabsNav'),authKnob=document.getElementById('authTabsPill'),authStage=document.getElementById('astraFormStage'),authWrap=document.getElementById('authCard');
   function syncAuthKnob(){
@@ -132,6 +132,7 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
     const sb=document.getElementById('authSubmitBtn'),rb=document.getElementById('registerSubmitBtn');
     if(sb)sb.innerHTML=t.sLogin+' <span aria-hidden="true">→</span>';
     if(rb)rb.innerHTML=t.sReg+' <span aria-hidden="true">→</span>';
+    setTxt('lblGoogleLogin',t.gLogin);setTxt('lblGoogleReg',t.gReg);
     syncAuthKnob();
   }
   function setAuthMode(mode){
@@ -210,6 +211,47 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   };
   function shakeAuthCard(){const c=document.getElementById('authCard');if(!c)return;c.classList.remove('shake');void c.offsetWidth;c.classList.add('shake')}
   window._shakeAuthCard=shakeAuthCard;
+  async function startGoogleLogin(btn,errEl){
+    if(errEl)errEl.textContent='';
+    if(btn)btn.disabled=true;
+    try{
+      const isAndroid=Boolean(window.OnLuyenAndroid);
+      const src=isAndroid?'android':'web';
+      const ticket=isAndroid?('and_'+Math.random().toString(36).slice(2)+Date.now().toString(36)):'';
+      const r=await api(`/api/auth/google/url?source=${src}${ticket?'&ticket='+encodeURIComponent(ticket):''}`);
+      if(!r.ok||!r.url){if(errEl)errEl.textContent=r.message||'Không tạo được liên kết đăng nhập Google.';if(btn)btn.disabled=false;return}
+      if(isAndroid&&window.OnLuyenAndroid?.openExternalAuth){
+        window.OnLuyenAndroid.openExternalAuth(r.url,ticket);
+        let tries=0;
+        const pt=setInterval(async()=>{
+          tries++;
+          if(tries>120){clearInterval(pt);if(btn)btn.disabled=false;return}
+          try{
+            const pr=await api('/api/auth/google/poll?ticket='+encodeURIComponent(ticket));
+            if(pr&&pr.ready&&pr.token){
+              clearInterval(pt);
+              localStorage.setItem('onluyen.dashboard.auth_token',pr.token);
+              if(pr.user)window._completeAuthSuccess(pr.user,pr.user.username||'');
+              else location.reload();
+            }
+          }catch(_){}
+        },1000);
+        return;
+      }
+      window.location.href=r.url;
+    }catch(_){
+      if(errEl)errEl.textContent='Không kết nối được với máy chủ dashboard.';
+      if(btn)btn.disabled=false;
+    }
+  }
+  document.getElementById('googleAuthLoginBtn')?.addEventListener('click',()=>startGoogleLogin(document.getElementById('googleAuthLoginBtn'),document.getElementById('authError')));
+  document.getElementById('googleAuthRegBtn')?.addEventListener('click',()=>startGoogleLogin(document.getElementById('googleAuthRegBtn'),document.getElementById('registerError')));
+  window.addEventListener('message',e=>{
+    const d=e?.data;
+    if(!d||d.type!=='onluyen_google_auth')return;
+    if(d.ok&&d.user){window._completeAuthSuccess(d.user,d.user.username||'')}
+    else if(d.message){const el=document.getElementById('authError');if(el)el.textContent=d.message}
+  });
   loginForm?.addEventListener('submit',async e=>{
     e.preventDefault();
     const btn=document.getElementById('authSubmitBtn'),err=document.getElementById('authError'),u=document.getElementById('authUsername').value.trim(),p=document.getElementById('authPassword').value;

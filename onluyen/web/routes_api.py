@@ -11,6 +11,12 @@ from typing import Any
 
 from onluyen.ai.filters import clean
 from onluyen.auth.device import get_device_info
+from onluyen.auth.google_oauth import (
+    DEFAULT_REDIRECT_URI,
+    build_google_authorize_url,
+    consume_ext_ticket,
+    create_oauth_state,
+)
 from onluyen.auth.licenses import user_license_status
 from onluyen.auth.users import DEFAULT_ADMIN_USERNAME
 from onluyen.config import SESSION_TTL_SECONDS, ConfigStore
@@ -174,6 +180,25 @@ def handle_api_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[st
     if path_only == "/api/auth/me":
         user = current_user(handler, ctx.auth_service, qs=qs)
         handler._json(200, {"authenticated": bool(user), "user": user, "is_mobile": is_mob})
+        return True
+
+    if path_only == "/api/auth/google/url":
+        source = str((qs.get("source") or ["web"])[0] or "web").strip()[:32]
+        ticket = str((qs.get("ticket") or [""])[0] or "").strip()[:96]
+        host_hdr = str(handler.headers.get("Host") or "").strip()
+        redirect_uri = f"http://{host_hdr}/auth/google/callback" if host_hdr.startswith(("127.0.0.1", "localhost")) else DEFAULT_REDIRECT_URI
+        state = create_oauth_state(source=source, ticket=ticket, redirect_uri=redirect_uri)
+        auth_url = build_google_authorize_url(state, redirect_uri=redirect_uri, config=ctx.config)
+        handler._json(200, {"ok": True, "url": auth_url, "state": state, "redirect_uri": redirect_uri})
+        return True
+
+    if path_only == "/api/auth/google/poll":
+        ticket = str((qs.get("ticket") or [""])[0] or "").strip()
+        rec = consume_ext_ticket(ticket)
+        if not rec:
+            handler._json(200, {"ok": True, "ready": False})
+            return True
+        handler._json(200, {"ok": True, "ready": True, "token": rec["token"], "user": rec["user"]})
         return True
 
     if path_only == "/api/update/status":

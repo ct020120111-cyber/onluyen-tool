@@ -179,6 +179,10 @@ def _make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 "/health",
                 "/api/version",
                 "/api/access-info",
+                "/api/auth/me",
+                "/api/auth/google/url",
+                "/api/auth/google/poll",
+                "/auth/google/callback",
                 "/discord/qa",
                 "/discord/ping-submit",
                 "/discord/create-key",
@@ -214,6 +218,8 @@ def _make_handler_class(ctx: AppContext) -> type[BaseHTTPRequestHandler]:
                 return
             exempt_pin = (
                 "/api/verify-access",
+                "/api/auth/login",
+                "/api/auth/register",
                 "/api/discord/ping-submit",
                 "/api/discord/create-key-action",
                 "/api/discord/approve-device-action",
