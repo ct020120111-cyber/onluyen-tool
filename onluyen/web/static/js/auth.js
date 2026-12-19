@@ -83,7 +83,7 @@ setInterval(()=>{if(currentUserSession&&!currentUserSession.is_admin)refreshUser
 let _inFlightAuth=false,_inFlightAdminKeys=false,_inFlightDiscord=false,_inFlightRefresh=false,_inFlightOps=false,_inFlightWorkflow=false;
 async function refreshUserSession(){if(_inFlightAuth)return !!currentUserSession;_inFlightAuth=true;try{const r=await api('/api/auth/me');if(r&&r.authenticated&&r.user){if(r.user.token)localStorage.setItem('onluyen.dashboard.auth_token',r.user.token);currentUserSession=r.user;updateLicenseBanner();updateAdminKeyUI();return true}if(r&&r.authenticated===false){currentUserSession=null;localStorage.removeItem('onluyen.dashboard.auth_token');updateLicenseBanner();updateAdminKeyUI();return false}}catch(_){return !!currentUserSession}finally{_inFlightAuth=false}return !!currentUserSession}
 function setAuthGateOpen(open){const gate=document.getElementById('authGate');if(!gate)return;gate.classList.toggle('open',!!open);document.body.classList.toggle('auth-locked',!!open);if(open)requestAnimationFrame(()=>{syncSlidingPill('#authTabsNav','authTabsPill','.active',false);if(typeof window._syncAuthKnob==='function')window._syncAuthKnob(0);if(typeof window._replayAstraHero==='function')window._replayAstraHero()})}
-async function ensureUserAuth(){if(await refreshUserSession()){setAuthGateOpen(false);if(currentUserSession.license?.deleted_by_admin&&!currentUserSession.is_admin){syncKeyDeletedGate()}else if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}return true}setAuthGateOpen(true);return await new Promise(resolve=>{window._authResolve=resolve})}
+async function ensureUserAuth(){if(location.hash&&location.hash.includes('google_token=')){const m=location.hash.match(/google_token=([^&]+)/);if(m&&m[1]){localStorage.setItem('onluyen.dashboard.auth_token',decodeURIComponent(m[1]));try{history.replaceState(null,'',location.pathname+location.search)}catch(_){location.hash=''}}}if(await refreshUserSession()){setAuthGateOpen(false);if(currentUserSession.license?.deleted_by_admin&&!currentUserSession.is_admin){syncKeyDeletedGate()}else if(!currentUserSession.license?.active&&!currentUserSession.is_admin){document.getElementById('licenseModal').classList.add('open')}return true}setAuthGateOpen(true);return await new Promise(resolve=>{window._authResolve=resolve})}
 function handleAuthOrLicenseError(res){if(!res)return false;if(res.code==='auth_required'){setAuthGateOpen(true);return true}if(res.code==='key_deleted'){refreshUserSession();const rEl=document.getElementById('keyDeletedReasonText');if(rEl&&res.delete_reason)rEl.textContent=res.delete_reason;document.getElementById('keyDeletedGate')?.classList.add('open');return true}if(res.code==='license_required'){document.getElementById('licenseModal').classList.add('open');return true}return false}
 async function loadAdminKeyInfo(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin')||_inFlightAdminKeys)return;_inFlightAdminKeys=true;try{window._lastAdminKeyFetch=Date.now();const r=await api('/api/admin/keys');if(r.ok){adminKeyInfo=r;document.getElementById('dynKeySecret').value=r.secret||'';document.getElementById('dynRotateSeconds').value=r.rotate_seconds||300;document.getElementById('dynGrantSeconds').value=r.dynamic_grant_seconds||86400;document.getElementById('vipGrantSeconds').value=r.vip_grant_seconds??0;document.getElementById('vipKeysInput').value=(r.vip_keys||[]).join('\n');const krs=r.key_requests||[],drs=r.device_change_requests||[],users=r.users||[];document.getElementById('adminKeyReqCount').textContent=String(krs.length);document.getElementById('adminKeyReqList').innerHTML=krs.length?krs.map(x=>{const st=x.status==='activated'?'✅ Key đã kích hoạt':(x.status==='created'?`🗝️ Đã tạo: ${x.issued_key} (${x.hours===0?'Vĩnh viễn':x.hours+'h'})`:'⏳ Chờ tạo key');return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · ${escapeHtml(st)}</strong><small>Lúc: ${escapeHtml(x.created_at_str||'')} · TB: ${escapeHtml(x.device?.hostname||'?')}</small></div><div class="reqBtns">${x.status==='pending'?`<button type="button" class="vipBtn" data-open-create-key="${escapeHtml(x.id)}" data-req-user="${escapeHtml(x.username)}">Tạo key</button>`:''}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu khóa nào.</div>';document.getElementById('adminDevReqCount').textContent=String(drs.length);document.getElementById('adminDevReqList').innerHTML=drs.length?drs.map(x=>{const isC=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.username)} · Key: ${escapeHtml(x.key)}</strong><small>${escapeHtml(x.old_device_summary||'')} · Còn: ${x.permanent?'VIP':formatCountdownHMS(x.remaining_seconds)}</small></div><div class="reqBtns">${isC?'<span class="state" data-state="submitted">Đã xác nhận</span>':`<button type="button" class="vipBtn" data-approve-device="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu đổi thiết bị nào.</div>';const uc=document.getElementById('adminUsersCount'),ul=document.getElementById('adminUserList');if(uc)uc.textContent=String(users.length);if(ul){ul.innerHTML=users.length?users.map(u=>{const lic=u.license||{},stTxt=lic.deleted_by_admin?`🗑️ Đã xóa (${lic.delete_reason||''})`:(lic.revoked?'⛔ Đã thu hồi':(lic.permanent?'👑 VIP Vĩnh viễn':(lic.key?`🔑 ${lic.key}`:'Chưa có key')));return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(u.username)} · ${escapeHtml(stTxt)}</strong><small>Kích hoạt: ${escapeHtml(lic.activated_at_str||'—')} · Kết thúc: ${escapeHtml(lic.permanent?'Vĩnh viễn':(lic.expires_at_str||'—'))} · TB: ${escapeHtml(lic.bound_device_summary||'—')}</small></div><div class="reqBtns"><button type="button" class="danger" data-pick-delete-key="${escapeHtml(u.username)}">Chọn xóa Key</button></div></div>`}).join(''):'<div class="emptyQueue">Chưa có user nào ngoài Admin.</div>'}updateAdminKeyUI()}}catch(_){}finally{_inFlightAdminKeys=false}}
 async function refreshDiscordState(){if(!(currentUserSession?.is_admin&&currentUserSession?.username_key==='admin')||_inFlightDiscord)return;_inFlightDiscord=true;try{const r=await api('/api/discord/state');if(!r.ok)return;discordStateCache=r;const doneList=r.done_accounts||[],lambais=r.lambai_requests||[],reqs=r.requests||[];document.getElementById('discordDoneCount').textContent=String(doneList.length);document.getElementById('discordDoneList').innerHTML=doneList.length?doneList.map(a=>`<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(a.display_name||('Tài khoản '+a.id))} ${a.discord_confirmed?'<span class="state" data-state="submitted">Đã xác nhận</span>':''}</strong><small>${escapeHtml(a.username||'Chưa có Gmail')} · ${escapeHtml(a.current_section||'Chưa rõ mục')} · ${a.completed_questions}/${a.total_questions||'?'} câu</small></div><div class="reqBtns"><a href="/discord/qa?account=${a.id}" target="_blank"><button type="button" class="soft">Hỏi &amp; đáp</button></a><button type="button" class="primary" data-ping-submit="${a.id}">Mở để nộp bài</button></div></div>`).join(''):'<div class="emptyQueue">Chưa có tài khoản nào xong.</div>';document.getElementById('discordLambaiCount').textContent=String(lambais.length);document.getElementById('discordLambaiList').innerHTML=lambais.length?lambais.map(x=>{const isConf=x.status==='confirmed';return `<div class="reqItem"><div class="reqMeta"><strong>${escapeHtml(x.note||'!lambai')} → ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · Bởi: ${escapeHtml(x.requested_by||'Người dùng')} (${escapeHtml(x.source||'web')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns"><span class="state" data-state="${isConf?'submitted':'ready_to_end'}">${isConf?'Đã xác nhận':'Chờ xử lý'}</span></div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu !lambai nào.</div>';const adminBadge=document.getElementById('discordAdminReqCount');if(adminBadge)adminBadge.textContent=String(reqs.length);const adminBox=document.getElementById('discordAdminReqList');if(adminBox){adminBox.innerHTML=reqs.length?reqs.map(x=>{const isConf=x.status==='confirmed',tag=x.type==='do_homework'?'Yêu cầu làm bài (!lambai)':'Tài khoản đã xong / Ping nộp bài';return `<div class="reqItem"><div class="reqMeta"><strong>[${escapeHtml(tag)}] ${escapeHtml(x.account_name||('TK #'+x.account_id))}</strong><small>${escapeHtml(x.gmail||'')} · ${escapeHtml(x.note||'')} · Từ: ${escapeHtml(x.source||'web')} (${escapeHtml(x.requested_by||'—')}) · ${escapeHtml(x.created_at||'')}</small></div><div class="reqBtns">${isConf?`<span class="state" data-state="submitted">Đã xác nhận (${escapeHtml(x.confirmed_at||'')})</span>`:`<button type="button" class="vipBtn" data-confirm-req="${escapeHtml(x.id)}">Xác nhận</button>`}</div></div>`}).join(''):'<div class="emptyQueue">Chưa có yêu cầu nào gửi về @rukya_ria.</div>'}}catch(_){}finally{_inFlightDiscord=false}}
@@ -129,9 +129,9 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
     setTxt('lblLoginUser',t.uLbl);setTxt('lblLoginPass',t.pLbl);setTxt('lblRemember',t.rem);setTxt('authForgotLink',t.forgot);
     setTxt('lblRegUser',t.uLbl);setTxt('lblRegEmail',t.eLbl);setTxt('lblRegPass',t.pLbl);setTxt('lblRegConfirm',t.cLbl);setTxt('lblRegKey',t.kLbl);
     setTxt('authSupportDivider',t.div);setTxt('authSupportPrompt',t.spPrompt);setTxt('authDiscordLink',t.spDc);setTxt('authOpenSupportBtn',t.spMsg);setTxt('lblPwStrength',t.pwStr);
-    const sb=document.getElementById('authSubmitBtn'),rb=document.getElementById('registerSubmitBtn');
-    if(sb)sb.innerHTML=t.sLogin+' <span aria-hidden="true">→</span>';
-    if(rb)rb.innerHTML=t.sReg+' <span aria-hidden="true">→</span>';
+    const sb=document.getElementById('authSubmitBtn'),rb=document.getElementById('regBtnText');
+    if(sb)sb.innerHTML=`<span>${escapeHtml(t.sLogin)} →</span><i aria-hidden="true"></i><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 13.5l4.5 4.5L20 8.5"/></svg>`;
+    if(rb)rb.textContent=(window._u063Step===2?t.sReg:(lang==='en'?'Next':'Tiếp tục'));
     setTxt('lblGoogleLogin',t.gLogin);setTxt('lblGoogleReg',t.gReg);
     syncAuthKnob();
   }
@@ -153,7 +153,9 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
     tabR?.classList.toggle('active',!isL);tabR?.setAttribute('aria-selected',String(!isL));
     document.getElementById('authError').textContent='';
     document.getElementById('registerError').textContent='';
+    document.getElementById('authPwF')?.classList.remove('bad');
     document.getElementById('authPwBox')?.classList.remove('bad');
+    document.getElementById('authUserF')?.classList.remove('bad');
     syncAuthKnob();
     if(authWrap&&prev!==next&&!document.documentElement.classList.contains('lite-fx')){
       authWrap.classList.add('astraHeadSwap');
@@ -180,9 +182,9 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   document.getElementById('authFillSavedBtn')?.addEventListener('click',()=>{const uIn=document.getElementById('authUsername');if(uIn){uIn.value=localStorage.getItem('onluyen.auth.remember_user')||'';document.getElementById('authPassword')?.focus()}});
   function bindEye(btnId,inputId){const btn=document.getElementById(btnId),inp=document.getElementById(inputId);if(!btn||!inp)return;btn.addEventListener('click',()=>{const on=btn.getAttribute('aria-pressed')!=='true';btn.setAttribute('aria-pressed',String(on));btn.setAttribute('aria-label',on?'Ẩn mật khẩu':'Hiện mật khẩu');inp.type=on?'text':'password'})}
   bindEye('authTogglePw','authPassword');bindEye('regTogglePw','regPassword');
-  const pw=document.getElementById('authPassword'),caps=document.getElementById('authCapsWarn'),pwBox=document.getElementById('authPwBox'),uBox=document.getElementById('authUserBox');
-  if(pw&&caps){pw.addEventListener('keyup',e=>{if(e.getModifierState)caps.classList.toggle('on',e.getModifierState('CapsLock'))});pw.addEventListener('input',()=>pwBox?.classList.remove('bad'))}
-  document.getElementById('authUsername')?.addEventListener('input',()=>uBox?.classList.remove('bad'));
+  const pw=document.getElementById('authPassword'),caps=document.getElementById('authCapsWarn'),pwBox=document.getElementById('authPwBox'),uBox=document.getElementById('authUserBox'),pwF=document.getElementById('authPwF'),uF=document.getElementById('authUserF');
+  if(pw&&caps){pw.addEventListener('keyup',e=>{if(e.getModifierState)caps.classList.toggle('on',e.getModifierState('CapsLock'))});pw.addEventListener('input',()=>{pwBox?.classList.remove('bad');pwF?.classList.remove('bad');pw.removeAttribute('aria-invalid')})}
+  document.getElementById('authUsername')?.addEventListener('input',()=>{uBox?.classList.remove('bad');uF?.classList.remove('bad')});
   /* #036 Password strength meter */
   const regPw=document.getElementById('regPassword'),regCf=document.getElementById('regConfirmPassword'),regWrap=document.getElementById('regPwStrength'),regWord=document.getElementById('regPwWord');
   const TESTS={len:v=>v.length>=8,up:v=>/[A-Z]/.test(v),num:v=>/\d/.test(v),sym:v=>/[^A-Za-z0-9]/.test(v)};
@@ -211,37 +213,58 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   };
   function shakeAuthCard(){const c=document.getElementById('authCard');if(!c)return;c.classList.remove('shake');void c.offsetWidth;c.classList.add('shake')}
   window._shakeAuthCard=shakeAuthCard;
+  function setGoogleBtnState(btn,state){
+    if(!btn)return;
+    const lb=btn.querySelector('.u401-lb'),sp=lb?.querySelectorAll('span')||[];
+    const fit=k=>{if(lb&&sp[k]){const w=sp[k].offsetWidth;lb.style.width=w?w+'px':''}};
+    btn.classList.remove('is-busy','is-ok');btn.removeAttribute('aria-busy');
+    if(state==='busy'){fit(0);void lb?.offsetWidth;btn.classList.add('is-busy');btn.setAttribute('aria-busy','true');fit(1)}
+    else if(state==='ok'){btn.classList.add('is-ok');fit(2)}
+    else{fit(0);setTimeout(()=>{if(!btn.classList.contains('is-busy'))lb&&(lb.style.width='')},400)}
+  }
   async function startGoogleLogin(btn,errEl){
+    if(btn&&(btn.classList.contains('is-busy')||btn.classList.contains('is-ok')))return;
     if(errEl)errEl.textContent='';
-    if(btn)btn.disabled=true;
+    setGoogleBtnState(btn,'busy');
     try{
       const isAndroid=Boolean(window.OnLuyenAndroid);
-      const src=isAndroid?'android':'web';
-      const ticket=isAndroid?('and_'+Math.random().toString(36).slice(2)+Date.now().toString(36)):'';
-      const r=await api(`/api/auth/google/url?source=${src}${ticket?'&ticket='+encodeURIComponent(ticket):''}`);
-      if(!r.ok||!r.url){if(errEl)errEl.textContent=r.message||'Không tạo được liên kết đăng nhập Google.';if(btn)btn.disabled=false;return}
+      const usePopup=!isAndroid;
+      const ticket=(isAndroid?'and_':'web_')+(Math.random().toString(36).slice(2)+Date.now().toString(36));
+      const src=isAndroid?'android':(usePopup?'web_popup':'web');
+      const r=await api(`/api/auth/google/url?source=${src}&ticket=${encodeURIComponent(ticket)}`);
+      if(!r.ok||!r.url){if(errEl)errEl.textContent=r.message||'Không tạo được liên kết đăng nhập Google.';setGoogleBtnState(btn,'idle');return}
+      let openedWin=null;
       if(isAndroid&&window.OnLuyenAndroid?.openExternalAuth){
         window.OnLuyenAndroid.openExternalAuth(r.url,ticket);
-        let tries=0;
-        const pt=setInterval(async()=>{
-          tries++;
-          if(tries>120){clearInterval(pt);if(btn)btn.disabled=false;return}
-          try{
-            const pr=await api('/api/auth/google/poll?ticket='+encodeURIComponent(ticket));
-            if(pr&&pr.ready&&pr.token){
-              clearInterval(pt);
-              localStorage.setItem('onluyen.dashboard.auth_token',pr.token);
+      }else{
+        openedWin=window.open(r.url,'onluyen_google_oauth','width=520,height=680,menubar=no,toolbar=no');
+        if(!openedWin){
+          window.location.href=r.url;
+          return;
+        }
+      }
+      let tries=0;
+      const pt=setInterval(async()=>{
+        tries++;
+        if(tries>150){clearInterval(pt);setGoogleBtnState(btn,'idle');return}
+        if(openedWin&&openedWin.closed&&tries>2){/* still poll once more in case callback just stored ticket */}
+        try{
+          const pr=await api('/api/auth/google/poll?ticket='+encodeURIComponent(ticket));
+          if(pr&&pr.ready&&pr.token){
+            clearInterval(pt);
+            setGoogleBtnState(btn,'ok');
+            localStorage.setItem('onluyen.dashboard.auth_token',pr.token);
+            setTimeout(()=>{
+              setGoogleBtnState(btn,'idle');
               if(pr.user)window._completeAuthSuccess(pr.user,pr.user.username||'');
               else location.reload();
-            }
-          }catch(_){}
-        },1000);
-        return;
-      }
-      window.location.href=r.url;
+            },450);
+          }
+        }catch(_){}
+      },900);
     }catch(_){
       if(errEl)errEl.textContent='Không kết nối được với máy chủ dashboard.';
-      if(btn)btn.disabled=false;
+      setGoogleBtnState(btn,'idle');
     }
   }
   document.getElementById('googleAuthLoginBtn')?.addEventListener('click',()=>startGoogleLogin(document.getElementById('googleAuthLoginBtn'),document.getElementById('authError')));
@@ -249,31 +272,84 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   window.addEventListener('message',e=>{
     const d=e?.data;
     if(!d||d.type!=='onluyen_google_auth')return;
-    if(d.ok&&d.user){window._completeAuthSuccess(d.user,d.user.username||'')}
-    else if(d.message){const el=document.getElementById('authError');if(el)el.textContent=d.message}
+    const gb=document.getElementById('googleAuthLoginBtn'),gr=document.getElementById('googleAuthRegBtn');
+    if(d.ok&&d.user){
+      setGoogleBtnState(gb,'ok');setGoogleBtnState(gr,'ok');
+      setTimeout(()=>{setGoogleBtnState(gb,'idle');setGoogleBtnState(gr,'idle');window._completeAuthSuccess(d.user,d.user.username||'')},350);
+    }else if(d.message){
+      setGoogleBtnState(gb,'idle');setGoogleBtnState(gr,'idle');
+      const el=document.getElementById('authError');if(el)el.textContent=d.message;
+    }
   });
   loginForm?.addEventListener('submit',async e=>{
     e.preventDefault();
     const btn=document.getElementById('authSubmitBtn'),err=document.getElementById('authError'),u=document.getElementById('authUsername').value.trim(),p=document.getElementById('authPassword').value;
-    err.textContent='';pwBox?.classList.remove('bad');uBox?.classList.remove('bad');
-    if(!u||!p){err.textContent='Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.';if(!u)uBox?.classList.add('bad');if(!p)pwBox?.classList.add('bad');shakeAuthCard();return}
-    btn.disabled=true;btn.classList.add('ux-btn-spin');
+    err.textContent='';pwBox?.classList.remove('bad');uBox?.classList.remove('bad');pwF?.classList.remove('bad');uF?.classList.remove('bad');
+    if(!u||!p){err.textContent='Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.';if(!u){uBox?.classList.add('bad');uF?.classList.add('bad')}if(!p){pwBox?.classList.add('bad');pwF?.classList.add('bad')}else{pwF?.classList.add('bad')}shakeAuthCard();return}
+    btn.disabled=true;btn.classList.add('busy');btn.setAttribute('aria-label','Đang kiểm tra');
     try{
       const r=await api('/api/auth/login',{username:u,password:p});
-      if(!r.ok){err.textContent=r.message||'Đăng nhập thất bại.';pwBox?.classList.add('bad');shakeAuthCard();return}
-      window._completeAuthSuccess(r.user||{...r.user,token:r.token},u);
-    }catch(_){err.textContent='Không kết nối được với máy chủ dashboard.';shakeAuthCard()}
-    finally{btn.disabled=false;btn.classList.remove('ux-btn-spin')}
+      btn.classList.remove('busy');
+      if(!r.ok){
+        btn.disabled=false;btn.removeAttribute('aria-label');
+        err.textContent=r.message||'Đăng nhập thất bại.';pwBox?.classList.add('bad');pwF?.classList.add('bad');shakeAuthCard();return;
+      }
+      btn.classList.add('ok');btn.setAttribute('aria-label','Đã đăng nhập');
+      setTimeout(()=>{
+        btn.classList.remove('ok');btn.removeAttribute('aria-label');btn.disabled=false;
+        window._completeAuthSuccess(r.user||{...r.user,token:r.token},u);
+      },320);
+    }catch(_){btn.classList.remove('busy');btn.disabled=false;err.textContent='Không kết nối được với máy chủ dashboard.';pwF?.classList.add('bad');shakeAuthCard()}
+  });
+  /* Lucian #063 3-Step Registration Stage */
+  const u063Card=document.getElementById('u063Card'),u063Bars=document.querySelectorAll('#u063Bar i'),u063Chips=document.getElementById('u063Chips');
+  const u063Qs=Array.from(document.querySelectorAll('#u063Stage .u063-q')),u063Done=document.getElementById('u063Done'),u063Who=document.getElementById('u063DoneWho');
+  let u063Cur=0,u063Vals={};
+  window._u063Step=0;
+  function u063Show(idx){
+    u063Qs.forEach((q,k)=>{q.classList.toggle('out',k<idx);q.classList.toggle('wait',k>idx);q.inert=k!==idx});
+    u063Cur=idx;window._u063Step=idx;
+    u063Bars.forEach((b,k)=>b.classList.toggle('on',k<idx));
+    const t=I18N[lang]||I18N.vi,rb=document.getElementById('regBtnText');
+    if(rb)rb.textContent=idx===2?t.sReg:(lang==='en'?'Next':'Tiếp tục');
+    if(idx<3&&authMode==='register')setTimeout(()=>u063Qs[idx]?.querySelector('input')?.focus({preventScroll:true}),220);
+  }
+  function u063RenderChips(){
+    if(!u063Chips)return;
+    u063Chips.innerHTML='';
+    ['name','mail','pw'].forEach((k,i)=>{
+      if(!(k in u063Vals)||i>=u063Cur)return;
+      const c=document.createElement('button');c.type='button';c.className='u063-chip';
+      c.innerHTML='<i aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 5.2l2 2 4-4.4"/></svg></i><span></span>';
+      c.querySelector('span').textContent=k==='pw'?'•'.repeat(Math.min(10,u063Vals[k].length)):(u063Vals[k]||(k==='mail'?'Không email':''));
+      c.addEventListener('click',()=>{u063Card?.classList.remove('is-done');u063Done?.setAttribute('aria-hidden','true');const sb=document.getElementById('registerSubmitBtn');if(sb)sb.hidden=false;u063Show(i);u063RenderChips()});
+      u063Chips.appendChild(c);
+    });
+  }
+  u063Qs.forEach((q,k)=>{
+    q.inert=k!==0;
+    const m=q.querySelector('.u063-msg');if(m)q.setAttribute('data-hint',m.textContent||'');
+    q.querySelectorAll('input').forEach(inp=>inp.addEventListener('input',()=>{q.classList.remove('bad');if(m)m.textContent=q.getAttribute('data-hint')||''}));
   });
   registerForm?.addEventListener('submit',async e=>{
     e.preventDefault();
     const t=I18N[lang]||I18N.vi;
     const btn=document.getElementById('registerSubmitBtn'),err=document.getElementById('registerError');
-    const u=document.getElementById('regUsername').value.trim(),em=document.getElementById('regEmail').value.trim(),p=document.getElementById('regPassword').value,cf=document.getElementById('regConfirmPassword').value,initKey=document.getElementById('regInitialKey')?.value.trim()||'';
     err.textContent='';
-    if(!u||!p){err.textContent=t.emptyReg;shakeAuthCard();return}
-    if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){err.textContent=t.badEmail;document.getElementById('regEmailBox')?.classList.add('bad');shakeAuthCard();return}
+    if(u063Cur===0){
+      const q=u063Qs[0],m=q?.querySelector('.u063-msg'),uInp=document.getElementById('regUsername'),u=uInp?.value.trim()||'';
+      if(u.length<3||/\s/.test(u)){q?.classList.add('bad');if(m)m.textContent='Tên tài khoản 3–64 ký tự và không chứa dấu cách.';uInp?.focus();shakeAuthCard();return}
+      u063Vals.name=u;u063Show(1);u063RenderChips();return;
+    }
+    if(u063Cur===1){
+      const q=u063Qs[1],m=q?.querySelector('.u063-msg'),eInp=document.getElementById('regEmail'),em=eInp?.value.trim()||'';
+      if(em&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)){q?.classList.add('bad');if(m)m.textContent=t.badEmail;eInp?.focus();shakeAuthCard();return}
+      u063Vals.mail=em;u063Show(2);u063RenderChips();return;
+    }
+    const u=document.getElementById('regUsername').value.trim(),em=document.getElementById('regEmail').value.trim(),p=document.getElementById('regPassword').value,cf=document.getElementById('regConfirmPassword').value,initKey=document.getElementById('regInitialKey')?.value.trim()||'';
+    if(!u||!p){err.textContent=t.emptyReg;u063Qs[2]?.classList.add('bad');shakeAuthCard();return}
     if(p!==cf){err.textContent=t.mismatch;document.getElementById('regConfirmBox')?.classList.add('bad');shakeAuthCard();return}
+    u063Vals.pw=p;
     btn.disabled=true;btn.classList.add('ux-btn-spin');
     try{
       const r=await api('/api/auth/register',{username:u,password:p,email:em});
@@ -283,7 +359,13 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
       if(initKey){
         try{const act=await api('/api/license/activate',{key:initKey});if(act.ok){userObj.license=act.license||userObj.license;showUxToast('Đã đăng ký và kích hoạt khóa thành công!','ok',3600)}else{showUxToast(act.message||'Đã tạo tài khoản nhưng key chưa hợp lệ.','warn',4200)}}catch(_){}
       }
-      window._completeAuthSuccess(userObj,u);
+      u063Show(3);u063RenderChips();u063Card?.classList.add('is-done');u063Done?.setAttribute('aria-hidden','false');
+      if(u063Who)u063Who.textContent=`Chào mừng ${u}! Đang vào OnLuyen Studio…`;
+      btn.hidden=true;
+      setTimeout(()=>{
+        u063Card?.classList.remove('is-done');btn.hidden=false;u063Vals={};u063Show(0);u063RenderChips();
+        window._completeAuthSuccess(userObj,u);
+      },550);
     }catch(_){err.textContent='Không kết nối được với máy chủ dashboard.';shakeAuthCard()}
     finally{btn.disabled=false;btn.classList.remove('ux-btn-spin')}
   });

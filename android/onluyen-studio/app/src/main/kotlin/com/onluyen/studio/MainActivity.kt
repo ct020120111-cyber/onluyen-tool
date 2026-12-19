@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
   private var readyPort by mutableIntStateOf(0)
   private var errorMessage by mutableStateOf("")
   private var webViewRef: WebView? = null
+  private var pendingAuthToken: String? = null
   private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
   private val notifLauncher = registerForActivityResult(
@@ -183,13 +184,20 @@ class MainActivity : ComponentActivity() {
     val data = intent?.data ?: return
     if (data.scheme == "onluyenstudio" && data.host == "auth") {
       val token = data.getQueryParameter("token") ?: return
-      val quoted = JSONObject.quote(token)
-      webViewRef?.post {
-        webViewRef?.evaluateJavascript(
-          "try{localStorage.setItem('onluyen.dashboard.auth_token',$quoted);if(typeof refreshUserSession==='function'){refreshUserSession().then(function(){location.reload();});}else{location.reload();}}catch(e){}",
-          null,
-        )
-      }
+      pendingAuthToken = token
+      applyAuthTokenToWebView(token)
+    }
+  }
+
+  private fun applyAuthTokenToWebView(token: String) {
+    val wv = webViewRef ?: return
+    val quoted = JSONObject.quote(token)
+    pendingAuthToken = null
+    wv.post {
+      wv.evaluateJavascript(
+        "try{localStorage.setItem('onluyen.dashboard.auth_token',$quoted);if(typeof refreshUserSession==='function'){refreshUserSession().then(function(){location.reload();});}else{location.reload();}}catch(e){}",
+        null,
+      )
     }
   }
 
@@ -236,6 +244,7 @@ class MainActivity : ComponentActivity() {
       }
       loadUrl(initialUrl)
       webViewRef = this
+      pendingAuthToken?.let { applyAuthTokenToWebView(it) }
     }
   }
 

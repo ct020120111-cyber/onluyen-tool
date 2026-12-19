@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'onluyen-static-v3';
+const STATIC_CACHE = 'onluyen-static-v4';
 const STATIC_ASSETS = [
   '/static/css/tokens.css',
   '/static/css/base.css',
@@ -33,16 +33,15 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   if (!url.pathname.startsWith('/static/') && !url.pathname.startsWith('/assets/')) return;
   event.respondWith(
-    caches.match(event.request).then(cached => {
-      const netFetch = fetch(event.request).then(res => {
+    fetch(event.request)
+      .then(res => {
         if (res && res.ok) {
           const clone = res.clone();
           caches.open(STATIC_CACHE).then(c => c.put(event.request, clone)).catch(() => undefined);
         }
         return res;
-      });
-      return cached || netFetch;
-    })
+      })
+      .catch(() => caches.match(event.request))
   );
 });
 

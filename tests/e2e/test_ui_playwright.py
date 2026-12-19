@@ -52,10 +52,17 @@ def test_desktop_responsive_workflows_and_zero_console_errors(live_ui_server):
             page.goto(url, wait_until="domcontentloaded")
             page.wait_for_selector("#authTabLogin")
 
-            # Login <-> Register slide
+            # Login <-> Register slide & 3-step #063 progression
             page.click("#authTabRegister")
             assert "is-active" in (page.get_attribute("#registerForm", "class") or "")
             assert page.get_attribute("#authTabRegister", "aria-selected") == "true"
+            page.fill("#regUsername", "u063student")
+            page.click("#registerSubmitBtn")
+            page.wait_for_selector('#u063Stage .u063-q[data-step="1"]:not(.wait)')
+            page.fill("#regEmail", "u063student@example.com")
+            page.click("#registerSubmitBtn")
+            page.wait_for_selector('#u063Stage .u063-q[data-step="2"]:not(.wait)')
+            assert page.locator("#u063Chips .u063-chip").count() == 2
 
             page.click("#authTabLogin")
             assert "is-active" in (page.get_attribute("#loginForm", "class") or "")

@@ -227,40 +227,49 @@ a,button{{display:inline-block;padding:10px 16px;border-radius:10px;background:#
                 return True
             src = str(state_info.get("source") or "web")
             tkt = str(state_info.get("ticket") or "")
+            ret_origin = str(state_info.get("return_origin") or "").strip().rstrip("/")
             if tkt:
                 store_ext_ticket(tkt, user["token"], user)
             hdr_cookie = f"onluyen_session={user['token']}; Path=/; Max-Age={30 * 86400}; SameSite=Lax; HttpOnly"
-            payload_json = json.dumps({"ok": True, "message": msg, "token": user["token"], "user": user, "source": src}, ensure_ascii=False)
-            if src in ("extension", "widget", "quizpeek"):
-                note = f"{msg} Tab này sẽ tự đóng — quay lại popup Extension để tiếp tục."
+            payload_json = json.dumps(
+                {"ok": True, "message": msg, "token": user["token"], "user": user, "source": src, "return_origin": ret_origin},
+                ensure_ascii=False,
+            )
+            web_dest = f"{ret_origin}/#google_token={urllib.parse.quote(user['token'])}" if ret_origin else f"/#google_token={urllib.parse.quote(user['token'])}"
+            if src in ("extension", "widget", "quizpeek", "web_popup"):
+                note = f"{msg} Tab này sẽ tự đóng — quay lại cửa sổ trước để tiếp tục."
             elif src == "android":
-                note = f"{msg} Chạm nút bên dưới nếu ứng dụng chưa tự mở lại."
+                note = f"{msg} Chạm nút bên dưới để quay lại ứng dụng OnLuyen Studio."
             else:
                 note = f"{msg} Đang chuyển vào OnLuyen Studio…"
-            btn_href = (
-                f"onluyenstudio://auth?token={urllib.parse.quote(user['token'])}"
-                if src == "android"
-                else "/"
-            )
+            android_href = f"onluyenstudio://auth?token={urllib.parse.quote(user['token'])}"
+            btn_href = android_href if src == "android" else web_dest
             btn_label = "Quay lại ứng dụng OnLuyen Studio" if src == "android" else "Vào OnLuyen Studio"
             html_doc = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Đăng nhập Google thành công</title>
 <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#090D13;color:#F0F4F8;font-family:system-ui,sans-serif;padding:20px}}
 .card{{max-width:420px;width:100%;background:#121824;border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:22px;text-align:center}}
 h1{{margin:0 0 8px;font-size:19px;color:#10B981}}p{{margin:0 0 14px;color:#A2B0C2;font-size:13.5px;line-height:1.5}}
-a{{display:inline-block;padding:10px 16px;border-radius:10px;background:#6857F5;color:#fff;text-decoration:none;font-weight:700}}</style></head>
+a{{display:inline-block;padding:12px 18px;border-radius:12px;background:#6857F5;color:#fff;text-decoration:none;font-weight:700}}</style></head>
 <body><div class="card"><h1>Đăng nhập Google thành công</h1><p>{_esc(note)}</p><a href="{_esc(btn_href)}" id="retBtn">{_esc(btn_label)}</a></div>
 <script>
 (function(){{
   var res={payload_json};
+  var webDest={json.dumps(web_dest)};
   try{{localStorage.setItem('onluyen.dashboard.auth_token',res.token);}}catch(e){{}}
-  try{{if(window.opener && !window.opener.closed){{window.opener.postMessage({{type:'onluyen_google_auth',ok:true,token:res.token,user:res.user}},'*');}}}}catch(e){{}}
-  if(res.source==='extension' || res.source==='widget' || res.source==='quizpeek'){{
-    setTimeout(function(){{window.close();}},1000);
+  var delivered=false;
+  try{{
+    if(window.opener && !window.opener.closed){{
+      window.opener.postMessage({{type:'onluyen_google_auth',ok:true,token:res.token,user:res.user}},'*');
+      delivered=true;
+    }}
+  }}catch(e){{}}
+  if(res.source==='extension' || res.source==='widget' || res.source==='quizpeek' || (res.source==='web_popup' && delivered)){{
+    setTimeout(function(){{window.close();}},600);
   }}else if(res.source==='android'){{
-    setTimeout(function(){{window.location.href={json.dumps(btn_href)};}},350);
+    setTimeout(function(){{window.location.href={json.dumps(android_href)};}},300);
   }}else{{
-    setTimeout(function(){{window.location.replace('/');}},600);
+    setTimeout(function(){{window.location.replace(webDest);}},450);
   }}
 }})();
 </script></body></html>"""

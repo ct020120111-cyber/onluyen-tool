@@ -74,16 +74,28 @@ def _prune_locked(now: float) -> None:
         _EXT_TICKETS.pop(k, None)
 
 
-def create_oauth_state(source: str = "web", ticket: str = "", redirect_uri: str = DEFAULT_REDIRECT_URI) -> str:
+def create_oauth_state(
+    source: str = "web",
+    ticket: str = "",
+    redirect_uri: str = DEFAULT_REDIRECT_URI,
+    return_origin: str = "",
+) -> str:
     """Issue a short-lived anti-CSRF OAuth state token."""
     now = time.time()
     state = secrets.token_urlsafe(24)
+    origin_clean = ""
+    raw_origin = str(return_origin or "").strip()
+    if raw_origin:
+        parsed = urllib.parse.urlsplit(raw_origin)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            origin_clean = f"{parsed.scheme}://{parsed.netloc}"
     with _STATE_LOCK:
         _prune_locked(now)
         _PENDING_STATES[state] = {
             "source": str(source or "web")[:32],
             "ticket": str(ticket or "")[:96],
             "redirect_uri": str(redirect_uri or DEFAULT_REDIRECT_URI),
+            "return_origin": origin_clean,
             "exp": now + _STATE_TTL_SECONDS,
         }
     return state

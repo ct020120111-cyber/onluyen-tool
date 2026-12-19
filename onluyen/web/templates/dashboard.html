@@ -160,8 +160,11 @@
         <button type="button" id="authThemeToggle" class="themeToggle" aria-label="Đổi giao diện sáng tối" title="Đổi giao diện sáng tối"><svg class="u219-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="currentColor"/><g stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></g></svg><svg class="u219-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.8A5.6 5.6 0 0 1 6.2 2.5a5.6 5.6 0 1 0 7.3 7.3z" fill="currentColor"/></svg></button>
         <select class="astraLang" id="authLangSelect" aria-label="Chọn ngôn ngữ"><option value="vi">🇻🇳 Tiếng Việt</option><option value="en">🇬🇧 English</option></select>
       </div>
-      <div class="astraFormWrap" id="authCard">
-        <div class="astraKicker">ONLUYEN STUDIO</div>
+      <div class="astraFormWrap u062-wrap" id="authCard">
+        <div class="u062-brand-row">
+          <span class="u062-logo" aria-hidden="true"></span>
+          <div class="astraKicker" style="margin-bottom:0">ONLUYEN STUDIO</div>
+        </div>
         <h2 id="authHeadingText">Chào mừng trở lại!</h2>
         <p class="astraIntro" id="authSubtitle">Đăng nhập để tiếp tục quản lý và sử dụng OnLuyen Tool.</p>
         <div class="astraTabs" id="authTabsNav" role="tablist" aria-label="Chọn hình thức tài khoản">
@@ -176,17 +179,29 @@
             <span>Tài khoản đã nhớ: <strong id="authSavedName">—</strong></span>
             <button type="button" class="soft astraSavedBtn" id="authFillSavedBtn">Điền nhanh</button>
           </div>
-          <label for="authUsername" id="lblLoginUser" style="display:block;margin:0 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)">Tên tài khoản</label>
-          <div class="ux-input-box" id="authUserBox"><input id="authUsername" autocomplete="username" placeholder="Nhập tên tài khoản (3–64 ký tự)"></div>
-          <div class="ux-pw-head"><label for="authPassword" id="lblLoginPass" style="font-size:12px;font-weight:700;color:var(--ux-ink-2)">Mật khẩu</label><span class="ux-caps-warn" id="authCapsWarn" aria-live="polite">Caps Lock đang bật</span></div>
-          <div class="ux-input-box" id="authPwBox"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu"><button type="button" class="ux-eye" id="authTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg></button></div>
-          <div class="astraOptions">
+          <div class="u062-f" id="authUserF">
+            <label for="authUsername" id="lblLoginUser">Tên tài khoản</label>
+            <div class="ux-input-box u062-box" id="authUserBox"><input id="authUsername" autocomplete="username" placeholder="Nhập tên tài khoản (3–64 ký tự)"></div>
+          </div>
+          <div class="u062-f u062-pw" id="authPwF">
+            <div class="ux-pw-head"><label for="authPassword" id="lblLoginPass">Mật khẩu</label><span class="ux-caps-warn u062-caps" id="authCapsWarn" aria-live="polite">Caps Lock đang bật</span></div>
+            <div class="ux-input-box u062-box" id="authPwBox"><input id="authPassword" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu"><button type="button" class="ux-eye u062-eye" id="authTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg></button></div>
+            <div class="u062-err"><span id="authError" role="alert" aria-live="polite"></span></div>
+          </div>
+          <div class="astraOptions u062-row">
             <label class="astraRemember"><input type="checkbox" id="authRemember" checked> <span id="lblRemember">Ghi nhớ tài khoản</span></label>
             <a href="#" id="authForgotLink">Quên mật khẩu?</a>
           </div>
-          <button type="submit" id="authSubmitBtn" class="astraSubmit">Đăng nhập <span aria-hidden="true">→</span></button>
-          <button type="button" id="googleAuthLoginBtn" class="astraGoogleBtn"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg><span id="lblGoogleLogin">Tiếp tục với Google</span></button>
-          <p id="authError" class="small" style="color:var(--ux-danger);margin:10px 0 0;min-height:18px;font-weight:650" aria-live="polite"></p>
+          <button type="submit" id="authSubmitBtn" class="astraSubmit u062-go"><span>Đăng nhập →</span><i aria-hidden="true"></i><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 13.5l4.5 4.5L20 8.5"/></svg></button>
+          <div class="u401-sep"><span id="lblOrGoogleLogin">HOẶC</span></div>
+          <button type="button" id="googleAuthLoginBtn" class="u401-b">
+            <span class="u401-ic" aria-hidden="true">
+              <svg class="u401-g" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+              <svg class="u401-arc" viewBox="0 0 20 20"><g><circle cx="10" cy="10" r="8" stroke="#EA4335" stroke-dashoffset="0"/><circle cx="10" cy="10" r="8" stroke="#4285F4" stroke-dashoffset="-12.57"/><circle cx="10" cy="10" r="8" stroke="#34A853" stroke-dashoffset="-25.13"/><circle cx="10" cy="10" r="8" stroke="#FBBC05" stroke-dashoffset="-37.7"/></g></svg>
+              <svg class="u401-ck" viewBox="0 0 20 20"><path d="M4.8 10.4l3.4 3.4 7-7.4"/></svg>
+            </span>
+            <span class="u401-lb"><span class="s0" id="lblGoogleLogin">Tiếp tục với Google</span><span class="s1" aria-hidden="true">Đang kết nối…</span><span class="s2" aria-hidden="true">Đã đăng nhập</span></span>
+          </button>
           <div class="astraForgotBox" id="authForgotBox" hidden>
             <strong style="display:block;font-size:13px;margin-bottom:4px" id="forgotBoxTitle">Khôi phục tài khoản qua Admin Discord</strong>
             <p class="small" style="margin:0 0 8px" id="forgotBoxDesc">Nhập tên tài khoản hoặc Gmail của bạn để gửi yêu cầu hỗ trợ trực tiếp cho Admin:</p>
@@ -196,30 +211,61 @@
           </div>
         </form>
 
-        <form class="astraForm" id="registerForm" aria-hidden="true" novalidate>
-          <label for="regUsername" id="lblRegUser" style="display:block;margin:0 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)">Tên tài khoản</label>
-          <div class="ux-input-box" id="regUserBox"><input id="regUsername" autocomplete="username" placeholder="Tạo tên tài khoản (3–64 ký tự, không dấu cách)"></div>
-          <label for="regEmail" id="lblRegEmail" style="display:block;margin:8px 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)">Email khôi phục</label>
-          <div class="ux-input-box" id="regEmailBox"><input id="regEmail" type="email" autocomplete="email" placeholder="Nhập địa chỉ email (vd: ten@gmail.com)"></div>
-          <div class="ux-pw-head"><label for="regPassword" id="lblRegPass" style="font-size:12px;font-weight:700;color:var(--ux-ink-2)">Mật khẩu</label><span class="small" style="font-size:11px">Tối thiểu 4 ký tự</span></div>
-          <div class="ux-input-box" id="regPwBox"><input id="regPassword" type="password" autocomplete="new-password" placeholder="Tạo mật khẩu mới"><button type="button" class="ux-eye" id="regTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg></button></div>
-          <div class="u036-wrap" id="regPwStrength">
-            <div class="u036-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-            <div class="u036-lv"><span id="lblPwStrength">Độ mạnh mật khẩu</span><b id="regPwWord">Chưa nhập</b></div>
-            <ul class="u036-rules" id="regPwRules">
-              <li class="u036-r" data-r="len"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>8+ ký tự</span></li>
-              <li class="u036-r" data-r="up"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Chữ viết hoa</span></li>
-              <li class="u036-r" data-r="num"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Có chữ số</span></li>
-              <li class="u036-r" data-r="sym"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Ký tự đặc biệt</span></li>
-            </ul>
+        <form class="astraForm u063-form" id="registerForm" aria-hidden="true" novalidate>
+          <div class="u063" id="u063Card">
+            <div class="u063-bar" id="u063Bar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="u063-chips" id="u063Chips" aria-label="Thông tin đã nhập"></div>
+            <div class="u063-stage" id="u063Stage">
+              <div class="u063-q" data-step="0">
+                <small>1 / 3</small>
+                <label for="regUsername" id="lblRegUser">Bạn muốn gọi tài khoản là gì?</label>
+                <div class="u063-in" id="regUserBox"><input id="regUsername" autocomplete="username" placeholder="Tên tài khoản (3–64 ký tự, không dấu cách)" data-k="name"></div>
+                <div class="u063-msg" aria-live="polite">Tên tài khoản dùng để đăng nhập và hiển thị trên hệ thống</div>
+              </div>
+              <div class="u063-q wait" data-step="1">
+                <small>2 / 3</small>
+                <label for="regEmail" id="lblRegEmail">Email khôi phục của bạn?</label>
+                <div class="u063-in" id="regEmailBox"><input id="regEmail" type="email" autocomplete="email" placeholder="ten@gmail.com" data-k="mail"></div>
+                <div class="u063-msg" aria-live="polite">Dùng để liên kết với Google OAuth và hỗ trợ khôi phục</div>
+              </div>
+              <div class="u063-q wait" data-step="2">
+                <small>3 / 3</small>
+                <label for="regPassword" id="lblRegPass">Chọn mật khẩu cho tài khoản</label>
+                <div class="u063-in" id="regPwBox"><input id="regPassword" type="password" autocomplete="new-password" placeholder="Tối thiểu 4 ký tự" data-k="pw"><button type="button" class="ux-eye u062-eye" id="regTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg></button></div>
+                <div class="u036-wrap" id="regPwStrength">
+                  <div class="u036-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+                  <div class="u036-lv"><span id="lblPwStrength">Độ mạnh mật khẩu</span><b id="regPwWord">Chưa nhập</b></div>
+                  <ul class="u036-rules" id="regPwRules">
+                    <li class="u036-r" data-r="len"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>8+ ký tự</span></li>
+                    <li class="u036-r" data-r="up"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Chữ viết hoa</span></li>
+                    <li class="u036-r" data-r="num"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Có chữ số</span></li>
+                    <li class="u036-r" data-r="sym"><i aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5.5 10.5l3 3 6-6.5"/></svg></i><span>Ký tự đặc biệt</span></li>
+                  </ul>
+                </div>
+                <label for="regConfirmPassword" id="lblRegConfirm" class="u063-sub-lbl">Xác nhận mật khẩu</label>
+                <div class="u063-in" id="regConfirmBox"><input id="regConfirmPassword" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu"></div>
+                <label for="regInitialKey" id="lblRegKey" class="u063-sub-lbl">Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)</label>
+                <div class="u063-in"><input id="regInitialKey" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-..."></div>
+                <div class="u063-msg" aria-live="polite"></div>
+              </div>
+              <div class="u063-done" id="u063Done" aria-hidden="true">
+                <span><svg viewBox="0 0 36 36"><path d="M9 18.5l6 6L27 12"/></svg></span>
+                <b>Tạo tài khoản thành công</b>
+                <p class="u063-who" id="u063DoneWho"></p>
+              </div>
+            </div>
+            <button type="submit" id="registerSubmitBtn" class="u063-next"><span id="regBtnText">Tiếp tục</span><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10M10 5l4 4-4 4"/></svg></button>
+            <p id="registerError" class="small" style="color:var(--ux-danger);margin:8px 0 0;min-height:18px;font-weight:650" aria-live="polite"></p>
+            <div class="u401-sep"><span id="lblOrGoogleReg">HOẶC</span></div>
+            <button type="button" id="googleAuthRegBtn" class="u401-b">
+              <span class="u401-ic" aria-hidden="true">
+                <svg class="u401-g" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+                <svg class="u401-arc" viewBox="0 0 20 20"><g><circle cx="10" cy="10" r="8" stroke="#EA4335" stroke-dashoffset="0"/><circle cx="10" cy="10" r="8" stroke="#4285F4" stroke-dashoffset="-12.57"/><circle cx="10" cy="10" r="8" stroke="#34A853" stroke-dashoffset="-25.13"/><circle cx="10" cy="10" r="8" stroke="#FBBC05" stroke-dashoffset="-37.7"/></g></svg>
+                <svg class="u401-ck" viewBox="0 0 20 20"><path d="M4.8 10.4l3.4 3.4 7-7.4"/></svg>
+              </span>
+              <span class="u401-lb"><span class="s0" id="lblGoogleReg">Đăng ký nhanh bằng Google</span><span class="s1" aria-hidden="true">Đang kết nối…</span><span class="s2" aria-hidden="true">Đã đăng nhập</span></span>
+            </button>
           </div>
-          <label for="regConfirmPassword" id="lblRegConfirm" style="display:block;margin:6px 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)">Xác nhận mật khẩu</label>
-          <div class="ux-input-box" id="regConfirmBox"><input id="regConfirmPassword" type="password" autocomplete="new-password" placeholder="Nhập lại mật khẩu"></div>
-          <label for="regInitialKey" id="lblRegKey" style="display:block;margin:6px 0 5px;font-size:12px;font-weight:700;color:var(--ux-ink-2)">Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)</label>
-          <div class="ux-input-box"><input id="regInitialKey" autocomplete="off" placeholder="DYN-... hoặc KEY-... hoặc VIP-... (có thể bỏ trống)"></div>
-          <button type="submit" id="registerSubmitBtn" class="astraSubmit">Tạo tài khoản <span aria-hidden="true">→</span></button>
-          <button type="button" id="googleAuthRegBtn" class="astraGoogleBtn"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg><span id="lblGoogleReg">Đăng ký nhanh bằng Google</span></button>
-          <p id="registerError" class="small" style="color:var(--ux-danger);margin:10px 0 0;min-height:18px;font-weight:650" aria-live="polite"></p>
         </form>
         </div>
 

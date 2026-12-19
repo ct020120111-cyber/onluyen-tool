@@ -10,7 +10,14 @@
     "scripting",
     "tabs",
     "clipboardWrite",
-    "contentSettings"
+    "contentSettings",
+    "declarativeNetRequest"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["oauth_callback.html"],
+      "matches": ["<all_urls>"]
+    }
   ],
   "host_permissions": [
     "http://*/*",

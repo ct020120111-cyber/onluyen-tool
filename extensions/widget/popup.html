@@ -4,80 +4,268 @@
   <meta charset="utf-8">
   <title>OnLuyen Studio Widget</title>
   <style>
-    body{margin:0;padding:12px;width:320px;background:#0f172a;color:#f1f5f9;font:12.5px/1.45 system-ui,sans-serif}
-    h1{margin:0 0 8px;font-size:14.5px;display:flex;align-items:center;justify-content:space-between}
-    .ver{font-size:11px;color:#93c5fd;font-weight:700}
-    .box{padding:10px;border-radius:12px;background:#16223b;border:1px solid #26395f;margin-bottom:10px}
-    .subHead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-size:11.5px;font-weight:700;color:#cbd5e1}
-    label{display:block;font-size:11px;color:#94a3b8;margin-bottom:3px}
-    input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e2e8f0;font-size:12px;margin-bottom:7px}
-    .row{display:flex;gap:6px}
-    .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0b1220;padding:3px;border-radius:9px;margin-bottom:8px}
-    .tab{padding:5px;border-radius:7px;background:transparent;color:#94a3b8;font-size:11.5px;font-weight:700}
-    .tab.active{background:#6A57F2;color:#fff}
-    button{flex:1;padding:8px;border:0;border-radius:8px;background:#6A57F2;color:#fff;font-weight:700;font-size:12px;cursor:pointer}
-    button.soft{background:#253554;color:#e2e8f0}
-    button.google{background:#fff;color:#111827;margin-top:6px;display:flex;align-items:center;justify-content:center;gap:6px;width:100%}
-    .msg{font-size:11px;color:#fbbf24;margin-top:6px;min-height:14px}
-    .acc{font-size:12px;padding:4px 0;border-top:1px solid #243456}
-    .acc:first-child{border-top:0}
-    .badge{font-size:10px;padding:2px 7px;border-radius:999px;background:#14532d;color:#6ee7b7;font-weight:700}
-    .userMeta{font-size:11px;color:#94a3b8;margin-bottom:8px}
+    :root{
+      color-scheme:dark light;
+      --ux-page:#07080D; --ux-surface:#13141C; --ux-surface-2:#1A1B25; --ux-surface-3:#252632;
+      --ux-ink:#F4F0E8; --ux-ink-2:rgba(244,240,232,.7); --ux-ink-3:rgba(244,240,232,.46);
+      --ux-line:rgba(255,255,255,.08); --ux-line-2:rgba(255,255,255,.16);
+      --ux-accent:#B7A4FF; --ux-accent-2:#7DB4FF; --ux-accent-soft:rgba(183,164,255,.15);
+      --ux-accent-ink:#0B0C12; --ux-mint:#7EE8C0; --ux-warn:#FFB26B; --ux-danger:#FF7D8C;
+      --ux-shadow-strong:rgba(0,0,0,.65);
+      --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+      --ux-ease:cubic-bezier(.2,.8,.2,1); --ux-spring:cubic-bezier(.34,1.45,.64,1);
+    }
+    @media(prefers-color-scheme:light){
+      :root{
+        color-scheme:light;
+        --ux-page:#F4F2EE; --ux-surface:#FFFFFF; --ux-surface-2:#F5F3EF; --ux-surface-3:#EAE7E1;
+        --ux-ink:#16151B; --ux-ink-2:#57535F; --ux-ink-3:#8E8A97;
+        --ux-line:rgba(22,21,27,.09); --ux-line-2:rgba(22,21,27,.17);
+        --ux-accent:#6A57F2; --ux-accent-2:#2F8FE0; --ux-accent-soft:rgba(106,87,242,.12);
+        --ux-accent-ink:#FFFFFF; --ux-mint:#119C72; --ux-warn:#D6731E; --ux-danger:#D93A55;
+        --ux-shadow-strong:rgba(40,30,80,.28);
+        --ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+      }
+    }
+    *{box-sizing:border-box}
+    body{margin:0;padding:12px;width:356px;background:var(--ux-page);color:var(--ux-ink);font:12.5px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
     [hidden]{display:none!important}
+    button{font:inherit;cursor:pointer}
+    h1{margin:0 0 10px;font-size:14.5px;font-weight:800;display:flex;align-items:center;justify-content:space-between;letter-spacing:-.02em}
+    .ver{font-size:10.5px;padding:2px 8px;border-radius:999px;background:var(--ux-accent-soft);color:var(--ux-accent);font-weight:800}
+    .u062-card{position:relative;border-radius:22px;background:var(--ux-surface);box-shadow:0 0 0 1px var(--ux-line),0 18px 40px -24px var(--ux-shadow-strong);padding:14px;margin-bottom:10px;overflow:hidden}
+    .u062-card.shake{animation:u062-no .5s cubic-bezier(.36,.07,.19,.97)}
+    @keyframes u062-no{15%{transform:translateX(-8px) rotate(-.5deg)}30%{transform:translateX(7px) rotate(.4deg)}45%{transform:translateX(-5px)}60%{transform:translateX(3px)}75%{transform:translateX(-2px)}}
+    .u062-top-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;border-radius:999px;background:var(--ux-surface-2);border:1px solid var(--ux-line);margin-bottom:12px}
+    .u062-top-tabs button{height:30px;border:0;border-radius:999px;background:transparent;color:var(--ux-ink-2);font-size:12px;font-weight:750}
+    .u062-top-tabs button.is-on{background:var(--ux-ink);color:var(--ux-page)}
+    .u062-pane.is-hidden{display:none!important}
+    .u062-head{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+    .u062-logo{width:34px;height:34px;flex:none;border-radius:11px;background:var(--ux-grad)}
+    .u062-head h3{margin:0;font-size:16px;font-weight:850;letter-spacing:-.035em}
+    .u062-head p{margin:1px 0 0;font-size:11.5px;color:var(--ux-ink-3)}
+    .u062-f{position:relative;margin-bottom:9px}
+    .u062-f label{display:block;margin-bottom:4px;font-size:11.5px;font-weight:700;color:var(--ux-ink-2)}
+    .u062-box{position:relative;display:flex;align-items:center;height:40px;border-radius:12px;background:var(--ux-surface-2);box-shadow:inset 0 0 0 1.5px transparent;transition:box-shadow .25s,background-color .25s}
+    .u062-box:focus-within{background:var(--ux-surface);box-shadow:inset 0 0 0 1.5px var(--ux-accent),0 0 0 3px var(--ux-accent-soft)}
+    .u062-f.bad .u062-box{box-shadow:inset 0 0 0 1.5px var(--ux-danger);background:color-mix(in srgb,var(--ux-danger) 6%,var(--ux-surface))}
+    .u062-box input{flex:1;min-width:0;height:100%;border:0;padding:0 12px;background:none;font-size:13px;font-weight:600;color:var(--ux-ink);outline:none}
+    .u062-box input::placeholder{color:var(--ux-ink-3);font-weight:500}
+    .u062-eye{width:36px;height:36px;margin-right:2px;border:0;padding:0;border-radius:10px;display:grid;place-items:center;background:none;color:var(--ux-ink-3)}
+    .u062-eye svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+    .u062-lid{transform-origin:12px 12px;transition:transform .35s var(--ux-spring)}
+    .u062-eye[aria-pressed="false"] .u062-lid{transform:scaleY(.5)}
+    .u062-slash{stroke-dasharray:24;stroke-dashoffset:0;transition:stroke-dashoffset .35s var(--ux-ease)}
+    .u062-eye[aria-pressed="true"] .u062-slash{stroke-dashoffset:24}
+    .u062-caps{position:absolute;right:0;top:0;font-size:10.5px;font-weight:800;color:var(--ux-warn);opacity:0;transition:opacity .2s}
+    .u062-caps.on{opacity:1}
+    .u062-err{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s var(--ux-ease)}
+    .u062-err>span{overflow:hidden;min-height:0;font-size:11.5px;font-weight:650;color:var(--ux-danger)}
+    .u062-err>span::before{content:"";display:block;height:4px}
+    .u062-f.bad .u062-err{grid-template-rows:1fr}
+    .u062-row{display:flex;justify-content:flex-end;margin:-2px 0 8px}
+    .u062-row a{font-size:11.5px;font-weight:700;color:var(--ux-accent);text-decoration:none}
+    .u062-forgot-hint{font-size:11px;color:var(--ux-ink-2);background:var(--ux-surface-2);border-radius:10px;padding:7px 9px;margin:-2px 0 8px;line-height:1.45}
+    .u062-go{position:relative;display:flex;align-items:center;justify-content:center;width:100%;height:42px;margin:0 auto;border:0;border-radius:13px;background:var(--ux-ink);color:var(--ux-page);font-size:13.5px;font-weight:760;overflow:hidden;transition:width .45s var(--ux-spring),border-radius .45s var(--ux-spring),background-color .4s}
+    .u062-go span{transition:opacity .2s}
+    .u062-go i{position:absolute;left:50%;top:50%;width:19px;height:19px;margin:-9.5px 0 0 -9.5px;border-radius:50%;border:2.2px solid currentColor;border-right-color:transparent;opacity:0;animation:u062-spin .7s linear infinite}
+    .u062-go svg{position:absolute;left:50%;top:50%;width:22px;height:22px;margin:-11px 0 0 -11px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .u062-go svg path{stroke-dasharray:26;stroke-dashoffset:26;transition:stroke-dashoffset .4s var(--ux-ease) .1s}
+    .u062-go.busy,.u062-go.ok{width:42px;border-radius:21px}
+    .u062-go.busy span,.u062-go.ok span{opacity:0}
+    .u062-go.busy i{opacity:1}
+    .u062-go.ok{background:var(--ux-mint);color:var(--ux-accent-ink)}
+    .u062-go.ok svg path{stroke-dashoffset:0}
+    @keyframes u062-spin{to{transform:rotate(360deg)}}
+    .u063{display:flex;flex-direction:column}
+    .u063-bar{display:flex;gap:5px}
+    .u063-bar i{flex:1;height:4px;border-radius:3px;background:var(--ux-surface-3);overflow:hidden}
+    .u063-bar i::after{content:"";display:block;height:100%;border-radius:inherit;background:var(--ux-grad);transform:scaleX(0);transform-origin:0 50%;transition:transform .5s var(--ux-ease)}
+    .u063-bar i.on::after{transform:none}
+    .u063-chips{display:flex;flex-wrap:wrap;gap:5px;min-height:10px;margin-top:9px}
+    .u063-chip{height:26px;padding:0 10px 0 6px;border:0;border-radius:999px;display:inline-flex;align-items:center;gap:5px;background:var(--ux-surface-2);font-size:11px;font-weight:700;color:var(--ux-ink-2);max-width:100%}
+    .u063-chip i{width:15px;height:15px;border-radius:50%;display:grid;place-items:center;background:var(--ux-mint);color:var(--ux-accent-ink);flex:none}
+    .u063-chip i svg{width:9px;height:9px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .u063-chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .u063-stage{position:relative;min-height:132px;margin-top:6px}
+    .u063-q{position:relative;transition:transform .45s var(--ux-ease),opacity .3s}
+    .u063-q.out,.u063-q.wait{position:absolute;inset:0 auto auto 0;right:0;opacity:0;pointer-events:none}
+    .u063-q.out{transform:translateY(-24px)}
+    .u063-q.wait{transform:translateY(26px)}
+    .u063-q small{font-size:11px;font-weight:800;letter-spacing:.06em;color:var(--ux-accent)}
+    .u063-q label{display:block;margin:3px 0 8px;font-size:16px;font-weight:850;line-height:1.25;letter-spacing:-.035em}
+    .u063-in{position:relative;display:flex;align-items:center;border-bottom:2px solid var(--ux-line-2);transition:border-color .25s}
+    .u063-in:focus-within{border-color:var(--ux-accent)}
+    .u063-q.bad .u063-in{border-color:var(--ux-danger)}
+    .u063-in input{flex:1;min-width:0;height:38px;border:0;padding:0;background:none;font-size:14.5px;font-weight:650;color:var(--ux-ink);outline:none}
+    .u063-msg{min-height:16px;margin-top:5px;font-size:11px;font-weight:650;color:var(--ux-ink-3)}
+    .u063-q.bad .u063-msg{color:var(--ux-danger)}
+    .u063-meter{display:flex;gap:4px;margin-top:7px}
+    .u063-meter i{flex:1;height:4px;border-radius:2px;background:var(--ux-surface-3);transition:background-color .3s}
+    .u063-done{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;opacity:0;transform:scale(.92);pointer-events:none;transition:opacity .35s,transform .5s var(--ux-spring)}
+    .u063.is-done .u063-done{opacity:1;transform:none;pointer-events:auto}
+    .u063-done span{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;background:var(--ux-mint);color:var(--ux-accent-ink)}
+    .u063-done span svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .u063-done b{margin-top:10px;font-size:15px;font-weight:850}
+    .u063-done p{margin:3px 0 0;font-size:11.5px;color:var(--ux-ink-3)}
+    .u063-next{width:100%;height:40px;margin-top:6px;border:0;border-radius:13px;display:flex;align-items:center;justify-content:center;gap:6px;background:var(--ux-ink);color:var(--ux-page);font-size:13.5px;font-weight:760}
+    .u063-next svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+    .u401-wrap{margin-top:10px}
+    .u401-div{display:flex;align-items:center;gap:8px;margin-bottom:9px;color:var(--ux-ink-3);font-size:10px;font-weight:800;letter-spacing:.12em}
+    .u401-div::before,.u401-div::after{content:"";flex:1;height:1px;background:var(--ux-line)}
+    .u401-b{--bg:#131314;--bd:#8E918F;--fg:#E3E3E3;--sh:rgba(0,0,0,.75);position:relative;isolation:isolate;width:100%;height:40px;display:flex;align-items:center;justify-content:center;padding:0 16px 0 12px;border:1px solid var(--bd);border-radius:20px;background:var(--bg);color:var(--fg);font-family:Roboto,"Google Sans",-apple-system,BlinkMacSystemFont,sans-serif;font-size:13.5px;font-weight:500;letter-spacing:.2px;white-space:nowrap}
+    @media(prefers-color-scheme:light){.u401-b{--bg:#FFFFFF;--bd:#747775;--fg:#1F1F1F;--sh:rgba(60,64,67,.32)}}
+    .u401-ic{position:relative;width:19px;height:19px;flex:none;margin-right:9px}
+    .u401-ic svg{position:absolute;inset:0;width:19px;height:19px;overflow:visible}
+    .u401-g{transition:transform .5s var(--ux-spring),opacity .25s}
+    .u401-arc{opacity:0;transform:scale(.35) rotate(-120deg);transition:transform .55s var(--ux-spring),opacity .2s}
+    .u401-arc g{transform-origin:10px 10px;animation:u062-spin .9s linear infinite}
+    .u401-arc circle{fill:none;stroke-width:2.6;stroke-linecap:round;stroke-dasharray:8.6 41.7}
+    .u401-ck{opacity:0;transform:scale(.4);transition:transform .5s var(--ux-spring),opacity .2s}
+    .u401-ck path{fill:none;stroke:#34A853;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:18;stroke-dashoffset:18}
+    .u401-b.is-busy .u401-g,.u401-b.is-ok .u401-g{opacity:0;transform:scale(.3) rotate(90deg)}
+    .u401-b.is-busy .u401-arc{opacity:1;transform:none}
+    .u401-b.is-ok .u401-arc{opacity:0}
+    .u401-b.is-ok .u401-ck{opacity:1;transform:none}
+    .u401-b.is-ok .u401-ck path{stroke-dashoffset:0}
+    .u401-lb{position:relative;display:grid;grid-template-columns:minmax(0,1fr);overflow-x:clip}
+    .u401-lb span{grid-area:1/1;justify-self:center;transition:opacity .22s,transform .45s var(--ux-spring)}
+    .u401-lb .s1,.u401-lb .s2{opacity:0;transform:translateY(9px)}
+    .u401-b.is-busy .u401-lb .s0,.u401-b.is-ok .u401-lb .s0{opacity:0;transform:translateY(-9px)}
+    .u401-b.is-busy .u401-lb .s1,.u401-b.is-ok .u401-lb .s2{opacity:1;transform:none}
+    .u401-err{margin:6px 0 0;font-size:11px;font-weight:650;color:var(--ux-danger);text-align:center}
+    .u062-hi-row{display:flex;align-items:center;gap:10px}
+    .u062-av{width:38px;height:38px;flex:none;border-radius:50%;background:radial-gradient(circle at 38% 32%,#FFE2C2,#F2A27A 45%,#B5577A);box-shadow:0 0 0 2px var(--ux-surface),0 0 0 4px var(--ux-mint);display:grid;place-items:center;color:#fff;font-weight:800;font-size:14px;overflow:hidden}
+    .u062-av img{width:100%;height:100%;object-fit:cover}
+    .u062-hi-meta{flex:1;min-width:0}
+    .u062-hi-meta strong{display:block;font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .u062-hi-meta span{display:block;font-size:11px;color:var(--ux-ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .u062-switch-btn{height:30px;padding:0 11px;border:0;border-radius:999px;background:var(--ux-surface-2);color:var(--ux-ink);font-size:11px;font-weight:700;flex:none}
+    .box{padding:12px;border-radius:16px;background:var(--ux-surface);border:1px solid var(--ux-line);margin-bottom:10px}
+    .box label{display:block;font-size:11px;font-weight:700;color:var(--ux-ink-2);margin-bottom:4px}
+    .box input{width:100%;padding:8px 10px;border-radius:10px;border:1px solid var(--ux-line-2);background:var(--ux-surface-2);color:var(--ux-ink);font-size:12px;margin-bottom:8px}
+    .row{display:flex;gap:6px}
+    .btn{flex:1;padding:8px;border:0;border-radius:10px;background:var(--ux-accent);color:var(--ux-accent-ink);font-weight:700;font-size:12px}
+    .btn.soft{background:var(--ux-surface-2);color:var(--ux-ink);border:1px solid var(--ux-line)}
+    .msg{font-size:11px;color:var(--ux-warn);margin-top:6px;min-height:14px}
+    .acc{font-size:12px;padding:4px 0;border-top:1px solid var(--ux-line)}
+    .acc:first-child{border-top:0}
   </style>
 </head>
 <body>
   <h1>OnLuyen Studio <span class="ver">v1.1.0</span></h1>
 
-  <div class="box" id="authBox">
-    <div class="subHead">
-      <span>Tài khoản OnLuyen</span>
-      <span class="badge" id="authStatusBadge" hidden>Đã đăng nhập</span>
+  <div class="u062-card" id="u062AuthCard">
+    <div class="u062-top-tabs" id="extAuthGuestHead">
+      <button id="extTabLogin" class="is-on" type="button">Đăng nhập</button>
+      <button id="extTabRegister" type="button">Đăng ký</button>
     </div>
 
-    <div id="authSignedInView" hidden>
-      <div class="userMeta">
-        <strong id="authUserName" style="color:#fff;font-size:12.5px">User</strong><br>
-        <span id="authUserEmail"></span>
-      </div>
-      <div class="row">
-        <button id="authLogoutBtn" class="soft" type="button">Đăng xuất</button>
+    <div id="extAuthGuestStage">
+      <form class="u062-pane" id="extLoginPane" novalidate>
+        <div class="u062-head">
+          <span class="u062-logo" aria-hidden="true"></span>
+          <div>
+            <h3>Chào mừng trở lại</h3>
+            <p>Đăng nhập tài khoản Extension độc lập</p>
+          </div>
+        </div>
+        <div class="u062-f" id="extLoginUserF">
+          <label for="extLoginUser">Email hoặc tên tài khoản</label>
+          <div class="u062-box"><input id="extLoginUser" type="text" autocomplete="username" placeholder="name@example.com"></div>
+        </div>
+        <div class="u062-f u062-pw" id="extLoginPwF">
+          <label for="extLoginPass">Mật khẩu</label>
+          <span class="u062-caps" id="extCapsWarn" aria-live="polite">Caps Lock đang bật</span>
+          <div class="u062-box">
+            <input id="extLoginPass" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu">
+            <button class="u062-eye" id="extTogglePw" type="button" aria-pressed="false" aria-label="Hiện mật khẩu">
+              <svg viewBox="0 0 24 24"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg>
+            </button>
+          </div>
+          <div class="u062-err"><span id="extLoginErr" role="alert"></span></div>
+        </div>
+        <div class="u062-row"><a href="#" id="extForgotLink">Quên mật khẩu?</a></div>
+        <div class="u062-forgot-hint" id="extForgotHint" hidden>Tài khoản Extension lưu độc lập trên trình duyệt — bạn có thể đăng nhập nhanh bằng Google hoặc đăng ký mới.</div>
+        <button class="u062-go" id="extLoginBtn" type="submit">
+          <span>Đăng nhập</span><i aria-hidden="true"></i>
+          <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 13.5l4.5 4.5L20 8.5"/></svg>
+        </button>
+      </form>
+
+      <div class="u062-pane is-hidden" id="extRegPane" aria-hidden="true">
+        <div class="u063" id="extRegCard">
+          <div class="u063-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="u063-chips" aria-label="Thông tin đã nhập"></div>
+          <form class="u063-stage" id="extRegForm" novalidate>
+            <div class="u063-q">
+              <small>1 / 3</small>
+              <label for="extRegName">Tên tài khoản của bạn?</label>
+              <div class="u063-in"><input id="extRegName" type="text" autocomplete="username" placeholder="Tên hoặc biệt danh" data-k="name"></div>
+              <div class="u063-msg" aria-live="polite">Từ 2–64 ký tự</div>
+            </div>
+            <div class="u063-q wait">
+              <small>2 / 3</small>
+              <label for="extRegEmail">Email đăng nhập của bạn?</label>
+              <div class="u063-in"><input id="extRegEmail" type="email" autocomplete="email" placeholder="name@example.com" data-k="mail"></div>
+              <div class="u063-msg" aria-live="polite">Dùng để đăng nhập hoặc khôi phục</div>
+            </div>
+            <div class="u063-q wait">
+              <small>3 / 3</small>
+              <label for="extRegPass">Chọn mật khẩu mới</label>
+              <div class="u063-in"><input id="extRegPass" type="password" autocomplete="new-password" placeholder="Ít nhất 4 ký tự" data-k="pw"></div>
+              <div class="u063-meter" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              <div class="u063-msg" aria-live="polite">Kết hợp số và ký tự đặc biệt để an toàn hơn</div>
+            </div>
+            <div class="u063-done" aria-hidden="true">
+              <span><svg viewBox="0 0 36 36"><path d="M9 18.5l6 6L27 12"/></svg></span>
+              <b>Đăng ký thành công</b>
+              <p class="u063-who"></p>
+            </div>
+            <button class="u063-sub" type="submit" hidden></button>
+          </form>
+          <button class="u063-next" id="extRegNextBtn" type="button">
+            <span>Tiếp tục</span>
+            <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M4 9h10M10 5l4 4-4 4"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <div id="authGuestView">
-      <div class="tabs">
-        <button id="tabLogin" class="tab active" type="button">Đăng nhập</button>
-        <button id="tabRegister" class="tab" type="button">Đăng ký</button>
-      </div>
-      <label for="authUser">Tên tài khoản</label>
-      <input id="authUser" type="text" autocomplete="username" placeholder="3–64 ký tự">
-      <div id="authEmailWrap" hidden>
-        <label for="authEmail">Email khôi phục</label>
-        <input id="authEmail" type="email" autocomplete="email" placeholder="ten@gmail.com">
-      </div>
-      <label for="authPass">Mật khẩu</label>
-      <input id="authPass" type="password" autocomplete="current-password" placeholder="Tối thiểu 4 ký tự">
-      <div class="row">
-        <button id="authSubmitBtn" type="button">Đăng nhập</button>
-      </div>
-      <button id="authGoogleBtn" class="google" type="button">
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-        <span>Đăng nhập bằng Google</span>
+    <div class="u401-wrap" id="extGoogleWrap">
+      <div class="u401-div"><span>HOẶC</span></div>
+      <button type="button" class="u401-b" id="extGoogleBtn">
+        <span class="u401-ic" aria-hidden="true">
+          <svg class="u401-g" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+          <svg class="u401-arc" viewBox="0 0 20 20"><g><circle cx="10" cy="10" r="8" stroke="#EA4335" stroke-dashoffset="0"/><circle cx="10" cy="10" r="8" stroke="#4285F4" stroke-dashoffset="-12.57"/><circle cx="10" cy="10" r="8" stroke="#34A853" stroke-dashoffset="-25.13"/><circle cx="10" cy="10" r="8" stroke="#FBBC05" stroke-dashoffset="-37.7"/></g></svg>
+          <svg class="u401-ck" viewBox="0 0 20 20"><path d="M4.8 10.4l3.4 3.4 7-7.4"/></svg>
+        </span>
+        <span class="u401-lb"><span class="s0">Tiếp tục với Google</span><span class="s1" aria-hidden="true">Đang kết nối…</span><span class="s2" aria-hidden="true">Đã đăng nhập</span></span>
       </button>
+      <p class="u401-err" id="extGoogleErr" aria-live="polite"></p>
     </div>
-    <div class="msg" id="authMsg" aria-live="polite"></div>
+
+    <div id="extAuthHi" aria-hidden="true" hidden>
+      <div class="u062-hi-row">
+        <span class="u062-av" id="extUserAv" aria-hidden="true">O</span>
+        <div class="u062-hi-meta">
+          <strong id="extUserWelcome">Xin chào</strong>
+          <span id="extUserSub">—</span>
+        </div>
+        <button type="button" class="u062-switch-btn" id="extLogoutBtn">Đổi tài khoản</button>
+      </div>
+    </div>
   </div>
 
   <div class="box" id="statusBox">Đang tải trạng thái…</div>
 
   <div class="box">
-    <label for="keyInput">Mã ghép nối Widget (X-Widget-Key)</label>
+    <label for="keyInput">Mã ghép nối Widget với Tool (X-Widget-Key)</label>
     <input id="keyInput" type="password" placeholder="olw_... (lấy từ Cài đặt / /widget/pair)">
     <div class="row">
-      <button id="saveKeyBtn" type="button">Lưu mã</button>
-      <button id="pairBtn" class="soft" type="button">Ghép nối</button>
-      <button id="optBtn" class="soft" type="button">Tùy chọn</button>
+      <button id="saveKeyBtn" class="btn" type="button">Lưu mã</button>
+      <button id="pairBtn" class="btn soft" type="button">Ghép nối</button>
+      <button id="optBtn" class="btn soft" type="button">Tùy chọn</button>
     </div>
     <div class="msg" id="msg" aria-live="polite"></div>
   </div>

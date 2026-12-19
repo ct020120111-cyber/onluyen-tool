@@ -53,6 +53,23 @@ class NetError(RuntimeError):
         self.body_preview = redact_message(body_preview[:300])
 
 
+_SSL_CTX_CACHE: ssl.SSLContext | None = None
+
+
+def _default_ssl_context() -> ssl.SSLContext | None:
+    """Build an SSL context preferring ``certifi`` CA bundle when available (Android/Chaquopy safe)."""
+    global _SSL_CTX_CACHE
+    if _SSL_CTX_CACHE is not None:
+        return _SSL_CTX_CACHE
+    try:
+        import certifi
+
+        _SSL_CTX_CACHE = ssl.create_default_context(cafile=certifi.where())
+        return _SSL_CTX_CACHE
+    except Exception:
+        return None
+
+
 def _read_bounded(resp: Any, max_bytes: int) -> bytes:
     chunks: list[bytes] = []
     total = 0
@@ -93,12 +110,14 @@ def http_request(
     if parsed.scheme not in ("http", "https"):
         raise NetError(f"Unsupported URL scheme: {parsed.scheme!r}")
 
+    effective_ctx = ssl_context if ssl_context is not None else (_default_ssl_context() if parsed.scheme == "https" else None)
+
     last_exc: Exception | None = None
     attempts = max(1, int(retries))
     for attempt in range(attempts):
         req = Request(url, data=payload_bytes, headers=req_headers, method=method.upper())
         try:
-            with urlopen(req, timeout=float(timeout), context=ssl_context) as resp:
+            with urlopen(req, timeout=float(timeout), context=effective_ctx) as resp:
                 body = _read_bounded(resp, int(max_bytes))
                 resp_headers = {k.lower(): v for k, v in resp.headers.items()}
                 return HttpResponse(

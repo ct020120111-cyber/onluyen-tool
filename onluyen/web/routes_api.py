@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import os
 import re
 import threading
 import time
@@ -186,8 +187,14 @@ def handle_api_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[st
         source = str((qs.get("source") or ["web"])[0] or "web").strip()[:32]
         ticket = str((qs.get("ticket") or [""])[0] or "").strip()[:96]
         host_hdr = str(handler.headers.get("Host") or "").strip()
-        redirect_uri = f"http://{host_hdr}/auth/google/callback" if host_hdr.startswith(("127.0.0.1", "localhost")) else DEFAULT_REDIRECT_URI
-        state = create_oauth_state(source=source, ticket=ticket, redirect_uri=redirect_uri)
+        return_origin = f"http://{host_hdr}" if host_hdr else ""
+        redirect_uri = os.environ.get("ONLUYEN_GOOGLE_REDIRECT_URI", "").strip() or DEFAULT_REDIRECT_URI
+        state = create_oauth_state(
+            source=source,
+            ticket=ticket,
+            redirect_uri=redirect_uri,
+            return_origin=return_origin,
+        )
         auth_url = build_google_authorize_url(state, redirect_uri=redirect_uri, config=ctx.config)
         handler._json(200, {"ok": True, "url": auth_url, "state": state, "redirect_uri": redirect_uri})
         return True

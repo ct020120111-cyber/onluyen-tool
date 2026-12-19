@@ -1,4 +1,14 @@
+importScripts('auth_local.js');
+
 const DEFAULT_API = 'http://127.0.0.1:8765';
+const extAuth = createExtensionAuth({
+  prefix: 'olwext_',
+  ruleId: 9201,
+  accountsKey: 'olwAuthAccounts',
+  sessionKey: 'olwAuthSession',
+  oauthKey: 'olwPendingOAuth'
+});
+extAuth.ensureDnrRule();
 const ACTIVE_STATES = new Set([
   'starting', 'running', 'ready_to_end', 'ready_to_submit',
   'submission_unconfirmed', 'needs_attention', 'stopping'
@@ -108,87 +118,12 @@ async function submitAccount(id) {
   }
 }
 
-async function handlePasswordAuth(kind, msg) {
-  const cfg = await getConfig();
-  const path = kind === 'authRegister' ? '/api/auth/register' : '/api/auth/login';
-  try {
-    const body = { username: String(msg.username || ''), password: String(msg.password || '') };
-    if (kind === 'authRegister' && msg.email) body.email = String(msg.email || '');
-    const resp = await fetch(cfg.apiBase + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    const data = await resp.json();
-    if (!data || !data.ok) return { ok: false, message: (data && data.message) || 'Xác thực thất bại.' };
-    const tok = data.token || (data.user && data.user.token) || '';
-    const user = data.user || null;
-    await chrome.storage.local.set({ authToken: tok, authUser: user });
-    return { ok: true, message: data.message || 'Thành công.', token: tok, user };
-  } catch (_) {
-    return { ok: false, message: `Không kết nối được OnLuyen Tool (${extractPort(cfg.apiBase)}).` };
-  }
-}
-
-async function handleGoogleUrl(ticket) {
-  const cfg = await getConfig();
-  try {
-    const resp = await fetch(`${cfg.apiBase}/api/auth/google/url?source=widget&ticket=${encodeURIComponent(ticket)}`, { cache: 'no-store' });
-    return await resp.json();
-  } catch (_) {
-    return { ok: false, message: `Hãy mở OnLuyen Tool (${extractPort(cfg.apiBase)}) trước khi đăng nhập Google.` };
-  }
-}
-
-async function handleGooglePoll(ticket) {
-  const cfg = await getConfig();
-  try {
-    const resp = await fetch(`${cfg.apiBase}/api/auth/google/poll?ticket=${encodeURIComponent(ticket)}`, { cache: 'no-store' });
-    const data = await resp.json();
-    if (data && data.ready && data.token) {
-      await chrome.storage.local.set({ authToken: data.token, authUser: data.user || null });
-    }
-    return data;
-  } catch (_) {
-    return { ok: false, ready: false };
-  }
-}
-
-async function handleAuthStatus() {
-  const cfg = await getConfig();
-  if (!cfg.authToken) return { ok: true, authenticated: false, user: null };
-  try {
-    const resp = await fetch(`${cfg.apiBase}/api/auth/me`, {
-      headers: { Authorization: 'Bearer ' + cfg.authToken },
-      cache: 'no-store'
-    });
-    const data = await resp.json();
-    if (data && data.authenticated && data.user) {
-      await chrome.storage.local.set({ authUser: data.user });
-      return { ok: true, authenticated: true, user: data.user };
-    }
-    if (data && data.authenticated === false) {
-      await chrome.storage.local.set({ authToken: '', authUser: null });
-      return { ok: true, authenticated: false, user: null };
-    }
-  } catch (_) {}
-  return { ok: true, authenticated: Boolean(cfg.authToken && cfg.authUser), user: cfg.authUser, offline: true };
-}
-
-async function handleAuthLogout() {
-  const cfg = await getConfig();
-  if (cfg.authToken) {
-    try {
-      await fetch(`${cfg.apiBase}/api/auth/logout`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.authToken },
-        body: '{}'
-      });
-    } catch (_) {}
-  }
-  await chrome.storage.local.set({ authToken: '', authUser: null });
-  return { ok: true };
-}
+chrome.runtime.onInstalled.addListener(() => {
+  extAuth.ensureDnrRule();
+});
+chrome.runtime.onStartup.addListener(() => {
+  extAuth.ensureDnrRule();
+});
 
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'ol-widget') return;
@@ -218,24 +153,28 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     submitAccount(msg.id).then(sendResponse).catch(() => sendResponse({ ok: false, message: 'Lỗi gửi lệnh nộp.' }));
     return true;
   }
-  if (msg.type === 'authLogin' || msg.type === 'authRegister') {
-    handlePasswordAuth(msg.type, msg).then(sendResponse);
+  if (msg.type === 'EXT_AUTH_LOGIN') {
+    extAuth.login(msg).then(sendResponse).catch(() => sendResponse({ ok: false, error: 'Lỗi đăng nhập.' }));
     return true;
   }
-  if (msg.type === 'authGoogleUrl') {
-    handleGoogleUrl(msg.ticket).then(sendResponse);
+  if (msg.type === 'EXT_AUTH_REGISTER') {
+    extAuth.register(msg).then(sendResponse).catch(() => sendResponse({ ok: false, error: 'Lỗi đăng ký.' }));
     return true;
   }
-  if (msg.type === 'authGooglePoll') {
-    handleGooglePoll(msg.ticket).then(sendResponse);
+  if (msg.type === 'EXT_GOOGLE_START') {
+    extAuth.beginGoogleOAuth().then(sendResponse).catch(() => sendResponse({ ok: false, error: 'Lỗi Google OAuth.' }));
     return true;
   }
-  if (msg.type === 'authStatus') {
-    handleAuthStatus().then(sendResponse);
+  if (msg.type === 'EXT_GOOGLE_FINISH') {
+    extAuth.finishGoogleOAuth(msg).then(sendResponse).catch(() => sendResponse({ ok: false, error: 'Lỗi xác thực Google.' }));
     return true;
   }
-  if (msg.type === 'authLogout') {
-    handleAuthLogout().then(sendResponse);
+  if (msg.type === 'EXT_AUTH_STATUS') {
+    extAuth.getStatus().then(sendResponse).catch(() => sendResponse({ ok: false, authenticated: false, user: null }));
+    return true;
+  }
+  if (msg.type === 'EXT_AUTH_LOGOUT') {
+    extAuth.logout().then(sendResponse).catch(() => sendResponse({ ok: false }));
     return true;
   }
   return false;
