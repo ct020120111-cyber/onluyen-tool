@@ -129,7 +129,8 @@ button.primary:hover:not(:disabled){filter:brightness(1.07);background:var(--ux-
 button.danger{background:color-mix(in srgb,var(--ux-danger) 10%,var(--ux-surface));color:var(--ux-danger);border-color:color-mix(in srgb,var(--ux-danger) 28%,transparent)}
 button.danger:hover:not(:disabled){background:color-mix(in srgb,var(--ux-danger) 17%,var(--ux-surface));border-color:color-mix(in srgb,var(--ux-danger) 48%,transparent)}
 button.soft{background:var(--ux-surface-2);border-color:var(--ux-line);color:var(--ux-ink)}
-button.vipBtn{background:var(--ux-grad);color:#fff;border:0;box-shadow:0 10px 22px -10px var(--ux-accent)}
+button.vipBtn{background:var(--ux-grad);color:var(--ux-accent-ink);border:0;box-shadow:0 10px 22px -10px var(--ux-accent)}
+html[data-theme="dark"] button.vipBtn{color:#0B0C12}
 button:disabled{opacity:.45;cursor:not-allowed;box-shadow:none;transform:none}
 
 /* #008 Copy gleam + #438 Loading button polish */

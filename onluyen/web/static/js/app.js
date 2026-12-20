@@ -282,6 +282,7 @@ document.getElementById('settingsSkyBtn')?.addEventListener('click',()=>document
   function closeSheet(id){
     const el=document.getElementById(id);if(!el)return;
     el.classList.remove('open');el.setAttribute('aria-hidden','true');
+    if(typeof syncBodyModalLock==='function')syncBodyModalLock();
   }
   document.getElementById('mobileMoreBtn')?.addEventListener('click',()=>openSheet('mobileMoreSheet'));
   document.getElementById('mobileMoreCloseBtn')?.addEventListener('click',()=>closeSheet('mobileMoreSheet'));

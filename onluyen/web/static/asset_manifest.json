@@ -1,16 +1,16 @@
 {
   "files": {
     "css/auth.css": {
-      "bytes": 26317,
-      "sha256": "394de73ed729bc14ef1ec4beb37e4c604002ef3244554887b70b8de822926e8d"
+      "bytes": 28254,
+      "sha256": "8e003eda859c8b3429e20a90900316a949856cc27f600ae1d57e5b0846023ece"
     },
     "css/base.css": {
-      "bytes": 22153,
-      "sha256": "78904634cc90e1bca270e61ffc4e0ce8d36e775ce43573ad7255321f407e7c67"
+      "bytes": 22223,
+      "sha256": "200370cc80ae9e5ff4a0c33982cda53a5be0aab523d72f6e051663aa48b19490"
     },
     "css/dashboard.css": {
-      "bytes": 64755,
-      "sha256": "bd36cde73aafbab1122eacab9180d8ce7b89d0ca9d4cec1e8770317a5b3bb0ba"
+      "bytes": 64967,
+      "sha256": "6e8382a118e612912130ae0529439017a54e174e05cf35a2b47d49f028c9534c"
     },
     "css/tokens.css": {
       "bytes": 2642,
@@ -25,12 +25,12 @@
       "sha256": "d819992e49e8802b32fecd45837d1f9a0935fd926094704c5672e4556aab0132"
     },
     "js/app.js": {
-      "bytes": 80707,
-      "sha256": "5b8eacf7b2629520c35d33b611ab8c7c3422d7335624558deadff6fcbb730467"
+      "bytes": 80774,
+      "sha256": "7ef901471121e058ab199cb69dc041a471345d37a9732bdb29513ef4d38813a5"
     },
     "js/auth.js": {
-      "bytes": 65277,
-      "sha256": "fcf2a1a5c1054eefa8d0bced378759364460fbf209dc15b7f8c6b09b068da4c5"
+      "bytes": 66244,
+      "sha256": "b121887e881e1f96072ab5ac613a16e59d590e3445a77be2f9d8adfa906ffa22"
     },
     "js/charts.js": {
       "bytes": 17096,
@@ -54,7 +54,7 @@
     },
     "sw.js": {
       "bytes": 1761,
-      "sha256": "398489f684a7f1b3ba21e1caa8b653fa2bba2d7a21532d53f1f8ce061130acbe"
+      "sha256": "9a0559f23cc30607a085004e19b90678a41ec5cb15442108c476068b1e3134c7"
     }
   }
 }

@@ -504,12 +504,12 @@
   .brandWrap{gap:10px;flex:1;min-width:0}
   .brandCopy{min-width:0;flex:1}
   .brandMark{width:34px;height:34px;flex:0 0 34px;font-size:14px;border-radius:11px}
-  .pageHead h1{font-size:clamp(15.5px,4.3vw,18.5px);gap:6px;margin:0}
-  .verBadge{font-size:10px;padding:2px 7px}
+  .pageHead h1{font-size:clamp(14.5px,3.9vw,18px);gap:6px;margin:0;white-space:nowrap;flex-wrap:nowrap;overflow:hidden}
+  .verBadge{font-size:10px;padding:2px 6px;flex:none}
   .headLiveDot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ux-mint);flex:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ux-mint) 22%,transparent)}
-  .headStatusGroup{gap:6px;flex:none;flex-wrap:nowrap}
-  .u037-chip{min-height:44px;padding:4px 8px 4px 5px;gap:6px}
-  .u037-chipMeta strong{max-width:68px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .headStatusGroup{gap:5px;flex:none;flex-wrap:nowrap}
+  .u037-chip{min-height:44px;padding:4px 7px 4px 5px;gap:5px}
+  .u037-chipMeta strong{max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .u037-wrap .roleTag{display:none}
   .mobileOnlyMenuRow{display:list-item}
   .u037-wrap{position:static}
@@ -621,8 +621,8 @@
   .actionRow a{display:block;width:100%;text-decoration:none}
   .logViewer{height:clamp(220px,calc(100dvh - 300px),500px);font-size:12px}
   .compactPanel{left:var(--page-gutter);right:var(--page-gutter);bottom:calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom,0px));width:auto;max-height:74dvh;padding:12px}
-  .mobileSheetGate{align-items:flex-end;padding:0;z-index:var(--z-modal)}
-  .mobileSheetCard{width:100%;max-height:90dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px))}
+  .mobileSheetGate{flex-direction:column;justify-content:flex-end;align-items:center;padding:0;z-index:var(--z-modal)}
+  .mobileSheetCard{width:100%;max-height:88dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px))}
   .sheetGrab{width:40px;height:4px;border-radius:999px;background:var(--ux-line-2);margin:0 auto 12px}
   .sheetActionList{display:grid;gap:8px}
   .sheetActionList .fullLink{display:block;width:100%;text-decoration:none}
@@ -636,6 +636,10 @@
   .doneCard{flex-direction:column;align-items:flex-start}
   .doneBtns{width:100%}.doneBtns button{flex:1}
   .settingActions button{flex-basis:100%}
+}
+@media(max-width:410px){
+  .pageHead .verBadge{display:none}
+  .u037-chipMeta strong{max-width:54px}
 }
 @media(max-width:359px){
   .summaryGrid{grid-template-columns:1fr}
