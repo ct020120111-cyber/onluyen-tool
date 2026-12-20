@@ -31,6 +31,7 @@ class UpdateManifest:
     bundle_size: int = 0
     apk_url: str = ""
     apk_sha256: str = ""
+    apk_version_code: int = 0
     notes_url: str = ""
     release_notes: str = ""
     published_at: str = ""
@@ -73,6 +74,11 @@ def validate_manifest(raw: Any) -> tuple[UpdateManifest | None, str]:
     if apk_sha and not re.fullmatch(r"[0-9a-f]{64}", apk_sha):
         return None, "apk_sha256 phải đủ 64 ký tự hex SHA-256."
 
+    try:
+        apk_version_code = max(0, int(raw.get("apk_version_code") or 0))
+    except (TypeError, ValueError):
+        apk_version_code = 0
+
     files_in = raw.get("files") or {}
     if not isinstance(files_in, dict):
         return None, "Trường files phải là dict."
@@ -95,6 +101,7 @@ def validate_manifest(raw: Any) -> tuple[UpdateManifest | None, str]:
             bundle_size=max(0, int(raw.get("bundle_size") or 0)),
             apk_url=apk_url,
             apk_sha256=apk_sha,
+            apk_version_code=apk_version_code,
             notes_url=str(raw.get("notes_url") or "")[:500],
             release_notes=str(raw.get("release_notes") or "")[:2000],
             published_at=str(raw.get("published_at") or "")[:64],

@@ -62,14 +62,18 @@ def stable_host_device_id(paths: AppPaths | None = None) -> str:
         except OSError:
             pass
     else:
-        for mp in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
-            try:
-                val = Path(mp).read_text(encoding="utf-8").strip()
-                if val:
-                    parts.append(val)
-                    break
-            except OSError:
-                pass
+        android_id = re.sub(r"[^A-Za-z0-9_-]", "", str(os.environ.get("ONLUYEN_ANDROID_ID") or "")).strip()
+        if len(android_id) >= 6 and android_id.lower() != "9774d56d682e549c":
+            parts.append(f"android:{android_id}")
+        else:
+            for mp in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+                try:
+                    val = Path(mp).read_text(encoding="utf-8").strip()
+                    if val:
+                        parts.append(val)
+                        break
+                except OSError:
+                    pass
         parts.append(str(os.environ.get("PREFIX") or os.getenv("USER") or ""))
 
     if len(parts) <= 3:

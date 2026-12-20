@@ -16,7 +16,7 @@ from onluyen.utils.net import NetError, http_get_json, http_request
 from onluyen.utils.redact import register_secret
 
 from .device import get_device_info
-from .licenses import resume_paused_license_if_new_device, user_license_status
+from .licenses import restore_user_license_from_registry, resume_paused_license_if_new_device, user_license_status
 from .passwords import hash_password, token_digest
 
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
@@ -274,6 +274,7 @@ def perform_google_login(
                 user["picture"] = pic_clean
             if not user.get("auth_provider"):
                 user["auth_provider"] = "hybrid"
+            restore_user_license_from_registry(data, user, matched_key)
             resumed = resume_paused_license_if_new_device(data, user, device_info)
             attached_activated = auth_service._activate_attached_license(data, user, matched_key, device_info, now)
         else:

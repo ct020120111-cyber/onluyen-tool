@@ -35,6 +35,38 @@ def _is_android_apk_runtime() -> bool:
     return str(os.environ.get("ONLUYEN_ANDROID") or "").strip() == "1"
 
 
+def _android_version_code() -> int:
+    try:
+        return max(0, int(str(os.environ.get("ONLUYEN_ANDROID_VERSION_CODE") or "0").strip() or 0))
+    except ValueError:
+        return 0
+
+
+def _detect_local_code_diff(manifest: UpdateManifest, paths: AppPaths) -> bool:
+    """Return True when desktop local ``onluyen/`` or ``run.py`` files differ from manifest hashes."""
+    if not manifest.files:
+        return False
+    import hashlib
+
+    root = paths.root
+    checked = 0
+    for rel, expected_sha in manifest.files.items():
+        norm = str(rel).replace("\\", "/")
+        if not (norm.startswith("onluyen/") or norm == "run.py"):
+            continue
+        fp = root / norm
+        if not fp.is_file():
+            continue
+        try:
+            actual = hashlib.sha256(fp.read_bytes()).hexdigest().lower()
+        except OSError:
+            continue
+        checked += 1
+        if actual != expected_sha:
+            return True
+    return False if checked == 0 else False
+
+
 class UpdateManager:
     """Thread-safe coordinator for manifest check, staged bundle install, and status reporting."""
 
@@ -109,8 +141,11 @@ class UpdateManager:
                 "has_update": False,
                 "message": f"Phiên bản v{manifest.version} từng gặp lỗi và đã bị đánh dấu bỏ qua.",
             }
-        user_ch = str(self.config.get("update_channel") or "stable").lower()
-        if user_ch == "stable" and manifest.channel != "stable":
+        manifest_url = str(os.environ.get("ONLUYEN_MANIFEST_URL") or self.config.get("update_manifest_url") or DEFAULT_MANIFEST_URL).strip()
+        is_android = _is_android_apk_runtime()
+        user_ch = str(self.config.get("update_channel") or "beta").lower()
+        on_v3_beta_branch = ("/refactor/v3/" in manifest_url) or is_android
+        if user_ch == "stable" and manifest.channel != "stable" and not on_v3_beta_branch:
             return {
                 "ok": True,
                 "current_version": self.current_version,
@@ -135,20 +170,48 @@ class UpdateManager:
                 "has_update": False,
                 "message": "Chưa đến lượt thiết bị của bạn trong đợt rollout.",
             }
-        newer = parse_version_tuple(manifest.version) > parse_version_tuple(self.current_version)
-        is_android = _is_android_apk_runtime()
+        ver_state = read_version_state(self.paths)
+        local_bundle_sha = str(ver_state.get("installed_bundle_sha256") or "").strip().lower()
+        remote_bundle_sha = str(manifest.bundle_sha256 or "").strip().lower()
+        newer_ver = parse_version_tuple(manifest.version) > parse_version_tuple(self.current_version)
+        same_ver = parse_version_tuple(manifest.version) == parse_version_tuple(self.current_version)
+
+        cur_build_code = _android_version_code() if is_android else 0
+        rem_build_code = int(manifest.apk_version_code or 0)
+        apk_newer = bool(is_android and rem_build_code > 0 and cur_build_code > 0 and rem_build_code > cur_build_code)
+
+        differs_hash = False
+        if not is_android and same_ver:
+            if local_bundle_sha and remote_bundle_sha and local_bundle_sha != remote_bundle_sha:
+                differs_hash = True
+            elif manifest.files and _detect_local_code_diff(manifest, self.paths):
+                differs_hash = True
+
+        has_update = bool(newer_ver or apk_newer or differs_hash)
         download_url = (manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL) if is_android else (manifest.bundle_url or manifest.notes_url)
+        if apk_newer and not newer_ver:
+            msg = f"Có bản APK mới v{manifest.version} (Build {cur_build_code} → Build {rem_build_code})!"
+        elif differs_hash and not newer_ver:
+            msg = f"Có bản cập nhật mã nguồn mới trên GitHub cho v{manifest.version}!"
+        elif newer_ver:
+            msg = f"Có bản cập nhật mới v{manifest.version}!"
+        else:
+            suffix = f" · Build {cur_build_code}" if (is_android and cur_build_code > 0) else ""
+            msg = f"Đang ở phiên bản mới nhất (v{self.current_version}{suffix})."
         return {
             "ok": True,
             "current_version": self.current_version,
             "remote_version": manifest.version,
-            "has_update": newer,
+            "current_build_code": cur_build_code,
+            "remote_build_code": rem_build_code,
+            "differs_hash": differs_hash,
+            "has_update": has_update,
             "channel": manifest.channel,
             "release_notes": manifest.release_notes,
             "is_android": is_android,
             "apk_url": manifest.apk_url,
             "download_url": download_url,
-            "message": (f"Có bản cập nhật mới v{manifest.version}!" if newer else f"Đang ở phiên bản mới nhất (v{self.current_version})."),
+            "message": msg,
         }
 
     def check_for_update(self, timeout: float = 12.0) -> dict[str, Any]:

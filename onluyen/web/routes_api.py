@@ -501,7 +501,7 @@ def _handle_auth_and_support_post(handler: Any, ctx: Any, path_only: str, payloa
 
 def _handle_admin_keys_and_updates_post(handler: Any, ctx: Any, path_only: str, payload: dict[str, Any]) -> bool:
     if path_only in ("/api/update/check", "/api/update/apply"):
-        if not require_licensed_user(handler, ctx.auth_service, handler._json, payload=payload):
+        if not require_auth_user(handler, ctx.auth_service, handler._json, payload=payload):
             return True
         if path_only == "/api/update/check":
             res = ctx.check_update() if hasattr(ctx, "check_update") else {"ok": False, "message": "Module cập nhật đang sẵn sàng từ Stage 4.", "current_version": ctx.version}

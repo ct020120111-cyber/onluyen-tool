@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.util.Log
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -26,7 +27,7 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
-    const val BUILD_LABEL = "v3.0.0 · Build 7"
+    const val BUILD_LABEL = "v3.0.0 · Build 8"
 
     @Volatile
     var serverPort: Int = 0
@@ -116,6 +117,25 @@ class OnLuyenServerService : Service() {
           statusStage = "[2/4] Đang nạp module android_entry…"
           val py = Python.getInstance()
           val mod = py.getModule("android_entry")
+          try {
+            val androidId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID) ?: ""
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0L))
+            } else {
+              @Suppress("DEPRECATION")
+              packageManager.getPackageInfo(packageName, 0)
+            }
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+              pInfo.longVersionCode
+            } else {
+              @Suppress("DEPRECATION")
+              pInfo.versionCode.toLong()
+            }
+            val envRaw = mod.callAttr("configure_android_env", homeDir.absolutePath, androidId, vCode).toString()
+            logBoot("configure_android_env => $envRaw")
+          } catch (t: Throwable) {
+            Log.w("OnLuyenServer", "Failed setting Android env", t)
+          }
           statusStage = "[3/4] Đang khởi chạy máy chủ HTTP nội bộ…"
           val rawJson = mod.callAttr("start_server_json", homeDir.absolutePath, 8765).toString()
           logBoot("start_server_json => $rawJson")

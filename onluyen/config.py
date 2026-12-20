@@ -116,7 +116,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "xlsx_mask_recovery_password": False,
     "widget_pairing_key": "",
     "widget_allow_legacy_key": True,
-    "update_channel": "stable",
+    "update_channel": "beta",
     "auto_update_mode": "prompt",
     "theme_colors": {
         "light": {

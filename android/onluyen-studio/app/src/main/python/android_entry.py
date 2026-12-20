@@ -127,6 +127,27 @@ def get_last_error() -> str:
     return str(_RUNNING_STATE.get("error") or "")
 
 
+def configure_android_env(home_dir: str, android_id: str = "", app_version_code: int = 0) -> str:
+    """Expose stable Android device identifier and APK build versionCode to Python before startup."""
+    clean_aid = "".join(ch for ch in str(android_id or "").strip() if ch.isalnum() or ch in ("_", "-"))
+    if clean_aid:
+        os.environ["ONLUYEN_ANDROID_ID"] = clean_aid
+    if int(app_version_code or 0) > 0:
+        os.environ["ONLUYEN_ANDROID_VERSION_CODE"] = str(int(app_version_code))
+    _append_boot_log(
+        home_dir,
+        f"android_env has_aid={bool(clean_aid)} version_code={int(app_version_code or 0)}",
+    )
+    return json.dumps(
+        {
+            "ok": True,
+            "has_android_id": bool(clean_aid),
+            "version_code": int(app_version_code or 0),
+        },
+        ensure_ascii=False,
+    )
+
+
 def configure_x11_bridge(
     home_dir: str,
     display: str = ":0",

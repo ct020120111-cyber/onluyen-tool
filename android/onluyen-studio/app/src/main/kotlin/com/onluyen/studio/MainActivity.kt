@@ -83,6 +83,9 @@ class MainActivity : ComponentActivity() {
   private var bridgeStarted by mutableStateOf(false)
   private var bridgeStatusText by mutableStateOf("")
   private var autoLaunchOnInstall by mutableStateOf(false)
+  private var x11SessionConfirmed by mutableStateOf(false)
+  private var awaitingX11Return by mutableStateOf(false)
+  private var coldStartBridgeSent = false
 
   private var readyPort by mutableIntStateOf(0)
   private var errorMessage by mutableStateOf("")
@@ -185,6 +188,9 @@ class MainActivity : ComponentActivity() {
         when {
           !x11Installed -> {
             renderTermuxX11Gate()
+          }
+          !x11SessionConfirmed -> {
+            renderTermuxX11ConnectGate()
           }
           errorMessage.isNotBlank() -> {
             Column(
@@ -319,30 +325,66 @@ class MainActivity : ComponentActivity() {
           )
           Spacer(modifier = Modifier.height(10.dp))
           Text(
-            "Trước khi mở OnLuyen Studio trên Android, bạn cần tải và cài ứng dụng Termux:X11 để tool tự động kết nối và chạy giao diện web. Nếu chưa cài, tool sẽ chưa thể khởi động.",
+            "Trước khi mở OnLuyen Studio trên Android, bạn cần tải và cài Termux:X11 để kết nối chạy giao diện web.",
             color = Color(0xFFA2B0C2),
             fontSize = 13.sp,
             lineHeight = 19.sp,
             textAlign = TextAlign.Center,
           )
-          Spacer(modifier = Modifier.height(10.dp))
+
+          val needsPerm = !TermuxX11Manager.canInstallUnknownApps(this@MainActivity)
+          val hasApk = downloadedApkFile != null
+          val stepLabel = when {
+            isDownloadingX11 -> "Đang tải gói cài đặt Termux:X11 từ GitHub…"
+            hasApk && needsPerm -> "Bước 1/2: Cấp quyền cài ứng dụng không xác định"
+            hasApk -> "Bước 2/2: Bấm nút xanh bên dưới để cài đặt"
+            else -> "Bấm nút bên dưới để tự tải & cài Termux:X11"
+          }
+          Spacer(modifier = Modifier.height(12.dp))
           Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color(0xFF0B1018),
+            color = if (hasApk && !needsPerm) Color(0x2610B981) else Color(0x266857F5),
             shape = RoundedCornerShape(12.dp),
           ) {
             Text(
-              TermuxX11Manager.REPO_URL,
-              color = Color(0xFF7DB4FF),
-              fontSize = 11.5.sp,
-              fontFamily = FontFamily.Monospace,
+              stepLabel,
+              color = if (hasApk && !needsPerm) Color(0xFF6EE7B7) else Color(0xFFC4B5FD),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
               textAlign = TextAlign.Center,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+          Button(
+            onClick = { startDownloadAndInstallX11() },
+            enabled = !isDownloadingX11,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (hasApk && !needsPerm) Color(0xFF10B981) else Color(0xFF6857F5),
+              disabledContainerColor = Color(0x666857F5),
+            ),
+          ) {
+            val label = when {
+              isDownloadingX11 -> "Đang tải Termux:X11…"
+              hasApk && needsPerm -> "1. Cấp quyền cài đặt"
+              hasApk -> "2. Cài đặt Termux:X11 ngay"
+              else -> "Tải & cài đặt Termux:X11"
+            }
+            Text(
+              label,
+              color = if (hasApk && !needsPerm) Color(0xFF06281D) else Color.White,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.ExtraBold,
             )
           }
 
           if (isDownloadingX11 || downloadStatus.isNotBlank()) {
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             val frac = downloadProgress
             if (frac != null) {
               LinearProgressIndicator(
@@ -391,39 +433,34 @@ class MainActivity : ComponentActivity() {
             }
           }
 
-          Spacer(modifier = Modifier.height(18.dp))
-          Button(
-            onClick = { startDownloadAndInstallX11() },
-            enabled = !isDownloadingX11,
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-              containerColor = Color(0xFF6857F5),
-              disabledContainerColor = Color(0x666857F5),
-            ),
-          ) {
-            val label = when {
-              isDownloadingX11 -> "Đang tải Termux:X11…"
-              downloadedApkFile != null -> "Cài đặt Termux:X11"
-              else -> "Tải & cài đặt Termux:X11"
-            }
-            Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-          }
-
-          if (downloadedApkFile != null && !isDownloadingX11) {
-            Spacer(modifier = Modifier.height(8.dp))
+          if (hasApk && !isDownloadingX11) {
+            Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
               onClick = {
                 downloadedApkFile = null
                 startDownloadAndInstallX11()
               },
-              modifier = Modifier.fillMaxWidth(),
-              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier.fillMaxWidth().height(44.dp),
+              shape = RoundedCornerShape(12.dp),
             ) {
-              Text("Tải lại bản mới nhất", color = Color(0xFFA2B0C2), fontSize = 12.5.sp)
+              Text("Tải lại APK mới nhất", color = Color(0xFFA2B0C2), fontSize = 12.5.sp)
             }
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF0B1018),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Text(
+              TermuxX11Manager.REPO_URL,
+              color = Color(0xFF7DB4FF),
+              fontSize = 11.sp,
+              fontFamily = FontFamily.Monospace,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            )
           }
 
           Spacer(modifier = Modifier.height(10.dp))
@@ -433,18 +470,119 @@ class MainActivity : ComponentActivity() {
           ) {
             OutlinedButton(
               onClick = { openExternalUrlSafe(TermuxX11Manager.REPO_URL) },
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).height(44.dp),
               shape = RoundedCornerShape(12.dp),
             ) {
               Text("Mở GitHub", color = Color(0xFFE2E8F0), fontSize = 12.5.sp)
             }
             OutlinedButton(
               onClick = { onX11StateRefresh(justInstalled = true) },
-              modifier = Modifier.weight(1f),
+              modifier = Modifier.weight(1f).height(44.dp),
               shape = RoundedCornerShape(12.dp),
             ) {
               Text("Kiểm tra lại", color = Color(0xFFE2E8F0), fontSize = 12.5.sp)
             }
+          }
+        }
+      }
+    }
+  }
+
+  @androidx.compose.runtime.Composable
+  private fun renderTermuxX11ConnectGate() {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(22.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.Center,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFF131922),
+        shape = RoundedCornerShape(22.dp),
+      ) {
+        Column(
+          modifier = Modifier.padding(22.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Surface(
+            color = Color(0x2610B981),
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              "Đã phát hiện Termux:X11 · ${OnLuyenServerService.BUILD_LABEL}",
+              color = Color(0xFF6EE7B7),
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+          }
+          Spacer(modifier = Modifier.height(14.dp))
+          Text(
+            "Kết nối Termux:X11 trước khi vào tool",
+            color = Color(0xFFF4F0E8),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            "Tool đã gửi lệnh kết nối ngầm tới Termux:X11. Hãy bấm mở Termux:X11 một lần rồi quay lại ứng dụng để tự động vào dashboard.",
+            color = Color(0xFFA2B0C2),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center,
+          )
+          if (bridgeStatusText.isNotBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+              modifier = Modifier.fillMaxWidth(),
+              color = Color(0xFF0B1018),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text(
+                bridgeStatusText,
+                color = Color(0xFF7EE8C0),
+                fontSize = 11.5.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+          Spacer(modifier = Modifier.height(16.dp))
+          Button(
+            onClick = {
+              awaitingX11Return = true
+              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = true)
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(52.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+          ) {
+            Text(
+              "Mở Termux:X11 & kết nối",
+              color = Color.White,
+              fontSize = 15.sp,
+              fontWeight = FontWeight.ExtraBold,
+            )
+          }
+          Spacer(modifier = Modifier.height(10.dp))
+          OutlinedButton(
+            onClick = {
+              awaitingX11Return = false
+              x11SessionConfirmed = true
+              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false)
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(46.dp),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Text("Đã mở sẵn, tiếp tục vào tool", color = Color(0xFFE2E8F0), fontSize = 13.sp)
           }
         }
       }
@@ -457,6 +595,12 @@ class MainActivity : ComponentActivity() {
     val nowInstalled = TermuxX11Manager.isX11Installed(this)
     if (!wasInstalled && nowInstalled) {
       onX11StateRefresh(justInstalled = true)
+      return
+    }
+    if (nowInstalled && awaitingX11Return) {
+      awaitingX11Return = false
+      x11SessionConfirmed = true
+      triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false)
       return
     }
     if (!nowInstalled && awaitingUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {
@@ -479,8 +623,12 @@ class MainActivity : ComponentActivity() {
       downloadError = ""
       if (justInstalled) {
         autoLaunchOnInstall = true
+        x11SessionConfirmed = true
         downloadStatus = "Đã cài Termux:X11! Đang mở và kết nối…"
         TermuxX11Manager.launchTermuxX11(this)
+      } else if (!coldStartBridgeSent) {
+        coldStartBridgeSent = true
+        triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false)
       }
       startBackendServiceOnce()
       if (readyPort > 0) {

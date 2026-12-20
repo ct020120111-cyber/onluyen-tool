@@ -143,6 +143,7 @@ def stage_and_apply_bundle(
                 "previous_version": current_version,
                 "current_version": manifest.version,
                 "pending_version": manifest.version,
+                "installed_bundle_sha256": str(manifest.bundle_sha256 or "").lower(),
                 "previous_backup_dir": str(backup_dir),
                 "updated_at": time.time(),
             }

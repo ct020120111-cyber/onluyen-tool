@@ -514,7 +514,16 @@
   .mobileOnlyMenuRow{display:list-item}
   .u037-wrap{position:static}
   .u037-menu{position:fixed;left:var(--page-gutter);right:var(--page-gutter);top:auto;bottom:calc(var(--bottom-nav-h) + 12px + env(safe-area-inset-bottom,0px));width:auto;z-index:var(--z-modal)}
+  .mobileSettingsBtn{display:grid!important;place-items:center;width:44px;height:44px;min-width:44px;min-height:44px;flex:0 0 44px;padding:0;border-radius:12px;border:1px solid var(--ux-line-2);background:var(--ux-surface-2);color:var(--ux-ink)}
   .themeToggle{width:44px;height:44px;flex:0 0 44px;border-radius:12px}
+}
+@media(max-width:400px){
+  .verBadge,.u037-chipMeta,.u037-car,.headLiveDot{display:none!important}
+  .u037-chip{min-width:44px;padding:4px;justify-content:center}
+  .brandMark{width:30px;height:30px;flex:0 0 30px;font-size:12px}
+  .pageHead h1{font-size:14px}
+}
+@media(max-width:768px){
 
   /* H2 Collapsible Admin/License Banner */
   .licenseBanner{display:block;margin:0 0 8px;padding:4px 12px;border-radius:16px}
@@ -662,6 +671,7 @@ html.no-fx *,html.no-fx *::before,html.no-fx *::after{animation-duration:.001ms!
   .u435-pb{display:none}
 }
 
+.mobileSettingsBtn{display:none}
 /* Paint/layout containment for large scrolling & card regions */
 .logs,
 .logViewer {

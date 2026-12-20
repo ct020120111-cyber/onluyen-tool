@@ -260,6 +260,7 @@ setInterval(()=>{if(!window.currentUserSession||document.body.classList.contains
   wrap.addEventListener('keydown',e=>{if(e.key==='Escape'&&wrap.classList.contains('is-open')){e.preventDefault();setOpen(false);trig.focus()}});
   document.getElementById('menuGoLicense')?.addEventListener('click',()=>document.getElementById('openLicenseModalBtn')?.click());
   document.getElementById('menuGoSettings')?.addEventListener('click',()=>setActiveTab('settings'));
+  document.getElementById('mobileSettingsBtn')?.addEventListener('click',()=>setActiveTab('settings'));
   document.getElementById('menuCheckUpdate')?.addEventListener('click',()=>document.getElementById('checkUpdateBtn')?.click());
   document.getElementById('menuToggleTheme')?.addEventListener('click',()=>document.getElementById('themeToggle')?.click());
 })();

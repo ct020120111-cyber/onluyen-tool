@@ -30,6 +30,7 @@ from .licenses import (
     generate_signed_license_key,
     match_dynamic_key,
     match_vip_key,
+    restore_user_license_from_registry,
     resume_paused_license_if_new_device,
     user_license_status,
     verify_signed_license_key,
@@ -357,6 +358,7 @@ class AuthService:
             if needs_password_rehash(user.get("password_hash")):
                 user["password_hash"] = hash_password(password, iterations=210_000)
 
+            restore_user_license_from_registry(data, user, key_name)
             resumed = resume_paused_license_if_new_device(data, user, device_info)
             attached_activated = False
             token = secrets.token_urlsafe(32)

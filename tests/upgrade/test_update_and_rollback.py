@@ -197,3 +197,56 @@ def test_update_manager_http_request_signature_and_android_mode(tmp_path: Path, 
     assert m_obj is not None and m_err == ""
     ok_refuse, _, info_refuse = stage_and_apply_bundle(m_obj, "3.0.0", paths=paths, raw_bundle_bytes=good_zip)
     assert ok_refuse is False and info_refuse.get("mode") == "android_apk"
+
+
+def test_update_detects_apk_version_code_and_bundle_hash_on_same_version(tmp_path: Path, monkeypatch):
+    import json
+    from unittest.mock import patch
+
+    from onluyen.config import ConfigStore
+    from onluyen.update.checker import UpdateManager
+    from onluyen.utils.net import HttpResponse
+
+    paths = build_paths(root=tmp_path)
+    paths.ensure_dirs()
+    cfg = ConfigStore(paths=paths)
+    # Default channel must allow beta manifest on /refactor/v3/
+    assert cfg.get("update_channel") == "beta"
+
+    (tmp_path / "run.py").write_text("print('old')\n", encoding="utf-8")
+    same_ver_manifest = {
+        "version": "3.0.0",
+        "channel": "beta",
+        "min_python": "3.10.0",
+        "rollout_percent": 100,
+        "bundle_url": "https://example.com/v3.0.0.zip",
+        "bundle_sha256": "b" * 64,
+        "apk_url": "https://example.com/OnLuyen-Studio-v3.0.0.apk",
+        "apk_version_code": 8,
+        "files": {"run.py": "c" * 64},
+    }
+
+    def fake_get(url, method="GET", **kwargs):
+        return HttpResponse(status=200, headers={}, body=json.dumps(same_ver_manifest).encode("utf-8"), url=url)
+
+    mgr = UpdateManager(config=cfg, paths=paths, current_version="3.0.0")
+
+    # 1. Android Build 7 sees Build 8 as an available update
+    monkeypatch.setenv("ONLUYEN_ANDROID", "1")
+    monkeypatch.setenv("ONLUYEN_ANDROID_VERSION_CODE", "7")
+    with patch("onluyen.update.checker.http_request", side_effect=fake_get):
+        res_b7 = mgr.check_for_update()
+    assert res_b7["ok"] is True and res_b7["has_update"] is True
+    assert res_b7["current_build_code"] == 7 and res_b7["remote_build_code"] == 8
+
+    # 2. Android Build 8 sees up-to-date
+    monkeypatch.setenv("ONLUYEN_ANDROID_VERSION_CODE", "8")
+    with patch("onluyen.update.checker.http_request", side_effect=fake_get):
+        res_b8 = mgr.check_for_update()
+    assert res_b8["ok"] is True and res_b8["has_update"] is False
+
+    # 3. Desktop same version with differing file hash sees update available
+    monkeypatch.delenv("ONLUYEN_ANDROID", raising=False)
+    with patch("onluyen.update.checker.http_request", side_effect=fake_get):
+        res_pc = mgr.check_for_update()
+    assert res_pc["ok"] is True and res_pc["has_update"] is True and res_pc["differs_hash"] is True

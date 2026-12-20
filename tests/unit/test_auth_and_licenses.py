@@ -152,6 +152,52 @@ class AuthLicenseTests(unittest.TestCase):
             t.join()
         self.assertEqual(errors, [])
 
+    def test_restore_user_license_from_registry_on_login(self):
+        from onluyen.auth.licenses import restore_user_license_from_registry
+
+        ok, _, _ = self.auth.register_user("lostkey_user", "Pass123!")
+        self.assertTrue(ok)
+        data = self.auth.load_auth()
+        data["used_keys"]["KEY-RESTORE-1"] = {
+            "key": "KEY-RESTORE-1",
+            "key_type": "issued",
+            "username": "lostkey_user",
+            "username_key": "lostkey_user",
+            "permanent": True,
+            "activated_at": 1700000000.0,
+            "activated_at_str": "01/01/2025",
+            "bound_device_id": "DEV-AAA",
+            "bound_device_summary": "Phone",
+        }
+        data["users"]["lostkey_user"]["license"] = {}
+        self.auth.save_auth(data)
+
+        ok_l, _, user_info = self.auth.login_user("lostkey_user", "Pass123!", client_device_id="DEV-AAA")
+        self.assertTrue(ok_l)
+        self.assertEqual(user_info["license"]["key"], "KEY-RESTORE-1")
+        self.assertTrue(user_info["license"]["active"])
+
+        # Never restore over an Admin-deleted license
+        u_del = {"username": "u_del", "role": "user", "license": {"deleted_by_admin": True}}
+        self.assertFalse(restore_user_license_from_registry(data, u_del, "lostkey_user"))
+
+    def test_android_deterministic_device_id(self):
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from onluyen.auth.device import stable_host_device_id
+
+        with tempfile.TemporaryDirectory() as td1, tempfile.TemporaryDirectory() as td2:
+            p1 = build_paths(root=Path(td1))
+            p2 = build_paths(root=Path(td2))
+            with patch("onluyen.auth.device.os.name", "posix"), patch.dict(
+                "os.environ", {"ONLUYEN_ANDROID_ID": "abc123def4567890"}
+            ):
+                id1 = stable_host_device_id(paths=p1)
+                id2 = stable_host_device_id(paths=p2)
+            self.assertEqual(id1, id2)
+            self.assertEqual(len(id1), 16)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

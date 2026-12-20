@@ -1,4 +1,4 @@
-const STATIC_CACHE = 'onluyen-static-v8';
+const STATIC_CACHE = 'onluyen-static-v9';
 const STATIC_ASSETS = [
   '/static/css/tokens.css',
   '/static/css/base.css',

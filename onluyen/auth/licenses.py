@@ -392,3 +392,84 @@ def resume_paused_license_if_new_device(
                 data[bucket][key_up]["status"] = "activated"
             data[bucket][key_up]["updated_at"] = ts
     return True
+
+
+def restore_user_license_from_registry(
+    data: dict[str, Any],
+    user: dict[str, Any],
+    uname_key: str,
+) -> bool:
+    """Restore a user's license from ``used_keys`` / ``issued_keys`` if missing on the user record.
+
+    Never overrides an existing key or an Admin-deleted key record.
+    """
+    if not isinstance(user, dict) or user.get("role") == "admin":
+        return False
+    lic = user.get("license")
+    if isinstance(lic, dict) and (lic.get("key") or lic.get("deleted_by_admin")):
+        return False
+    target = str(uname_key or user.get("username") or "").strip().casefold()
+    if not target:
+        return False
+
+    candidates: list[dict[str, Any]] = []
+    for bucket_name in ("used_keys", "issued_keys"):
+        bucket = data.get(bucket_name)
+        if not isinstance(bucket, dict):
+            continue
+        for k_up, rec in bucket.items():
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("deleted_by_admin") or rec.get("revoked") or rec.get("status") == "revoked":
+                continue
+            owners = {
+                str(rec.get("username_key") or "").strip().casefold(),
+                str(rec.get("username") or "").strip().casefold(),
+                str(rec.get("target_user") or "").strip().casefold(),
+            }
+            owners.discard("")
+            if target not in owners:
+                continue
+            key_val = str(rec.get("key") or k_up or "").strip()
+            if not key_val:
+                continue
+            # Prefer activated/used records and newest timestamp
+            score = (
+                1 if (rec.get("activated_at") or bucket_name == "used_keys") else 0,
+                float(rec.get("updated_at") or rec.get("activated_at") or rec.get("created_at") or 0),
+            )
+            candidates.append({"score": score, "key": key_val, "rec": rec, "bucket": bucket_name})
+
+    if not candidates:
+        return False
+
+    best = max(candidates, key=lambda c: c["score"])
+    rec = best["rec"]
+    key_val = best["key"]
+    permanent = bool(rec.get("permanent"))
+    activated_at = float(rec.get("activated_at") or 0)
+    expires_at = float(rec.get("expires_at") or 0)
+    bound_id = str(rec.get("bound_device_id") or "")
+    bound_sum = str(rec.get("bound_device_summary") or rec.get("device_summary") or "")
+    if not activated_at and best["bucket"] == "issued_keys" and not rec.get("used"):
+        # Pending issued key will be activated by _activate_attached_license
+        return False
+    user["license"] = {
+        "key": key_val,
+        "key_type": str(rec.get("key_type") or ("vip" if permanent else "issued")),
+        "permanent": permanent,
+        "activated_at": activated_at,
+        "activated_at_str": str(rec.get("activated_at_str") or ""),
+        "expires_at": 0 if permanent else expires_at,
+        "expires_at_str": "Vĩnh viễn [VIP]" if permanent else str(rec.get("expires_at_str") or ""),
+        "bound_device_id": bound_id,
+        "device_id": bound_id,
+        "device_summary": bound_sum,
+        "devices": (
+            [{"device_id": bound_id, "summary": bound_sum, "status": "active"}]
+            if bound_id
+            else []
+        ),
+        "updated_at": float(rec.get("updated_at") or time.time()),
+    }
+    return True
