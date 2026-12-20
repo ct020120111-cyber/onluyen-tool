@@ -68,6 +68,32 @@ def test_desktop_responsive_workflows_and_zero_console_errors(live_ui_server):
             assert "is-active" in (page.get_attribute("#loginForm", "class") or "")
             assert page.get_attribute("#authTabLogin", "aria-selected") == "true"
 
+            # Verify active tab hover maintains readable contrast (no black-on-black / white-on-white)
+            page.hover("#authTabLogin")
+            page.wait_for_timeout(120)
+            active_color = page.evaluate("() => getComputedStyle(document.querySelector('#authTabLogin')).color")
+            pill_bg = page.evaluate("() => getComputedStyle(document.querySelector('#authTabsPill')).backgroundColor")
+            assert active_color != pill_bg, f"Active tab text {active_color} matches pill bg {pill_bg}"
+
+            # Verify EN i18n translates saved/caps/divider/google strings
+            page.select_option("#authLangSelect", "en")
+            assert page.inner_text("#lblOrGoogleLogin").strip() == "OR"
+            assert page.inner_text("#authCapsWarn").strip() == "Caps Lock is on"
+            page.select_option("#authLangSelect", "vi")
+
+            # Verify Google OAuth button resets immediately when popup closes without signing in
+            page.evaluate("() => { window._origOpen = window.open; window.open = () => ({ closed: true, close(){} }); }")
+            page.click("#googleAuthLoginBtn")
+            page.wait_for_timeout(2400)
+            assert not page.locator("#googleAuthLoginBtn").evaluate("el => el.classList.contains('is-busy')"), "Google button stuck in is-busy after popup closed!"
+            page.evaluate("() => { window.open = window._origOpen; }")
+
+            # Verify /api/auth/me is NOT spammed while sitting on login gate
+            me_hits = []
+            page.on("request", lambda r: me_hits.append(r.url) if "/api/auth/me" in r.url else None)
+            page.wait_for_timeout(1000)
+            assert not me_hits, f"Unexpected /api/auth/me polling while logged out: {me_hits}"
+
             # Real login
             page.fill("#authUsername", "admin")
             page.fill("#authPassword", "AdminUiPass!2026")

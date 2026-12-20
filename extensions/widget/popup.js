@@ -316,7 +316,27 @@ extGoogleBtn?.addEventListener('click', () => {
       if (extGoogleErr) extGoogleErr.textContent = (res && res.error) || 'Không tạo được liên kết Google.';
       return;
     }
-    chrome.tabs.create({ url: res.url });
+    chrome.tabs.create({ url: res.url }, tab => {
+      if (!tab || !tab.id) {
+        setTimeout(() => { extGoogleBtn?.classList.remove('is-busy'); }, 15000);
+        return;
+      }
+      let checkTries = 0;
+      const watcher = setInterval(() => {
+        checkTries += 1;
+        if (checkTries > 120 || !extGoogleBtn.classList.contains('is-busy')) {
+          clearInterval(watcher);
+          extGoogleBtn.classList.remove('is-busy');
+          return;
+        }
+        chrome.storage.local.get({ olwPendingOAuth: null }, st => {
+          if (!st || !st.olwPendingOAuth) {
+            clearInterval(watcher);
+            extGoogleBtn.classList.remove('is-busy');
+          }
+        });
+      }, 1500);
+    });
   });
 });
 

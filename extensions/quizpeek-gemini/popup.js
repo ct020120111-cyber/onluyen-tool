@@ -615,7 +615,18 @@ extGoogleBtn?.addEventListener("click", async () => {
     if (extGoogleErr) extGoogleErr.textContent = res?.error || "Không tạo được liên kết Google.";
     return;
   }
-  await chrome.tabs.create({ url: res.url });
+  const tab = await chrome.tabs.create({ url: res.url });
+  if (tab && tab.id && chrome.tabs?.onRemoved) {
+    const onRm = (tid) => {
+      if (tid === tab.id) {
+        chrome.tabs.onRemoved.removeListener(onRm);
+        extGoogleBtn.classList.remove("is-busy");
+        extGoogleBtn.removeAttribute("aria-busy");
+        fit(0);
+      }
+    };
+    chrome.tabs.onRemoved.addListener(onRm);
+  }
 });
 
 extLogoutBtn?.addEventListener("click", async () => {

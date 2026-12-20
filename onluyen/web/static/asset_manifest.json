@@ -1,8 +1,8 @@
 {
   "files": {
     "css/auth.css": {
-      "bytes": 25411,
-      "sha256": "6a3068f35c33e81105e0976aa1fe53668be1b7ecc3e4e141dff0f9116037ec5f"
+      "bytes": 26317,
+      "sha256": "394de73ed729bc14ef1ec4beb37e4c604002ef3244554887b70b8de822926e8d"
     },
     "css/base.css": {
       "bytes": 22153,
@@ -25,12 +25,12 @@
       "sha256": "d819992e49e8802b32fecd45837d1f9a0935fd926094704c5672e4556aab0132"
     },
     "js/app.js": {
-      "bytes": 80585,
-      "sha256": "ffff6cadf7154046134c8fa604aeb5912581edec626e215d688ecd9e67c52dbd"
+      "bytes": 80707,
+      "sha256": "5b8eacf7b2629520c35d33b611ab8c7c3422d7335624558deadff6fcbb730467"
     },
     "js/auth.js": {
-      "bytes": 62464,
-      "sha256": "5c75a85bce9b1ebc0f5c25acaeeac932c7f16fbf4adf91bdc0f826cce271d4d6"
+      "bytes": 64593,
+      "sha256": "cec6ab6e315564375c490b2c4b5194b6f357ab0e826ed3ef78821ff82f784ce7"
     },
     "js/charts.js": {
       "bytes": 17096,
@@ -54,7 +54,7 @@
     },
     "sw.js": {
       "bytes": 1761,
-      "sha256": "f5ae9dd00de904c40a16c39f660dc72e64c52473f7d66be4c1bac68278e2334f"
+      "sha256": "67c249be8a355e061556171411261f88deeaf0b5982558c1d1b91e0f63996ca4"
     }
   }
 }

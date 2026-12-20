@@ -95,8 +95,8 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   let lang=localStorage.getItem('onluyen.auth.lang')||'vi';
   if(langSel)langSel.value=lang;
   const I18N={
-    vi:{eyebrow:'HỌC TẬP THÔNG MINH HƠN',heroTitle:'Chào mừng đến với <span>OnLuyen.</span>',heroDesc:'Không gian học tập và quản lý nhiều tài khoản gọn gàng, tích hợp chấm điểm GDPT 2025, đồng bộ Discord Bot & bản quyền theo thời gian thực.',p1:'⚡ Điều khiển đa tài khoản',p2:'🎯 Chấm điểm chuẩn GDPT 2025',p3:'🔐 Bảo mật & Đồng bộ 1 tin',status:'Sẵn sàng xác thực',login:'Đăng nhập',register:'Đăng ký',hLogin:'Chào mừng trở lại!',hReg:'Tạo tài khoản mới',iLogin:'Đăng nhập để tiếp tục quản lý và sử dụng OnLuyen Tool.',iReg:'Đăng ký tài khoản để bắt đầu sử dụng OnLuyen Tool và sao lưu khôi phục.',uLbl:'Tên tài khoản',pLbl:'Mật khẩu',rem:'Ghi nhớ tài khoản',forgot:'Quên mật khẩu?',sLogin:'Đăng nhập',sReg:'Tạo tài khoản',gLogin:'Tiếp tục với Google',gReg:'Đăng ký nhanh bằng Google',eLbl:'Email khôi phục',cLbl:'Xác nhận mật khẩu',kLbl:'Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)',div:'HỖ TRỢ',spPrompt:'Bạn cần trợ giúp hoặc cấp khóa?',spDc:'Tham gia Discord Admin',spMsg:'Gửi tin nhắn hỗ trợ',pwStr:'Độ mạnh mật khẩu',lv:['Chưa nhập','Yếu','Trung bình','Khá','Mạnh'],mismatch:'Mật khẩu xác nhận không khớp.',badEmail:'Địa chỉ email không hợp lệ.',emptyReg:'Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.'},
-    en:{eyebrow:'LEARN SMARTER',heroTitle:'Welcome to <span>OnLuyen.</span>',heroDesc:'Streamlined workspace for multi-account study automation, real-time GDPT 2025 scoring, Discord Bot sync & license management.',p1:'⚡ Multi-account runner',p2:'🎯 GDPT 2025 Live Scoring',p3:'🔐 Encrypted & Bot Sync',status:'Auth gateway ready',login:'Sign in',register:'Create account',hLogin:'Welcome back!',hReg:'Create your account',iLogin:'Sign in to continue managing your OnLuyen Tool workspace.',iReg:'Create an account to access OnLuyen Tool with backup recovery.',uLbl:'Username',pLbl:'Password',rem:'Remember username',forgot:'Forgot password?',sLogin:'Sign in',sReg:'Create account',gLogin:'Continue with Google',gReg:'Sign up with Google',eLbl:'Recovery email',cLbl:'Confirm password',kLbl:'License key (optional — if already issued)',div:'SUPPORT',spPrompt:'Need help or a license key?',spDc:'Join Admin Discord',spMsg:'Send support message',pwStr:'Password strength',lv:['Not entered','Weak','Fair','Good','Strong'],mismatch:'Confirmation password does not match.',badEmail:'Please enter a valid email address.',emptyReg:'Please fill in username and password.'}
+    vi:{eyebrow:'HỌC TẬP THÔNG MINH HƠN',heroTitle:'Chào mừng đến với <span>OnLuyen.</span>',heroDesc:'Không gian học tập và quản lý nhiều tài khoản gọn gàng, tích hợp chấm điểm GDPT 2025, đồng bộ Discord Bot & bản quyền theo thời gian thực.',p1:'⚡ Điều khiển đa tài khoản',p2:'🎯 Chấm điểm chuẩn GDPT 2025',p3:'🔐 Bảo mật & Đồng bộ 1 tin',status:'Sẵn sàng xác thực',login:'Đăng nhập',register:'Đăng ký',hLogin:'Chào mừng trở lại!',hReg:'Tạo tài khoản mới',iLogin:'Đăng nhập để tiếp tục quản lý và sử dụng OnLuyen Tool.',iReg:'Đăng ký tài khoản để bắt đầu sử dụng OnLuyen Tool và sao lưu khôi phục.',uLbl:'Tên tài khoản',pLbl:'Mật khẩu',rem:'Ghi nhớ tài khoản',forgot:'Quên mật khẩu?',sLogin:'Đăng nhập',sReg:'Tạo tài khoản',gLogin:'Tiếp tục với Google',gReg:'Đăng ký nhanh bằng Google',gBusy:'Đang kết nối…',gOk:'Đã đăng nhập',orTxt:'HOẶC',savedPrefix:'Tài khoản đã nhớ:',quickFill:'Điền nhanh',capsWarn:'Caps Lock đang bật',showPw:'Hiện mật khẩu',hidePw:'Ẩn mật khẩu',eLbl:'Email khôi phục',cLbl:'Xác nhận mật khẩu',kLbl:'Mã khóa (tùy chọn — nếu Admin đã cấp sẵn)',div:'HỖ TRỢ',spPrompt:'Bạn cần trợ giúp hoặc cấp khóa?',spDc:'Tham gia Discord Admin',spMsg:'Gửi tin nhắn hỗ trợ',pwStr:'Độ mạnh mật khẩu',lv:['Chưa nhập','Yếu','Trung bình','Khá','Mạnh'],mismatch:'Mật khẩu xác nhận không khớp.',badEmail:'Địa chỉ email không hợp lệ.',emptyReg:'Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.',rLen:'8+ ký tự',rUp:'Chữ viết hoa',rNum:'Có chữ số',rSym:'Ký tự đặc biệt',regUserPrompt:'Bạn muốn gọi tài khoản là gì?',regEmailPrompt:'Email khôi phục của bạn?',regPassPrompt:'Chọn mật khẩu cho tài khoản'},
+    en:{eyebrow:'LEARN SMARTER',heroTitle:'Welcome to <span>OnLuyen.</span>',heroDesc:'Streamlined workspace for multi-account study automation, real-time GDPT 2025 scoring, Discord Bot sync & license management.',p1:'⚡ Multi-account runner',p2:'🎯 GDPT 2025 Live Scoring',p3:'🔐 Encrypted & Bot Sync',status:'Auth gateway ready',login:'Sign in',register:'Create account',hLogin:'Welcome back!',hReg:'Create your account',iLogin:'Sign in to continue managing your OnLuyen Tool workspace.',iReg:'Create an account to access OnLuyen Tool with backup recovery.',uLbl:'Username',pLbl:'Password',rem:'Remember username',forgot:'Forgot password?',sLogin:'Sign in',sReg:'Create account',gLogin:'Continue with Google',gReg:'Sign up with Google',gBusy:'Connecting…',gOk:'Signed in',orTxt:'OR',savedPrefix:'Saved account:',quickFill:'Quick fill',capsWarn:'Caps Lock is on',showPw:'Show password',hidePw:'Hide password',eLbl:'Recovery email',cLbl:'Confirm password',kLbl:'License key (optional — if already issued)',div:'SUPPORT',spPrompt:'Need help or a license key?',spDc:'Join Admin Discord',spMsg:'Send support message',pwStr:'Password strength',lv:['Not entered','Weak','Fair','Good','Strong'],mismatch:'Confirmation password does not match.',badEmail:'Please enter a valid email address.',emptyReg:'Please fill in username and password.',rLen:'8+ characters',rUp:'Uppercase letter',rNum:'Number',rSym:'Special character',regUserPrompt:'Choose your username',regEmailPrompt:'Your recovery email?',regPassPrompt:'Choose a password'}
   };
   const authTabs=document.getElementById('authTabsNav'),authKnob=document.getElementById('authTabsPill'),authStage=document.getElementById('astraFormStage'),authWrap=document.getElementById('authCard');
   function syncAuthKnob(){
@@ -127,7 +127,17 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
     if(heading)heading.textContent=authMode==='login'?t.hLogin:t.hReg;
     if(sub)sub.textContent=authMode==='login'?t.iLogin:t.iReg;
     setTxt('lblLoginUser',t.uLbl);setTxt('lblLoginPass',t.pLbl);setTxt('lblRemember',t.rem);setTxt('authForgotLink',t.forgot);
-    setTxt('lblRegUser',t.uLbl);setTxt('lblRegEmail',t.eLbl);setTxt('lblRegPass',t.pLbl);setTxt('lblRegConfirm',t.cLbl);setTxt('lblRegKey',t.kLbl);
+    const uIn=document.getElementById('authUsername'),pIn=document.getElementById('authPassword');
+    if(uIn)uIn.placeholder=lang==='en'?'Enter username (3–64 chars)':'Nhập tên tài khoản (3–64 ký tự)';
+    if(pIn)pIn.placeholder=lang==='en'?'Enter password':'Nhập mật khẩu';
+    setTxt('lblRegUser',t.regUserPrompt||t.uLbl);setTxt('lblRegEmail',t.regEmailPrompt||t.eLbl);setTxt('lblRegPass',t.regPassPrompt||t.pLbl);setTxt('lblRegConfirm',t.cLbl);setTxt('lblRegKey',t.kLbl);
+    setTxt('lblSavedPrefix',t.savedPrefix);setTxt('authFillSavedBtn',t.quickFill);setTxt('authCapsWarn',t.capsWarn);
+    setTxt('lblOrGoogleLogin',t.orTxt);setTxt('lblOrGoogleReg',t.orTxt);
+    document.querySelectorAll('.u401-lb .s1').forEach(el=>{el.textContent=t.gBusy});
+    document.querySelectorAll('.u401-lb .s2').forEach(el=>{el.textContent=t.gOk});
+    ['authTogglePw','regTogglePw'].forEach(id=>{const el=document.getElementById(id);if(el)el.setAttribute('aria-label',el.getAttribute('aria-pressed')==='true'?t.hidePw:t.showPw)});
+    const rMap={len:t.rLen,up:t.rUp,num:t.rNum,sym:t.rSym};
+    document.querySelectorAll('#regPwRules .u036-r').forEach(li=>{const sp=li.querySelector('span');if(sp&&rMap[li.dataset.r])sp.textContent=rMap[li.dataset.r]});
     setTxt('authSupportDivider',t.div);setTxt('authSupportPrompt',t.spPrompt);setTxt('authDiscordLink',t.spDc);setTxt('authOpenSupportBtn',t.spMsg);setTxt('lblPwStrength',t.pwStr);
     const sb=document.getElementById('authSubmitBtn'),rb=document.getElementById('regBtnText');
     if(sb)sb.innerHTML=`<span>${escapeHtml(t.sLogin)} →</span><i aria-hidden="true"></i><svg viewBox="0 0 26 26" aria-hidden="true"><path d="M6 13.5l4.5 4.5L20 8.5"/></svg>`;
@@ -180,7 +190,7 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
   const hintBox=document.getElementById('authSavedHint'),hintName=document.getElementById('authSavedName');
   if(savedRem&&hintBox&&hintName){hintName.textContent=savedRem;hintBox.hidden=false;const uIn=document.getElementById('authUsername');if(uIn&&!uIn.value)uIn.value=savedRem}
   document.getElementById('authFillSavedBtn')?.addEventListener('click',()=>{const uIn=document.getElementById('authUsername');if(uIn){uIn.value=localStorage.getItem('onluyen.auth.remember_user')||'';document.getElementById('authPassword')?.focus()}});
-  function bindEye(btnId,inputId){const btn=document.getElementById(btnId),inp=document.getElementById(inputId);if(!btn||!inp)return;btn.addEventListener('click',()=>{const on=btn.getAttribute('aria-pressed')!=='true';btn.setAttribute('aria-pressed',String(on));btn.setAttribute('aria-label',on?'Ẩn mật khẩu':'Hiện mật khẩu');inp.type=on?'text':'password'})}
+  function bindEye(btnId,inputId){const btn=document.getElementById(btnId),inp=document.getElementById(inputId);if(!btn||!inp)return;btn.addEventListener('click',()=>{const t=I18N[lang]||I18N.vi;const on=btn.getAttribute('aria-pressed')!=='true';btn.setAttribute('aria-pressed',String(on));btn.setAttribute('aria-label',on?t.hidePw:t.showPw);inp.type=on?'text':'password'})}
   bindEye('authTogglePw','authPassword');bindEye('regTogglePw','regPassword');
   const pw=document.getElementById('authPassword'),caps=document.getElementById('authCapsWarn'),pwBox=document.getElementById('authPwBox'),uBox=document.getElementById('authUserBox'),pwF=document.getElementById('authPwF'),uF=document.getElementById('authUserF');
   if(pw&&caps){pw.addEventListener('keyup',e=>{if(e.getModifierState)caps.classList.toggle('on',e.getModifierState('CapsLock'))});pw.addEventListener('input',()=>{pwBox?.classList.remove('bad');pwF?.classList.remove('bad');pw.removeAttribute('aria-invalid')})}
@@ -244,10 +254,12 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
         }
       }
       let tries=0;
+      let closedGrace=0;
       const pt=setInterval(async()=>{
         tries++;
         if(tries>150){clearInterval(pt);setGoogleBtnState(btn,'idle');return}
-        if(openedWin&&openedWin.closed&&tries>2){/* still poll once more in case callback just stored ticket */}
+        const popupClosed=Boolean(openedWin&&openedWin.closed);
+        if(popupClosed)closedGrace++;
         try{
           const pr=await api('/api/auth/google/poll?ticket='+encodeURIComponent(ticket));
           if(pr&&pr.ready&&pr.token){
@@ -259,8 +271,13 @@ async function ensureAccess(){const message=document.getElementById('phoneAccess
               if(pr.user)window._completeAuthSuccess(pr.user,pr.user.username||'');
               else location.reload();
             },450);
+            return;
           }
         }catch(_){}
+        if(popupClosed&&closedGrace>=2){
+          clearInterval(pt);
+          setGoogleBtnState(btn,'idle');
+        }
       },900);
     }catch(_){
       if(errEl)errEl.textContent='Không kết nối được với máy chủ dashboard.';
