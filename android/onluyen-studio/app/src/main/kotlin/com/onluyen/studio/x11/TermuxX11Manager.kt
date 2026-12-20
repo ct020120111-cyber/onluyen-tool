@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,8 +27,10 @@ data class X11DownloadProgress(
 data class X11BridgeResult(
   val x11Installed: Boolean,
   val termuxInstalled: Boolean,
+  val hasRunCommandPerm: Boolean,
   val appLaunched: Boolean,
   val commandDispatched: Boolean,
+  val x11Command: String,
   val display: String,
   val detail: String,
 )
@@ -36,7 +39,12 @@ object TermuxX11Manager {
   const val TAG = "TermuxX11Bridge"
   const val TERMUX_X11_PKG = "com.termux.x11"
   const val TERMUX_PKG = "com.termux"
+  const val RUN_COMMAND_PERMISSION = "com.termux.permission.RUN_COMMAND"
+  const val X11_RUN_COMMAND = "termux-x11 :0 &"
+  const val TERMUX_ENABLE_EXT_CMD =
+    "echo \"allow-external-apps = true\" >> ~/.termux/termux.properties && termux-reload-settings"
   const val REPO_URL = "https://github.com/termux/termux-x11"
+  const val TERMUX_RELEASES_URL = "https://github.com/termux/termux-app/releases"
   const val RELEASES_API_URL = "https://api.github.com/repos/termux/termux-x11/releases?per_page=5"
   const val FALLBACK_APK_URL =
     "https://github.com/termux/termux-x11/releases/download/nightly/termux-x11-default-release.apk"
@@ -59,6 +67,75 @@ object TermuxX11Manager {
   fun isX11Installed(context: Context): Boolean = isPackageInstalled(context, TERMUX_X11_PKG)
 
   fun isTermuxInstalled(context: Context): Boolean = isPackageInstalled(context, TERMUX_PKG)
+
+  fun hasRunCommandPermission(context: Context): Boolean {
+    return try {
+      ContextCompat.checkSelfPermission(context, RUN_COMMAND_PERMISSION) ==
+        PackageManager.PERMISSION_GRANTED
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  fun launchTermuxApp(context: Context): Boolean {
+    return try {
+      val launch = context.packageManager.getLaunchIntentForPackage(TERMUX_PKG)
+        ?: Intent(Intent.ACTION_MAIN).apply {
+          addCategory(Intent.CATEGORY_LAUNCHER)
+          component = ComponentName(TERMUX_PKG, "com.termux.app.TermuxActivity")
+        }
+      launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+      context.startActivity(launch)
+      Log.i(TAG, "Launched Termux ($TERMUX_PKG)")
+      true
+    } catch (t: Throwable) {
+      Log.w(TAG, "Could not launch Termux", t)
+      false
+    }
+  }
+
+  internal fun buildX11BridgeCommand(dashboardUrl: String): String {
+    val safeUrl = dashboardUrl.replace("'", "")
+    return "export DISPLAY=$DEFAULT_DISPLAY " +
+      "XDG_RUNTIME_DIR=\"\${PREFIX:-/data/data/com.termux/files/usr}/tmp\"; " +
+      "if ! [ -S \"\$XDG_RUNTIME_DIR/.X11-unix/X0\" ] && ! [ -S \"/tmp/.X11-unix/X0\" ]; then " +
+      "termux-x11 :0 </dev/null >/dev/null 2>&1 & " +
+      "fi; " +
+      "printf '%s\\n' '$safeUrl' > \"\$HOME/.onluyen_x11_bridge\"; " +
+      "sleep 1"
+  }
+
+  fun runCommandInTermux(
+    context: Context,
+    shellCommand: String,
+    background: Boolean = true,
+  ): Pair<Boolean, String> {
+    if (!isTermuxInstalled(context)) {
+      return false to "Chưa cài ứng dụng Termux (com.termux). Hãy cài Termux hoặc chạy lệnh thủ công."
+    }
+    if (!hasRunCommandPermission(context)) {
+      return false to "Chưa cấp quyền RUN_COMMAND cho OnLuyen Studio."
+    }
+    return try {
+      val runIntent = Intent().apply {
+        component = ComponentName(TERMUX_PKG, "com.termux.app.RunCommandService")
+        action = "com.termux.RUN_COMMAND"
+        putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/sh")
+        putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", shellCommand))
+        putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
+        putExtra("com.termux.RUN_COMMAND_BACKGROUND", background)
+        putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
+      }
+      context.startService(runIntent)
+      true to "Đã gửi lệnh `$X11_RUN_COMMAND` sang Termux."
+    } catch (se: SecurityException) {
+      Log.w(TAG, "Termux RUN_COMMAND denied: ${se.message}")
+      false to "Termux từ chối lệnh ngoài. Hãy chạy lệnh allow-external-apps trong Termux hoặc tự dán: $X11_RUN_COMMAND"
+    } catch (t: Throwable) {
+      Log.w(TAG, "Termux RUN_COMMAND failed: ${t.message}")
+      false to "Không gọi được Termux tự động (${t.javaClass.simpleName}). Hãy mở Termux và chạy: $X11_RUN_COMMAND"
+    }
+  }
 
   fun getApkCacheFile(context: Context): File {
     val dir = File(context.cacheDir, "downloads").apply { mkdirs() }
@@ -270,56 +347,46 @@ object TermuxX11Manager {
     context: Context,
     dashboardPort: Int,
     autoLaunchApp: Boolean,
+    runInForeground: Boolean = false,
   ): X11BridgeResult {
     val x11Ok = isX11Installed(context)
     val termuxOk = isTermuxInstalled(context)
-    val launched = if (x11Ok && autoLaunchApp) launchTermuxX11(context) else false
+    val hasPerm = termuxOk && hasRunCommandPermission(context)
 
     val homeDir = File(context.filesDir, "onluyen_home").apply { mkdirs() }
     val dataDir = File(homeDir, "data").apply { mkdirs() }
     val logDir = File(homeDir, "logs").apply { mkdirs() }
     val dashboardUrl = if (dashboardPort > 0) "http://127.0.0.1:$dashboardPort/" else "http://127.0.0.1:8765/"
-    val bridgeCmd =
-      "export DISPLAY=$DEFAULT_DISPLAY XDG_RUNTIME_DIR=\"\${PREFIX:-/data/data/com.termux/files/usr}/tmp\"; " +
-        "(pgrep -f termux-x11 >/dev/null 2>&1 || termux-x11 $DEFAULT_DISPLAY -ac >/dev/null 2>&1 &); " +
-        "sleep 1; printf '%s\\n' '$dashboardUrl' > \"\$HOME/.onluyen_x11_bridge\""
+    val bridgeCmd = buildX11BridgeCommand(dashboardUrl)
 
     var cmdDispatched = false
     var detail = when {
       !x11Ok -> "Termux:X11 chưa được cài đặt."
-      termuxOk -> "Đã gửi lệnh kết nối ngầm Termux:X11 (DISPLAY=$DEFAULT_DISPLAY)."
-      else -> "Đã kích hoạt cầu nối Termux:X11 (DISPLAY=$DEFAULT_DISPLAY)."
+      !termuxOk -> "Đã cài Termux:X11 nhưng chưa có Termux (com.termux) để tự chạy `$X11_RUN_COMMAND`."
+      !hasPerm -> "Cần cấp quyền RUN_COMMAND để tự chạy `$X11_RUN_COMMAND`, hoặc bấm Sao chép & Mở Termux."
+      else -> "Đang gửi lệnh `$X11_RUN_COMMAND`…"
     }
 
-    if (x11Ok && termuxOk) {
-      try {
-        val runIntent = Intent().apply {
-          component = ComponentName(TERMUX_PKG, "com.termux.app.RunCommandService")
-          action = "com.termux.RUN_COMMAND"
-          putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/sh")
-          putExtra("com.termux.RUN_COMMAND_ARGUMENTS", arrayOf("-c", bridgeCmd))
-          putExtra("com.termux.RUN_COMMAND_WORKDIR", "/data/data/com.termux/files/home")
-          putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-          putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "0")
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          context.startService(runIntent)
-        } else {
-          context.startService(runIntent)
-        }
-        cmdDispatched = true
-      } catch (t: Throwable) {
-        Log.w(TAG, "Termux RUN_COMMAND bridge skipped: ${t.message}")
-        detail = "Đã kết nối chế độ Web + X11 (DISPLAY=$DEFAULT_DISPLAY). Chưa cấp allow-external-apps trong Termux."
-      }
+    if (x11Ok && termuxOk && hasPerm) {
+      val (okRun, runMsg) = runCommandInTermux(
+        context = context,
+        shellCommand = bridgeCmd,
+        background = !runInForeground,
+      )
+      cmdDispatched = okRun
+      detail = runMsg
     }
+
+    val launched = if (x11Ok && autoLaunchApp) launchTermuxX11(context) else false
 
     try {
       val state = JSONObject().apply {
         put("x11_installed", x11Ok)
         put("termux_installed", termuxOk)
+        put("has_run_command_perm", hasPerm)
         put("app_launched", launched)
         put("command_dispatched", cmdDispatched)
+        put("x11_command", X11_RUN_COMMAND)
         put("display", DEFAULT_DISPLAY)
         put("dashboard_url", dashboardUrl)
         put("bridge_command", bridgeCmd)
@@ -327,15 +394,17 @@ object TermuxX11Manager {
       }
       File(dataDir, "termux_x11_bridge.json").writeText(state.toString(2), Charsets.UTF_8)
       File(logDir, "android_boot.log").appendText(
-        "[X11Bridge] installed=$x11Ok termux=$termuxOk launched=$launched cmd=$cmdDispatched display=$DEFAULT_DISPLAY url=$dashboardUrl\n",
+        "[X11Bridge] installed=$x11Ok termux=$termuxOk perm=$hasPerm launched=$launched cmd=$cmdDispatched display=$DEFAULT_DISPLAY url=$dashboardUrl\n",
       )
     } catch (_: Throwable) {}
 
     return X11BridgeResult(
       x11Installed = x11Ok,
       termuxInstalled = termuxOk,
+      hasRunCommandPerm = hasPerm,
       appLaunched = launched,
       commandDispatched = cmdDispatched,
+      x11Command = X11_RUN_COMMAND,
       display = DEFAULT_DISPLAY,
       detail = detail,
     )

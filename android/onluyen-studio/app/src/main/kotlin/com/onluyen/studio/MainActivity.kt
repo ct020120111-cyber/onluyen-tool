@@ -82,6 +82,9 @@ class MainActivity : ComponentActivity() {
   private var awaitingUnknownSources by mutableStateOf(false)
   private var bridgeStarted by mutableStateOf(false)
   private var bridgeStatusText by mutableStateOf("")
+  private var termuxInstalled by mutableStateOf(false)
+  private var runCmdPermGranted by mutableStateOf(false)
+  private var x11CommandSent by mutableStateOf(false)
   private var autoLaunchOnInstall by mutableStateOf(false)
   private var x11SessionConfirmed by mutableStateOf(false)
   private var awaitingX11Return by mutableStateOf(false)
@@ -109,6 +112,18 @@ class MainActivity : ComponentActivity() {
   private val notifLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission(),
   ) { }
+
+  private val runCmdPermLauncher = registerForActivityResult(
+    ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    runCmdPermGranted = granted
+    if (granted) {
+      Toast.makeText(this, "Đã cấp quyền chạy lệnh Termux!", Toast.LENGTH_SHORT).show()
+      triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false, force = true)
+    } else {
+      bridgeStatusText = "Chưa được cấp quyền RUN_COMMAND. Hãy mở Cài đặt ứng dụng → Quyền bổ sung hoặc chạy lệnh thủ công."
+    }
+  }
 
   private val filePickerLauncher = registerForActivityResult(
     ActivityResultContracts.GetContent(),
@@ -488,12 +503,23 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun copyTextWithToast(label: String, text: String, toastMsg: String) {
+    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(this, toastMsg, Toast.LENGTH_SHORT).show()
+  }
+
+  private fun refreshTermuxPermissionState() {
+    termuxInstalled = TermuxX11Manager.isTermuxInstalled(this)
+    runCmdPermGranted = termuxInstalled && TermuxX11Manager.hasRunCommandPermission(this)
+  }
+
   @androidx.compose.runtime.Composable
   private fun renderTermuxX11ConnectGate() {
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .padding(22.dp)
+        .padding(20.dp)
         .verticalScroll(rememberScrollState()),
       verticalArrangement = Arrangement.Center,
       horizontalAlignment = Alignment.CenterHorizontally,
@@ -504,7 +530,7 @@ class MainActivity : ComponentActivity() {
         shape = RoundedCornerShape(22.dp),
       ) {
         Column(
-          modifier = Modifier.padding(22.dp),
+          modifier = Modifier.padding(20.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           Surface(
@@ -519,70 +545,221 @@ class MainActivity : ComponentActivity() {
               modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             )
           }
-          Spacer(modifier = Modifier.height(14.dp))
+          Spacer(modifier = Modifier.height(12.dp))
           Text(
-            "Kết nối Termux:X11 trước khi vào tool",
+            "Kết nối Termux:X11 bằng lệnh :0",
             color = Color(0xFFF4F0E8),
             fontSize = 20.sp,
             fontWeight = FontWeight.ExtraBold,
             textAlign = TextAlign.Center,
           )
-          Spacer(modifier = Modifier.height(10.dp))
+          Spacer(modifier = Modifier.height(8.dp))
           Text(
-            "Tool đã gửi lệnh kết nối ngầm tới Termux:X11. Hãy bấm mở Termux:X11 một lần rồi quay lại ứng dụng để tự động vào dashboard.",
+            "Để Termux:X11 hiển thị kết nối, cần chạy lệnh dưới đây trong Termux (tool có thể tự gửi nếu đã cài Termux và cấp quyền RUN_COMMAND):",
             color = Color(0xFFA2B0C2),
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            fontSize = 12.5.sp,
+            lineHeight = 18.sp,
             textAlign = TextAlign.Center,
           )
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            val statusChips = listOf(
+              Triple("Termux:X11", true, Color(0xFF10B981)),
+              Triple("Termux", termuxInstalled, Color(0xFF10B981)),
+              Triple("RUN_CMD", runCmdPermGranted, Color(0xFF10B981)),
+            )
+            statusChips.forEach { (name, ok, okColor) ->
+              Surface(
+                modifier = Modifier.weight(1f),
+                color = if (ok) okColor.copy(alpha = 0.16f) else Color(0x26F59E0B),
+                shape = RoundedCornerShape(10.dp),
+              ) {
+                Text(
+                  text = if (ok) "✓ $name" else "○ $name",
+                  color = if (ok) Color(0xFF6EE7B7) else Color(0xFFFCD34D),
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+              }
+            }
+          }
+          Spacer(modifier = Modifier.height(12.dp))
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF0B1018),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                TermuxX11Manager.X11_RUN_COMMAND,
+                color = Color(0xFF7EE8C0),
+                fontSize = 14.5.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+              )
+              OutlinedButton(
+                onClick = {
+                  copyTextWithToast(
+                    "Termux:X11 Command",
+                    TermuxX11Manager.X11_RUN_COMMAND,
+                    "Đã chép: ${TermuxX11Manager.X11_RUN_COMMAND}",
+                  )
+                },
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.height(38.dp),
+              ) {
+                Text("Sao chép", color = Color(0xFFE2E8F0), fontSize = 12.sp)
+              }
+            }
+          }
           if (bridgeStatusText.isNotBlank()) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Surface(
               modifier = Modifier.fillMaxWidth(),
-              color = Color(0xFF0B1018),
+              color = if (x11CommandSent) Color(0x2610B981) else Color(0x26F59E0B),
               shape = RoundedCornerShape(12.dp),
             ) {
               Text(
                 bridgeStatusText,
-                color = Color(0xFF7EE8C0),
+                color = if (x11CommandSent) Color(0xFF6EE7B7) else Color(0xFFFDE68A),
                 fontSize = 11.5.sp,
+                lineHeight = 16.sp,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(10.dp),
               )
             }
           }
-          Spacer(modifier = Modifier.height(16.dp))
+          Spacer(modifier = Modifier.height(14.dp))
+          if (termuxInstalled && !runCmdPermGranted) {
+            Button(
+              onClick = {
+                try {
+                  runCmdPermLauncher.launch(TermuxX11Manager.RUN_COMMAND_PERMISSION)
+                } catch (_: Throwable) {
+                  val i = Intent(
+                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName"),
+                  )
+                  startActivity(i)
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+            ) {
+              Text(
+                "1. Cấp quyền chạy lệnh Termux",
+                color = Color(0xFF06281D),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+              )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+          } else if (!termuxInstalled) {
+            OutlinedButton(
+              onClick = { openExternalUrlSafe(TermuxX11Manager.TERMUX_RELEASES_URL) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("Chưa có Termux? Tải Termux (GitHub)", color = Color(0xFF7DB4FF), fontSize = 12.5.sp)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+          }
           Button(
             onClick = {
               awaitingX11Return = true
-              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = true)
+              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = true, force = true)
             },
             modifier = Modifier
               .fillMaxWidth()
-              .height(52.dp),
+              .height(50.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
           ) {
             Text(
-              "Mở Termux:X11 & kết nối",
+              "Chạy ${TermuxX11Manager.X11_RUN_COMMAND} & Mở X11",
               color = Color.White,
-              fontSize = 15.sp,
+              fontSize = 14.sp,
               fontWeight = FontWeight.ExtraBold,
             )
           }
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = {
+                copyTextWithToast(
+                  "Termux:X11 Command",
+                  TermuxX11Manager.X11_RUN_COMMAND,
+                  "Đã chép lệnh! Dán vào Termux rồi nhấn Enter.",
+                )
+                if (termuxInstalled) {
+                  awaitingX11Return = true
+                  TermuxX11Manager.launchTermuxApp(this@MainActivity)
+                }
+              },
+              modifier = Modifier
+                .weight(1f)
+                .height(44.dp),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("Mở Termux", color = Color(0xFFE2E8F0), fontSize = 12.sp)
+            }
+            OutlinedButton(
+              onClick = {
+                copyTextWithToast(
+                  "Termux Setup",
+                  TermuxX11Manager.TERMUX_ENABLE_EXT_CMD,
+                  "Đã chép lệnh bật allow-external-apps trong Termux!",
+                )
+              },
+              modifier = Modifier
+                .weight(1f)
+                .height(44.dp),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("Chép lệnh bật ngoài", color = Color(0xFFE2E8F0), fontSize = 12.sp)
+            }
+          }
           Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            "Lần đầu dùng Termux: dán lệnh \"Chép lệnh bật ngoài\" vào Termux 1 lần để cho phép tool tự chạy `termux-x11 :0 &`.",
+            color = Color(0xFF94A3B8),
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(12.dp))
           OutlinedButton(
             onClick = {
               awaitingX11Return = false
               x11SessionConfirmed = true
-              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false)
+              triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false, force = true)
             },
             modifier = Modifier
               .fillMaxWidth()
               .height(46.dp),
             shape = RoundedCornerShape(12.dp),
           ) {
-            Text("Đã mở sẵn, tiếp tục vào tool", color = Color(0xFFE2E8F0), fontSize = 13.sp)
+            Text("Đã chạy lệnh, vào tool ngay", color = Color(0xFFE2E8F0), fontSize = 13.sp)
           }
         }
       }
@@ -591,6 +768,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    refreshTermuxPermissionState()
     val wasInstalled = x11Installed
     val nowInstalled = TermuxX11Manager.isX11Installed(this)
     if (!wasInstalled && nowInstalled) {
@@ -617,6 +795,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun onX11StateRefresh(justInstalled: Boolean) {
+    refreshTermuxPermissionState()
     val installed = TermuxX11Manager.isX11Installed(this)
     x11Installed = installed
     if (installed) {
@@ -695,8 +874,8 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun triggerBackgroundX11Bridge(port: Int, launchApp: Boolean) {
-    if (bridgeStarted && !launchApp) return
+  private fun triggerBackgroundX11Bridge(port: Int, launchApp: Boolean, force: Boolean = false) {
+    if (bridgeStarted && !launchApp && !force) return
     bridgeStarted = true
     bgExecutor.execute {
       val res = TermuxX11Manager.connectInBackground(
@@ -710,9 +889,12 @@ class MainActivity : ComponentActivity() {
         display = res.display,
         installed = res.x11Installed,
         termuxInstalled = res.termuxInstalled,
-        connected = res.x11Installed,
+        connected = res.x11Installed && res.commandDispatched,
       )
       runOnUiThread {
+        termuxInstalled = res.termuxInstalled
+        runCmdPermGranted = res.hasRunCommandPerm
+        x11CommandSent = res.commandDispatched
         bridgeStatusText = res.detail
       }
     }
@@ -859,8 +1041,26 @@ class MainActivity : ComponentActivity() {
       return JSONObject()
         .put("x11_installed", res.x11Installed)
         .put("termux_installed", res.termuxInstalled)
+        .put("has_run_command_perm", res.hasRunCommandPerm)
         .put("command_dispatched", res.commandDispatched)
+        .put("x11_command", res.x11Command)
         .put("display", res.display)
+        .put("detail", res.detail)
+        .toString()
+    }
+
+    @JavascriptInterface
+    fun runTermuxX11Command(): String {
+      val res = TermuxX11Manager.connectInBackground(
+        context = applicationContext,
+        dashboardPort = readyPort,
+        autoLaunchApp = true,
+      )
+      return JSONObject()
+        .put("ok", res.commandDispatched)
+        .put("x11_command", res.x11Command)
+        .put("termux_installed", res.termuxInstalled)
+        .put("has_run_command_perm", res.hasRunCommandPerm)
         .put("detail", res.detail)
         .toString()
     }

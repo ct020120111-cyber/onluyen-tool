@@ -210,6 +210,6 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "e534b77958c5d633e8e8979bc94a3f928940306afc3287f51a35891b2a80e9b3",
-  "apk_version_code": 8
+  "apk_sha256": "aa60d4db46f2f9ea3d51093d7332125044c5b390b427dd5b38c5be23a6ff9e72",
+  "apk_version_code": 9
 }

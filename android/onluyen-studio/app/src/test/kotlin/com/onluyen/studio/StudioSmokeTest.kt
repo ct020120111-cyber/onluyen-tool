@@ -14,7 +14,12 @@ class StudioSmokeTest {
   @Test
   fun termuxX11ConstantsAreValid() {
     assertEquals("com.termux.x11", TermuxX11Manager.TERMUX_X11_PKG)
+    assertEquals("termux-x11 :0 &", TermuxX11Manager.X11_RUN_COMMAND)
     assertTrue(TermuxX11Manager.REPO_URL.startsWith("https://github.com/termux/termux-x11"))
     assertTrue(TermuxX11Manager.FALLBACK_APK_URL.endsWith(".apk"))
+    val cmd = TermuxX11Manager.buildX11BridgeCommand("http://127.0.0.1:8765/")
+    assertTrue(cmd.contains("termux-x11 :0"))
+    assertTrue(cmd.contains("DISPLAY=:0"))
+    assertTrue(!cmd.contains("pkill -f"))
   }
 }
