@@ -252,6 +252,13 @@ class DiscordGatewayService:
     def _on_ready_sync(self, token: str) -> None:
         auto_map_guild_channels(self.client, token, force=False)
         register_commands(self.client, token)
+        try:
+            from onluyen.discord.key_vault import DiscordKeyVault
+
+            kv = DiscordKeyVault(self.client, self.executor.messenger)
+            kv.sync_into_auth_service(self.executor.auth_service, push_all_local=True)
+        except Exception as exc:
+            log_event("DISCORD", "Key vault startup sync failed", error=exc, paths=self.config.paths)
 
     def _handle_message(self, d: dict[str, Any], token: str) -> None:
         author = d.get("author") or {}

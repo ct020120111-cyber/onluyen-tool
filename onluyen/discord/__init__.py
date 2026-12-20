@@ -25,6 +25,7 @@ from .commands import (
 )
 from .components import DiscordActionExecutor, format_qa_for_discord, format_stats_for_discord, identity_is_admin
 from .gateway import DiscordGatewayService
+from .key_vault import KEY_VAULT_CATEGORY, KEY_VAULT_DEFAULT_NAME, DiscordKeyVault
 from .prefix import DiscordCommandQueue, parse_prefix_command, resolve_discord_account
 from .snapshot import SnapshotLoop, accounts_snapshot_fingerprint
 
@@ -36,9 +37,12 @@ __all__ = [
     "DiscordAuthNotifier",
     "DiscordCommandQueue",
     "DiscordGatewayService",
+    "DiscordKeyVault",
     "DiscordRestClient",
     "DiscordStateStore",
     "DiscordSyncWorker",
+    "KEY_VAULT_CATEGORY",
+    "KEY_VAULT_DEFAULT_NAME",
     "SLASH_COMMANDS",
     "SnapshotLoop",
     "accounts_snapshot_fingerprint",

@@ -67,6 +67,7 @@ DEFAULT_DISCORD_CHANNELS: dict[str, str] = {
     "yeucaukey": "",
     "keydakichhoat": "",
     "chuyenthietbi": "",
+    "luukey": "",
     "command": "",
     "hotro": "",
 }

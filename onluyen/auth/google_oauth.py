@@ -235,6 +235,7 @@ def perform_google_login(
 
     device_info = get_device_info(client_device_id, user_agent, client_mobile, paths=auth_service.paths)
     auth_service._trigger_sync(False, True)
+    auth_service._pull_key_vault("")
 
     now = time.time()
     now_str = time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now))

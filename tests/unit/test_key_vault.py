@@ -1,0 +1,174 @@
+"""Unit tests for Discord Bot Key Vault (`#kho-key` / `luukey`) cross-device license sync."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+from onluyen.auth.users import AuthService
+from onluyen.config import ConfigStore
+from onluyen.discord.channels import ChannelMessenger, DiscordRestClient, DiscordStateStore
+from onluyen.discord.key_vault import (
+    KEY_VAULT_CATEGORY,
+    KEY_VAULT_DEFAULT_NAME,
+    DiscordKeyVault,
+    _build_vault_embed,
+    _build_vault_record,
+    _parse_vault_message,
+    apply_vault_record_to_auth_dict,
+)
+from onluyen.utils.paths import build_paths
+
+
+class _FakeDiscordClient(DiscordRestClient):
+    def __init__(self, config: ConfigStore) -> None:
+        super().__init__(config=config)
+        self.channels: list[dict[str, Any]] = []
+        self.messages: dict[str, list[dict[str, Any]]] = {}
+        self.calls: list[tuple[str, str]] = []
+        self._seq = 100
+
+    def token(self) -> str:
+        return "MTIzNDU2.fake.token"
+
+    def guild_ids(self, token: str = "") -> list[str]:
+        return ["999000111222333"]
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        payload: Any = None,
+        bot_token: str = "",
+        timeout: float = 12.0,
+    ) -> Any:
+        self.calls.append((method, path))
+        if method == "GET" and path.endswith("/channels"):
+            return list(self.channels)
+        if method == "POST" and path.endswith("/channels"):
+            self._seq += 1
+            cid = f"55500000000000{self._seq}"
+            ch = {"id": cid, "type": 0, "name": payload["name"], "topic": payload.get("topic", "")}
+            self.channels.append(ch)
+            self.messages[cid] = []
+            return ch
+        if "/messages" in path:
+            parts = path.split("?")[0].split("/")
+            cid = parts[2]
+            msgs = self.messages.setdefault(cid, [])
+            if method == "GET":
+                return list(msgs)
+            if method == "POST":
+                self._seq += 1
+                mid = f"77700000000000{self._seq}"
+                m = {"id": mid, "author": {"id": "123456", "bot": True}, **(payload or {})}
+                msgs.insert(0, m)
+                return m
+            if method == "PATCH":
+                mid = parts[4]
+                for m in msgs:
+                    if m["id"] == mid:
+                        m.update(payload or {})
+                        return m
+                return {}
+            if method == "DELETE":
+                mid = parts[4]
+                self.messages[cid] = [m for m in msgs if m["id"] != mid]
+                return {}
+        return {}
+
+
+def test_key_vault_auto_creates_channel_and_syncs_across_devices(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("ONLUYEN_DISABLE_DISCORD", raising=False)
+
+    # Device A creates/activates a key -> pushes to Discord #kho-key
+    paths_a = build_paths(root=tmp_path / "device_a")
+    cfg_a = ConfigStore(paths=paths_a)
+    auth_a = AuthService(config=cfg_a, paths=paths_a)
+    client = _FakeDiscordClient(cfg_a)
+    messenger_a = ChannelMessenger(client, DiscordStateStore(paths_a))
+    vault_a = DiscordKeyVault(client, messenger_a)
+    auth_a.set_key_vault(vault_a)
+
+    ok_r, _, reg_a = auth_a.register_user("alice", "Secret!123", client_device_id="DEV-AAA")
+    assert ok_r and reg_a
+    vip_key = (cfg_a.get_secret("vip_keys") or ["VIP-RUKYA-2026"])[0]
+    ok_k, _, lic_a = auth_a.activate_license_key(reg_a["token"], vip_key, client_device_id="DEV-AAA")
+    assert ok_k and lic_a["active"]
+
+    data_a = auth_a.load_auth()
+    ok_p, _ = vault_a.push_user_license(data_a["users"]["alice"], "alice")
+    assert ok_p is True
+    assert any(ch["name"] == KEY_VAULT_DEFAULT_NAME for ch in client.channels)
+    vault_cid = cfg_a.get("discord_channels")[KEY_VAULT_CATEGORY]
+    assert vault_cid
+
+    # Ensure password never appears inside the Discord embed
+    raw_msg = json.dumps(client.messages[vault_cid], ensure_ascii=False)
+    assert "Secret!123" not in raw_msg
+    assert vip_key in raw_msg
+
+    # Device B has a fresh SQLite DB where alice exists WITHOUT her key -> pulls from #kho-key
+    paths_b = build_paths(root=tmp_path / "device_b")
+    cfg_b = ConfigStore(paths=paths_b)
+    client_b = _FakeDiscordClient(cfg_b)
+    client_b.channels = client.channels
+    client_b.messages = client.messages
+    messenger_b = ChannelMessenger(client_b, DiscordStateStore(paths_b))
+    vault_b = DiscordKeyVault(client_b, messenger_b)
+    auth_b = AuthService(config=cfg_b, paths=paths_b)
+    auth_b.set_key_vault(vault_b)
+
+    ok_rb, _, _ = auth_b.register_user("alice", "Secret!123", client_device_id="DEV-BBB")
+    assert ok_rb
+    ok_sync, applied, _ = vault_b.sync_into_auth_service(auth_b, target_username_key="alice")
+    assert ok_sync and applied == 1
+
+    user_b = auth_b.load_auth()["users"]["alice"]
+    assert user_b["license"]["key"] == vip_key
+    assert user_b["license"]["bound_device_id"] == "DEV-AAA"
+
+
+def test_key_vault_parse_and_admin_deletion_precedence():
+    now = time.time()
+    user = {
+        "username": "bob",
+        "email": "bob@example.com",
+        "status": "active",
+        "license": {
+            "key": "KEY-123",
+            "key_type": "issued",
+            "permanent": False,
+            "activated_at": now - 100,
+            "expires_at": now + 3600,
+            "bound_device_id": "DEV-1",
+            "updated_at": now,
+        },
+    }
+    rec = _build_vault_record(user, "bob")
+    emb = _build_vault_embed(rec)
+    parsed = _parse_vault_message({"embeds": emb["embeds"]})
+    assert parsed is not None and parsed["u"] == "bob" and parsed["license"]["key"] == "KEY-123"
+
+    # Local DB has active key, remote vault has newer Admin deletion -> deletion wins
+    local = {"users": {"bob": dict(user)}, "used_keys": {}}
+    del_rec = {
+        "v": 1,
+        "u": "bob",
+        "username": "bob",
+        "email": "bob@example.com",
+        "license": {
+            "key": "",
+            "deleted_key": "KEY-123",
+            "deleted_by_admin": True,
+            "delete_reason": "Vi phạm",
+            "revoked": True,
+            "updated_at": now + 10,
+        },
+        "updated_at": now + 10,
+    }
+    changed, note = apply_vault_record_to_auth_dict(local, del_rec)
+    assert changed is True and "vault_sync:bob" in note
+    assert local["users"]["bob"]["license"]["deleted_by_admin"] is True

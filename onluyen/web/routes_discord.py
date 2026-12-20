@@ -388,6 +388,7 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         "/api/discord-automap",
         "/api/discord/lambai",
         "/api/discord/confirm",
+        "/api/discord/sync-keys",
         "/api/discord-test",
     )
     if path_only not in admin_paths:
@@ -443,6 +444,18 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
             confirmed_by=str(payload.get("confirmed_by") or "@rukya_ria"),
         )
         handler._json(200 if ok else 400, {"ok": ok, "message": msg, "updated": updated})
+        return True
+
+    if path_only == "/api/discord/sync-keys":
+        kv = getattr(ctx, "discord_key_vault", None)
+        if kv is None:
+            handler._json(503, {"ok": False, "message": "Kho key Discord chưa sẵn sàng."})
+            return True
+        ok, applied, msg = kv.sync_into_auth_service(
+            ctx.auth_service,
+            push_all_local=bool(payload.get("push_all", True)),
+        )
+        handler._json(200 if ok else 400, {"ok": ok, "applied": applied, "message": msg})
         return True
 
     if path_only == "/api/discord-test":

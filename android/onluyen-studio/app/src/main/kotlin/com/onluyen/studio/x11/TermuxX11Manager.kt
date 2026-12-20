@@ -66,6 +66,150 @@ object TermuxX11Manager {
 
   fun isX11Installed(context: Context): Boolean = isPackageInstalled(context, TERMUX_X11_PKG)
 
+  @Volatile private var directProcess: Process? = null
+  private val directLock = Any()
+
+  fun getX11RuntimeDir(context: Context): File = File(context.filesDir, "x11_tmp").apply { mkdirs() }
+
+  fun getX11XkbDir(context: Context): File = File(getX11RuntimeDir(context), "xkb").apply { mkdirs() }
+
+  fun getX11SocketFile(context: Context): File = File(getX11RuntimeDir(context), ".X11-unix/X0")
+
+  fun getX11ApkPath(context: Context): String? {
+    return try {
+      val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.packageManager.getApplicationInfo(TERMUX_X11_PKG, PackageManager.ApplicationInfoFlags.of(0L))
+      } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getApplicationInfo(TERMUX_X11_PKG, 0)
+      }
+      info.sourceDir?.takeIf { it.isNotBlank() && File(it).isFile }
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  fun ensureXkbDataExtracted(context: Context): File {
+    val xkbDir = getX11XkbDir(context)
+    val marker = File(xkbDir, ".xkb_data_v2_48")
+    if (marker.isFile && File(xkbDir, "rules").isDirectory) {
+      return xkbDir
+    }
+    try {
+      xkbDir.deleteRecursively()
+      xkbDir.mkdirs()
+      context.assets.open("xkb_data.zip").use { rawIn ->
+        java.util.zip.ZipInputStream(rawIn).use { zis ->
+          val rootCanon = xkbDir.canonicalFile
+          val buf = ByteArray(8192)
+          while (true) {
+            val entry = zis.nextEntry ?: break
+            if (entry.isDirectory) continue
+            val outFile = File(xkbDir, entry.name)
+            val outCanon = outFile.canonicalFile
+            if (!outCanon.path.startsWith(rootCanon.path + File.separator)) continue
+            outFile.parentFile?.mkdirs()
+            FileOutputStream(outFile).use { out ->
+              while (true) {
+                val n = zis.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+              }
+            }
+            zis.closeEntry()
+          }
+        }
+      }
+      marker.writeText("2.48\n", Charsets.UTF_8)
+      Log.i(TAG, "Extracted bundled XKB data to ${xkbDir.absolutePath}")
+    } catch (t: Throwable) {
+      Log.e(TAG, "Failed extracting xkb_data.zip", t)
+    }
+    return xkbDir
+  }
+
+  fun isDirectX11Alive(context: Context): Boolean {
+    val proc = directProcess
+    return proc != null && proc.isAlive && getX11SocketFile(context).exists()
+  }
+
+  fun stopDirectX11Server() {
+    synchronized(directLock) {
+      try {
+        directProcess?.destroy()
+      } catch (_: Throwable) {}
+      directProcess = null
+    }
+  }
+
+  /**
+   * Starts Termux:X11's `CmdEntryPoint :0` server directly via Android `app_process` inside
+   * OnLuyen Studio's own UID — NO Termux app, NO manual commands, NO root required.
+   */
+  fun startDirectX11Server(context: Context, waitMs: Long = 4500L): Pair<Boolean, String> {
+    if (!isX11Installed(context)) {
+      return false to "Chưa cài đặt ứng dụng Termux:X11 (com.termux.x11)."
+    }
+    synchronized(directLock) {
+      if (isDirectX11Alive(context)) {
+        return true to "Đã kết nối trực tiếp Termux:X11 (DISPLAY=:0 · socket X0)."
+      }
+      val apkPath = getX11ApkPath(context)
+        ?: return false to "Không tìm thấy đường dẫn APK Termux:X11."
+      val runtimeDir = getX11RuntimeDir(context)
+      val xkbDir = ensureXkbDataExtracted(context)
+      val sockDir = File(runtimeDir, ".X11-unix").apply { mkdirs() }
+      val sockFile = File(sockDir, "X0")
+      if (sockFile.exists()) {
+        try { sockFile.delete() } catch (_: Throwable) {}
+      }
+      val logFile = File(runtimeDir, "x11_server.log")
+      try {
+        directProcess?.destroy()
+        directProcess = null
+        val pb = ProcessBuilder(
+          "/system/bin/app_process",
+          "/",
+          "--nice-name=termux-x11",
+          "com.termux.x11.CmdEntryPoint",
+          DEFAULT_DISPLAY,
+        ).apply {
+          directory(runtimeDir)
+          redirectErrorStream(true)
+          redirectOutput(logFile)
+          val env = environment()
+          env["TMPDIR"] = runtimeDir.absolutePath
+          env["XDG_RUNTIME_DIR"] = runtimeDir.absolutePath
+          env["XKB_CONFIG_ROOT"] = xkbDir.absolutePath
+          env["CLASSPATH"] = apkPath
+        }
+        val proc = pb.start()
+        directProcess = proc
+
+        val deadline = System.currentTimeMillis() + waitMs
+        while (System.currentTimeMillis() < deadline) {
+          if (!proc.isAlive) {
+            val errTail = try { logFile.readText(Charsets.UTF_8).take(220).trim() } catch (_: Throwable) { "" }
+            return false to "Tiến trình Termux:X11 dừng sớm (exit=${proc.exitValue()}). $errTail".trim()
+          }
+          if (sockFile.exists()) {
+            Log.i(TAG, "Direct Termux:X11 server READY on ${sockFile.absolutePath}")
+            return true to "Đã kết nối trực tiếp Termux:X11 (DISPLAY=$DEFAULT_DISPLAY · socket X0)."
+          }
+          Thread.sleep(100L)
+        }
+        return if (proc.isAlive) {
+          true to "Đã khởi động Termux:X11 (:0), đang hoàn tất socket X0…"
+        } else {
+          false to "Không tạo được socket X0."
+        }
+      } catch (t: Throwable) {
+        Log.e(TAG, "startDirectX11Server failed", t)
+        return false to "Lỗi khởi động Termux:X11 trực tiếp: ${t.javaClass.simpleName}: ${t.message ?: ""}"
+      }
+    }
+  }
+
   fun isTermuxInstalled(context: Context): Boolean = isPackageInstalled(context, TERMUX_PKG)
 
   fun hasRunCommandPermission(context: Context): Boolean {
@@ -360,24 +504,30 @@ object TermuxX11Manager {
     val bridgeCmd = buildX11BridgeCommand(dashboardUrl)
 
     var cmdDispatched = false
-    var detail = when {
-      !x11Ok -> "Termux:X11 chưa được cài đặt."
-      !termuxOk -> "Đã cài Termux:X11 nhưng chưa có Termux (com.termux) để tự chạy `$X11_RUN_COMMAND`."
-      !hasPerm -> "Cần cấp quyền RUN_COMMAND để tự chạy `$X11_RUN_COMMAND`, hoặc bấm Sao chép & Mở Termux."
-      else -> "Đang gửi lệnh `$X11_RUN_COMMAND`…"
-    }
-
-    if (x11Ok && termuxOk && hasPerm) {
-      val (okRun, runMsg) = runCommandInTermux(
-        context = context,
-        shellCommand = bridgeCmd,
-        background = !runInForeground,
-      )
-      cmdDispatched = okRun
-      detail = runMsg
+    var detail: String
+    if (!x11Ok) {
+      detail = "Termux:X11 chưa được cài đặt."
+    } else {
+      // Primary path: launch Termux:X11 CmdEntryPoint :0 directly via app_process (NO Termux needed).
+      val (directOk, directMsg) = startDirectX11Server(context)
+      cmdDispatched = directOk
+      detail = directMsg
+      if (!directOk && termuxOk && hasPerm) {
+        val (okRun, runMsg) = runCommandInTermux(
+          context = context,
+          shellCommand = bridgeCmd,
+          background = !runInForeground,
+        )
+        if (okRun) {
+          cmdDispatched = true
+          detail = runMsg
+        }
+      }
     }
 
     val launched = if (x11Ok && autoLaunchApp) launchTermuxX11(context) else false
+    val runtimeDir = getX11RuntimeDir(context).absolutePath
+    val xkbDir = getX11XkbDir(context).absolutePath
 
     try {
       val state = JSONObject().apply {
@@ -386,6 +536,10 @@ object TermuxX11Manager {
         put("has_run_command_perm", hasPerm)
         put("app_launched", launched)
         put("command_dispatched", cmdDispatched)
+        put("direct_mode", true)
+        put("socket_ready", getX11SocketFile(context).exists())
+        put("runtime_dir", runtimeDir)
+        put("xkb_root", xkbDir)
         put("x11_command", X11_RUN_COMMAND)
         put("display", DEFAULT_DISPLAY)
         put("dashboard_url", dashboardUrl)
@@ -394,7 +548,7 @@ object TermuxX11Manager {
       }
       File(dataDir, "termux_x11_bridge.json").writeText(state.toString(2), Charsets.UTF_8)
       File(logDir, "android_boot.log").appendText(
-        "[X11Bridge] installed=$x11Ok termux=$termuxOk perm=$hasPerm launched=$launched cmd=$cmdDispatched display=$DEFAULT_DISPLAY url=$dashboardUrl\n",
+        "[X11Bridge] direct=true installed=$x11Ok socket=${getX11SocketFile(context).exists()} ok=$cmdDispatched launched=$launched display=$DEFAULT_DISPLAY\n",
       )
     } catch (_: Throwable) {}
 

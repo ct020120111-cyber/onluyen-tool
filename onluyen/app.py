@@ -22,6 +22,7 @@ from onluyen.discord import (
     DiscordAuthNotifier,
     DiscordCommandQueue,
     DiscordGatewayService,
+    DiscordKeyVault,
     DiscordRestClient,
     DiscordStateStore,
     DiscordSyncWorker,
@@ -54,8 +55,10 @@ def build_app_context(
     discord_state_store = DiscordStateStore(paths=resolved_paths)
     discord_client = DiscordRestClient(config=config)
     discord_messenger = ChannelMessenger(client=discord_client, state_store=discord_state_store)
+    discord_key_vault = DiscordKeyVault(client=discord_client, messenger=discord_messenger)
     discord_auth_notifier = DiscordAuthNotifier(messenger=discord_messenger)
     auth_service.set_discord_notifier(discord_auth_notifier.notify)
+    auth_service.set_key_vault(discord_key_vault)
 
     holder: dict[str, AppContext] = {}
 
@@ -112,6 +115,7 @@ def build_app_context(
     holder["ctx"] = ctx
     ctx._snapshot_loop = snapshot_loop  # type: ignore[attr-defined]
     ctx._discord_auth_notifier = discord_auth_notifier  # type: ignore[attr-defined]
+    ctx.discord_key_vault = discord_key_vault  # type: ignore[attr-defined]
     return ctx
 
 

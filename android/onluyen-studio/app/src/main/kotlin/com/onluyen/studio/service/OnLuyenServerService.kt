@@ -27,7 +27,7 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
-    const val BUILD_LABEL = "v3.0.0 · Build 9"
+    const val BUILD_LABEL = "v3.0.0 · Build 10"
 
     @Volatile
     var serverPort: Int = 0
@@ -56,11 +56,13 @@ class OnLuyenServerService : Service() {
       installed: Boolean,
       termuxInstalled: Boolean,
       connected: Boolean,
+      runtimeDir: String = "",
+      xkbRoot: String = "",
     ) {
       try {
         if (!Python.isStarted()) return
         val mod = Python.getInstance().getModule("android_entry")
-        mod.callAttr("configure_x11_bridge", homeDir, display, installed, termuxInstalled, connected)
+        mod.callAttr("configure_x11_bridge", homeDir, display, installed, termuxInstalled, connected, runtimeDir, xkbRoot)
       } catch (t: Throwable) {
         Log.w("OnLuyenServer", "Failed syncing X11 env to Python", t)
       }
@@ -88,6 +90,7 @@ class OnLuyenServerService : Service() {
             Python.getInstance().getModule("android_entry").callAttr("stop_server")
           }
         } catch (_: Throwable) {}
+        com.onluyen.studio.x11.TermuxX11Manager.stopDirectX11Server()
         isRunning = false
         serverPort = 0
         stopSelf()

@@ -47,11 +47,12 @@ class TestDiscordUnits(unittest.TestCase):
         single = build_help_payload("start")  # legacy alias maps to bat_dau
         self.assertEqual(single["embeds"][0]["title"], "/bat_dau")
 
-    def test_11_channel_categories_and_normalization(self) -> None:
-        self.assertEqual(len(CHANNEL_CATEGORIES), 11)
+    def test_12_channel_categories_and_normalization(self) -> None:
+        self.assertEqual(len(CHANNEL_CATEGORIES), 12)
         self.assertEqual(normalize_discord_category("tiến độ"), "tiendo")
         self.assertEqual(normalize_discord_category("dang_nhap"), "dangnhap")
         self.assertEqual(normalize_discord_category("user-pass"), "danhsach")
+        self.assertEqual(normalize_discord_category("kho key"), "luukey")
         self.assertEqual(normalize_discord_category("all"), "all")
         self.assertEqual(normalize_discord_category("unknown_cat_xyz"), "")
 

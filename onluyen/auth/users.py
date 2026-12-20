@@ -123,9 +123,27 @@ class AuthService:
         self._lock = threading.RLock()
         self._sync_callback = sync_callback
         self._discord_notifier = discord_notifier
+        self._key_vault: Any = None
         self._migrated = False
         self.login_limiter = RateLimiter(max_attempts=10, window_seconds=300.0, block_seconds=180.0)
         self.pin_limiter = RateLimiter(max_attempts=6, window_seconds=300.0, block_seconds=300.0)
+
+    def set_key_vault(self, key_vault: Any) -> None:
+        self._key_vault = key_vault
+
+    def _pull_key_vault(self, uname_key: str = "", min_interval_sec: float = 0.0) -> None:
+        if self._key_vault is not None:
+            try:
+                self._key_vault.sync_into_auth_service(self, target_username_key=uname_key, min_interval_sec=min_interval_sec)
+            except Exception as exc:
+                log_event("DISCORD", "Key vault pull error", error=exc, paths=self.paths)
+
+    def _push_key_vault(self, user: dict[str, Any], uname_key: str) -> None:
+        if self._key_vault is not None and isinstance(user, dict):
+            try:
+                self._key_vault.push_user_license_async(user, uname_key)
+            except Exception as exc:
+                log_event("DISCORD", "Key vault push error", error=exc, paths=self.paths)
 
     def set_discord_notifier(self, callback: Callable[[str, dict[str, Any]], Any] | None) -> None:
         """Attach or replace the Discord notification callback for auth & license events."""
@@ -339,6 +357,7 @@ class AuthService:
 
         device_info = get_device_info(client_device_id, user_agent, client_mobile, paths=self.paths)
         self._trigger_sync(False, True)
+        self._pull_key_vault(key_name)
 
         with self._lock:
             data = self.load_auth()
@@ -835,6 +854,7 @@ class AuthService:
             status = user_license_status(user, device_info["device_id"], data)
 
         self._trigger_sync(True, False)
+        self._push_key_vault(user, uname_key)
         self._notify_discord(
             "license",
             {
@@ -926,6 +946,7 @@ class AuthService:
         self._trigger_sync(True, False)
         for notice in deleted_notices:
             self._notify_discord("license", notice)
+            self._push_key_vault({"username": notice["username"], "license": notice["license"], "role": "user"}, notice["username"].casefold())
         log_event("LICENSE", f"Admin {deleted_by} deleted license target={target_clean} reason={reason_clean[:80]}", paths=self.paths)
         return True, f"Đã xóa key của **{', '.join(affected) or t_up}**.\nLý do: {reason_clean}", {
             "target": target_clean,
@@ -1229,6 +1250,7 @@ class AuthService:
                 }
             self.save_auth(data)
         self._trigger_sync(True, False)
+        self._push_key_vault(user, target_key)
         self._notify_discord("device_change", {"entry": saved_req})
         log_event("LICENSE", f"Device change confirmed user={user['username']} by={approved_by}", paths=self.paths)
         return True, f"Đã xác nhận chuyển thiết bị cho {user['username']}. Thời gian khóa đã được tạm dừng.", saved_req
