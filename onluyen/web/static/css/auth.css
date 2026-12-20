@@ -3,17 +3,16 @@ body.auth-locked,body.modal-open{overflow:hidden}
 body.auth-locked{padding-bottom:0}
 body.auth-locked>#wrap,body.auth-locked>#supportFab,body.auth-locked>#backToTopBtn{display:none!important}
 .modalGate{
-  display:none;position:fixed;top:0;right:0;bottom:0;left:0;inset:0;
+  display:none;position:fixed;top:0;right:0;bottom:0;left:0;
   width:100%;height:100%;z-index:200000;
-  align-items:center;justify-content:center;
-  padding:20px;overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:24px 16px 36px;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;
   overscroll-behavior:contain;
-  background:rgba(7,8,13,.58);
-  -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
+  background:rgba(7,8,13,.62);
 }
-.modalGate.open{display:flex}
-#authGate.modalGate{display:none;padding:0;overflow:auto;background:var(--ux-page);-webkit-backdrop-filter:none;backdrop-filter:none}
-#authGate.modalGate.open{display:block}
+.modalGate.open{display:block!important}
+#authGate.modalGate{display:none;padding:0;overflow:auto;background:var(--ux-page)}
+#authGate.modalGate.open{display:block!important}
 .astraShell{min-height:100vh;width:100%;display:grid;grid-template-columns:minmax(0,1.06fr) minmax(420px,.94fr);background:var(--ux-surface)}
 .astraHero{
   position:relative;overflow:hidden;isolation:isolate;min-height:100vh;
@@ -222,16 +221,20 @@ html[data-theme="dark"] .u401-b{--bg:#131314;--bd:#8E918F;--fg:#E3E3E3;--sh:rgba
 }
 .modalCard{
   position:relative;
-  width:min(440px,100%);padding:26px 24px 22px;border:1px solid var(--ux-line-2);border-radius:24px;
+  display:block!important;
+  width:min(440px,100%);
+  height:auto!important;
+  min-height:0!important;
+  max-height:none!important;
+  overflow:visible!important;
+  padding:26px 24px 22px;border:1px solid var(--ux-line-2);border-radius:24px;
   background:var(--ux-surface);color:var(--ux-ink);
   box-shadow:0 28px 72px -18px rgba(0,0,0,.46);
-  max-height:calc(100vh - 40px);max-height:calc(100dvh - 40px);
-  overflow-y:auto;-webkit-overflow-scrolling:touch;
-  margin:auto;
-  transform:none;
-  animation:uxModalPop .22s var(--ux-ease);
+  margin:40px auto 32px;
+  transform:none!important;
+  animation:uxModalFade .18s ease-out;
 }
-@keyframes uxModalPop{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:none}}
+@keyframes uxModalFade{from{opacity:0}to{opacity:1}}
 .modalCloseX{
   position:absolute;top:14px;right:14px;
   width:36px;height:36px;min-width:36px;min-height:36px;padding:0;
@@ -298,22 +301,23 @@ html[data-theme="dark"] .u401-b{--bg:#131314;--bd:#8E918F;--fg:#E3E3E3;--sh:rgba
   .u063-in input,.ux-input-box input{font-size:16px}
   .astraOptions a,.astraSupport a,.astraSupport button.linkBtn{display:inline-flex!important;align-items:center!important;min-height:44px!important;padding:6px 10px!important}
   .modalGate {
-    align-items: center;
-    justify-content: center;
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 12px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 20px 12px 36px;
   }
   .modalCard {
-    width: min(420px, 100%);
+    display: block !important;
+    width: 100%;
+    max-width: 420px;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
     border-radius: 22px;
-    padding: 20px 16px 16px;
-    max-height: calc(100vh - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-    max-height: calc(100dvh - 36px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-    overflow-y: auto;
-    margin: auto;
+    padding: 22px 16px 20px;
+    margin: 28px auto 32px;
   }
   .modalCard h2 {
     font-size: 19px;
-    padding-right: 40px;
+    padding-right: 44px;
   }
   .modalCloseX {
     top: 12px;
@@ -324,18 +328,20 @@ html[data-theme="dark"] .u401-b{--bg:#131314;--bd:#8E918F;--fg:#E3E3E3;--sh:rgba
     min-height: 40px;
   }
   .modalGate.mobileSheetGate {
-    flex-direction: column;
-    justify-content: flex-end;
-    align-items: center;
     padding: 0;
   }
   .modalGate.mobileSheetGate .modalCard {
+    display: block !important;
+    position: relative;
     width: 100%;
-    max-width: 100%;
+    max-width: 520px;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
     border-radius: 24px 24px 0 0;
-    padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
-    max-height: 88dvh;
-    margin: auto 0 0;
+    padding: 14px 16px calc(26px + env(safe-area-inset-bottom, 0px));
+    margin: 18vh auto 0;
   }
   #authGate.modalGate {
     padding: 0;

@@ -619,10 +619,10 @@
   .flexInputMed,.flexInputWide{flex:1 1 100%!important;width:100%!important;min-width:0!important}
   .fullLink{flex:1 1 100%;width:100%}
   .actionRow a{display:block;width:100%;text-decoration:none}
-  .logViewer{height:clamp(220px,calc(100dvh - 300px),500px);font-size:12px}
-  .compactPanel{left:var(--page-gutter);right:var(--page-gutter);bottom:calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom,0px));width:auto;max-height:74dvh;padding:12px}
-  .mobileSheetGate{flex-direction:column;justify-content:flex-end;align-items:center;padding:0;z-index:var(--z-modal)}
-  .mobileSheetCard{width:100%;max-height:88dvh;overflow-y:auto;border-radius:24px 24px 0 0;padding:14px 16px calc(18px + env(safe-area-inset-bottom,0px))}
+  .logViewer{height:clamp(220px,calc(100vh - 300px),500px);font-size:12px}
+  .compactPanel{left:var(--page-gutter);right:var(--page-gutter);bottom:calc(var(--bottom-nav-h) + 10px + env(safe-area-inset-bottom,0px));width:auto;max-height:74vh;padding:12px}
+  .mobileSheetGate{padding:0;z-index:var(--z-modal)}
+  .mobileSheetCard{display:block!important;width:100%;height:auto!important;max-height:none!important;overflow:visible!important;border-radius:24px 24px 0 0;padding:14px 16px calc(26px + env(safe-area-inset-bottom,0px))}
   .sheetGrab{width:40px;height:4px;border-radius:999px;background:var(--ux-line-2);margin:0 auto 12px}
   .sheetActionList{display:grid;gap:8px}
   .sheetActionList .fullLink{display:block;width:100%;text-decoration:none}

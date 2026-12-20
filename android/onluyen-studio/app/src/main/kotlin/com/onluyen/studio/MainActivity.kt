@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.view.ViewGroup
 import android.widget.Toast
 import android.net.Uri
 import android.os.Build
@@ -244,11 +245,22 @@ class MainActivity : ComponentActivity() {
   @SuppressLint("SetJavaScriptEnabled")
   private fun createDashboardWebView(ctx: android.content.Context, initialUrl: String): WebView {
     return WebView(ctx).apply {
+      layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        ViewGroup.LayoutParams.MATCH_PARENT,
+      )
+      // Clear stale CSS/JS cache once whenever a new APK build label is installed.
+      val prefs = ctx.getSharedPreferences("onluyen_studio_ui", Context.MODE_PRIVATE)
+      if (prefs.getString("last_build", "") != OnLuyenServerService.BUILD_LABEL) {
+        try { clearCache(true) } catch (_: Throwable) {}
+        prefs.edit().putString("last_build", OnLuyenServerService.BUILD_LABEL).apply()
+      }
       settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
         allowFileAccess = true
         allowContentAccess = true
+        cacheMode = WebSettings.LOAD_NO_CACHE
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
       }
       val targetWebView = this

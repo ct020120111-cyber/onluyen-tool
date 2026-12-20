@@ -276,7 +276,9 @@ document.getElementById('settingsSkyBtn')?.addEventListener('click',()=>document
 
   function openSheet(id){
     const el=document.getElementById(id);if(!el)return;
-    el.classList.add('open');el.setAttribute('aria-hidden','false');
+    el.classList.add('open');el.setAttribute('aria-hidden','false');el.scrollTop=0;
+    if(typeof window.positionModalCard==='function')window.positionModalCard(el,el.classList.contains('mobileSheetGate'));
+    if(typeof syncBodyModalLock==='function')syncBodyModalLock();
     if(history.state?.olSheet!==id){try{history.pushState({olSheet:id},'')}catch(_){}}
   }
   function closeSheet(id){
