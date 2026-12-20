@@ -2,16 +2,17 @@ package com.onluyen.studio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.view.ViewGroup
-import android.widget.Toast
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -20,6 +21,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
@@ -43,6 +45,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,24 +56,52 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.onluyen.studio.service.OnLuyenServerService
+import com.onluyen.studio.x11.TermuxX11Manager
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
+  private var x11Installed by mutableStateOf(false)
+  private var isDownloadingX11 by mutableStateOf(false)
+  private var downloadProgress by mutableStateOf<Float?>(null)
+  private var downloadStatus by mutableStateOf("")
+  private var downloadError by mutableStateOf("")
+  private var downloadedApkFile by mutableStateOf<File?>(null)
+  private var awaitingUnknownSources by mutableStateOf(false)
+  private var bridgeStarted by mutableStateOf(false)
+  private var bridgeStatusText by mutableStateOf("")
+  private var autoLaunchOnInstall by mutableStateOf(false)
+
   private var readyPort by mutableIntStateOf(0)
   private var errorMessage by mutableStateOf("")
   private var bootStage by mutableStateOf("Đang chuẩn bị…")
   private var webViewRef: WebView? = null
   private var pendingAuthToken: String? = null
   private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+  private var serverStartRequested = false
+  @Volatile private var cancelDownload = false
+  private val bgExecutor = Executors.newSingleThreadExecutor()
+
+  private val packageAddedReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      val pkg = intent?.data?.schemeSpecificPart ?: return
+      if (pkg == TermuxX11Manager.TERMUX_X11_PKG) {
+        onX11StateRefresh(justInstalled = true)
+      }
+    }
+  }
 
   private val notifLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission(),
@@ -93,7 +124,20 @@ class MainActivity : ComponentActivity() {
       notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    startBackendService()
+    val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      registerReceiver(packageAddedReceiver, filter, Context.RECEIVER_EXPORTED)
+    } else {
+      @Suppress("DEPRECATION")
+      registerReceiver(packageAddedReceiver, filter)
+    }
+
+    // Hard gate: only start backend server after Termux:X11 is installed.
+    val cachedApk = TermuxX11Manager.getApkCacheFile(this)
+    if (cachedApk.isFile && cachedApk.length() > 100_000L) {
+      downloadedApkFile = cachedApk
+    }
+    onX11StateRefresh(justInstalled = false)
     handleAuthDeepLink(intent)
 
     onBackPressedDispatcher.addCallback(
@@ -111,13 +155,16 @@ class MainActivity : ComponentActivity() {
     )
 
     setContent {
-      LaunchedEffect(Unit) {
+      LaunchedEffect(x11Installed) {
+        if (!x11Installed) return@LaunchedEffect
         while (readyPort == 0 && errorMessage.isBlank()) {
           val p = OnLuyenServerService.serverPort
           val err = OnLuyenServerService.startupError
           bootStage = OnLuyenServerService.statusStage
           if (p > 0) {
             readyPort = p
+            triggerBackgroundX11Bridge(p, launchApp = autoLaunchOnInstall)
+            autoLaunchOnInstall = false
             break
           }
           if (err.isNotBlank()) {
@@ -136,6 +183,9 @@ class MainActivity : ComponentActivity() {
         color = Color(0xFF090D13),
       ) {
         when {
+          !x11Installed -> {
+            renderTermuxX11Gate()
+          }
           errorMessage.isNotBlank() -> {
             Column(
               modifier = Modifier
@@ -145,7 +195,12 @@ class MainActivity : ComponentActivity() {
               verticalArrangement = Arrangement.Center,
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Text("Không khởi động được OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})", color = Color(0xFFEF4444), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+              Text(
+                "Không khởi động được OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})",
+                color = Color(0xFFEF4444),
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+              )
               Spacer(modifier = Modifier.height(10.dp))
               Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -167,7 +222,8 @@ class MainActivity : ComponentActivity() {
                     OnLuyenServerService.clearStartupError()
                     errorMessage = ""
                     readyPort = 0
-                    startBackendService()
+                    serverStartRequested = false
+                    startBackendServiceOnce()
                   },
                   colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
                 ) {
@@ -188,12 +244,25 @@ class MainActivity : ComponentActivity() {
           }
           readyPort == 0 -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(24.dp),
+              ) {
                 CircularProgressIndicator(color = Color(0xFF6857F5))
                 Spacer(modifier = Modifier.height(14.dp))
-                Text("Đang khởi chạy OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})…", color = Color(0xFFF0F4F8), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                  "Đang khởi chạy OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})…",
+                  color = Color(0xFFF0F4F8),
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  textAlign = TextAlign.Center,
+                )
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(bootStage, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text(bootStage, color = Color(0xFF94A3B8), fontSize = 12.sp, textAlign = TextAlign.Center)
+                if (bridgeStatusText.isNotBlank()) {
+                  Spacer(modifier = Modifier.height(8.dp))
+                  Text(bridgeStatusText, color = Color(0xFF7EE8C0), fontSize = 11.5.sp, textAlign = TextAlign.Center)
+                }
               }
             }
           }
@@ -209,12 +278,306 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  @androidx.compose.runtime.Composable
+  private fun renderTermuxX11Gate() {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(22.dp)
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.Center,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Color(0xFF131922),
+        shape = RoundedCornerShape(22.dp),
+      ) {
+        Column(
+          modifier = Modifier.padding(22.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Surface(
+            color = Color(0x336857F5),
+            shape = RoundedCornerShape(999.dp),
+          ) {
+            Text(
+              OnLuyenServerService.BUILD_LABEL,
+              color = Color(0xFFB7A4FF),
+              fontSize = 11.5.sp,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+          }
+          Spacer(modifier = Modifier.height(14.dp))
+          Text(
+            "Yêu cầu cài đặt Termux:X11",
+            color = Color(0xFFF4F0E8),
+            fontSize = 21.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(10.dp))
+          Text(
+            "Trước khi mở OnLuyen Studio trên Android, bạn cần tải và cài ứng dụng Termux:X11 để tool tự động kết nối và chạy giao diện web. Nếu chưa cài, tool sẽ chưa thể khởi động.",
+            color = Color(0xFFA2B0C2),
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.Center,
+          )
+          Spacer(modifier = Modifier.height(10.dp))
+          Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF0B1018),
+            shape = RoundedCornerShape(12.dp),
+          ) {
+            Text(
+              TermuxX11Manager.REPO_URL,
+              color = Color(0xFF7DB4FF),
+              fontSize = 11.5.sp,
+              fontFamily = FontFamily.Monospace,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            )
+          }
+
+          if (isDownloadingX11 || downloadStatus.isNotBlank()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            val frac = downloadProgress
+            if (frac != null) {
+              LinearProgressIndicator(
+                progress = { frac },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(10.dp)
+                  .clip(RoundedCornerShape(999.dp)),
+                color = Color(0xFF6857F5),
+                trackColor = Color(0xFF252D3D),
+              )
+            } else {
+              LinearProgressIndicator(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(10.dp)
+                  .clip(RoundedCornerShape(999.dp)),
+                color = Color(0xFF6857F5),
+                trackColor = Color(0xFF252D3D),
+              )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              downloadStatus,
+              color = Color(0xFF7EE8C0),
+              fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              textAlign = TextAlign.Center,
+            )
+          }
+
+          if (downloadError.isNotBlank()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Surface(
+              modifier = Modifier.fillMaxWidth(),
+              color = Color(0x26EF4444),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text(
+                downloadError,
+                color = Color(0xFFFF8A9B),
+                fontSize = 12.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(10.dp),
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(18.dp))
+          Button(
+            onClick = { startDownloadAndInstallX11() },
+            enabled = !isDownloadingX11,
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = Color(0xFF6857F5),
+              disabledContainerColor = Color(0x666857F5),
+            ),
+          ) {
+            val label = when {
+              isDownloadingX11 -> "Đang tải Termux:X11…"
+              downloadedApkFile != null -> "Cài đặt Termux:X11"
+              else -> "Tải & cài đặt Termux:X11"
+            }
+            Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+          }
+
+          if (downloadedApkFile != null && !isDownloadingX11) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+              onClick = {
+                downloadedApkFile = null
+                startDownloadAndInstallX11()
+              },
+              modifier = Modifier.fillMaxWidth(),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Text("Tải lại bản mới nhất", color = Color(0xFFA2B0C2), fontSize = 12.5.sp)
+            }
+          }
+
+          Spacer(modifier = Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            OutlinedButton(
+              onClick = { openExternalUrlSafe(TermuxX11Manager.REPO_URL) },
+              modifier = Modifier.weight(1f),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("Mở GitHub", color = Color(0xFFE2E8F0), fontSize = 12.5.sp)
+            }
+            OutlinedButton(
+              onClick = { onX11StateRefresh(justInstalled = true) },
+              modifier = Modifier.weight(1f),
+              shape = RoundedCornerShape(12.dp),
+            ) {
+              Text("Kiểm tra lại", color = Color(0xFFE2E8F0), fontSize = 12.5.sp)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val wasInstalled = x11Installed
+    val nowInstalled = TermuxX11Manager.isX11Installed(this)
+    if (!wasInstalled && nowInstalled) {
+      onX11StateRefresh(justInstalled = true)
+      return
+    }
+    if (!nowInstalled && awaitingUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {
+      awaitingUnknownSources = false
+      downloadedApkFile?.let { apk ->
+        try {
+          downloadStatus = "Đang mở trình cài đặt Termux:X11…"
+          TermuxX11Manager.launchApkInstaller(this, apk)
+        } catch (t: Throwable) {
+          downloadError = "Không mở được trình cài đặt: ${t.message ?: t.javaClass.simpleName}"
+        }
+      }
+    }
+  }
+
+  private fun onX11StateRefresh(justInstalled: Boolean) {
+    val installed = TermuxX11Manager.isX11Installed(this)
+    x11Installed = installed
+    if (installed) {
+      downloadError = ""
+      if (justInstalled) {
+        autoLaunchOnInstall = true
+        downloadStatus = "Đã cài Termux:X11! Đang mở và kết nối…"
+        TermuxX11Manager.launchTermuxX11(this)
+      }
+      startBackendServiceOnce()
+      if (readyPort > 0) {
+        triggerBackgroundX11Bridge(readyPort, launchApp = justInstalled)
+      }
+    } else if (justInstalled) {
+      downloadError = "Chưa phát hiện ứng dụng Termux:X11 (com.termux.x11). Vui lòng hoàn tất cài đặt trước khi mở tool."
+    }
+  }
+
+  private fun startDownloadAndInstallX11() {
+    val existing = downloadedApkFile
+    if (existing != null && existing.isFile && existing.length() > 100_000L && !isDownloadingX11) {
+      openInstallerForApk(existing)
+      return
+    }
+    if (isDownloadingX11) return
+    cancelDownload = false
+    isDownloadingX11 = true
+    downloadProgress = null
+    downloadError = ""
+    downloadStatus = "Đang kết nối GitHub…"
+    bgExecutor.execute {
+      try {
+        val apk = TermuxX11Manager.downloadApkWithProgress(
+          context = applicationContext,
+          isCancelled = { cancelDownload },
+          onProgress = { prog ->
+            runOnUiThread {
+              downloadProgress = prog.fraction
+              downloadStatus = prog.statusText
+            }
+          },
+        )
+        runOnUiThread {
+          isDownloadingX11 = false
+          downloadProgress = 1f
+          downloadedApkFile = apk
+          openInstallerForApk(apk)
+        }
+      } catch (t: Throwable) {
+        runOnUiThread {
+          isDownloadingX11 = false
+          downloadProgress = null
+          downloadStatus = ""
+          downloadError = t.message ?: "Tải Termux:X11 thất bại. Hãy thử bấm Mở GitHub."
+        }
+      }
+    }
+  }
+
+  private fun openInstallerForApk(apk: File) {
+    try {
+      val opened = TermuxX11Manager.launchApkInstaller(this, apk)
+      if (!opened) {
+        awaitingUnknownSources = true
+        downloadStatus = "Hãy bật quyền \"Cài đặt ứng dụng không xác định\" cho OnLuyen Studio rồi quay lại."
+      } else {
+        awaitingUnknownSources = false
+        downloadStatus = "Hãy bấm Cài đặt trên hộp thoại Android. Sau khi xong, tool sẽ tự động mở và kết nối Termux:X11."
+      }
+    } catch (t: Throwable) {
+      downloadError = "Không mở được trình cài đặt APK: ${t.message ?: t.javaClass.simpleName}"
+    }
+  }
+
+  private fun triggerBackgroundX11Bridge(port: Int, launchApp: Boolean) {
+    if (bridgeStarted && !launchApp) return
+    bridgeStarted = true
+    bgExecutor.execute {
+      val res = TermuxX11Manager.connectInBackground(
+        context = applicationContext,
+        dashboardPort = port,
+        autoLaunchApp = launchApp,
+      )
+      val homeDir = File(filesDir, "onluyen_home").absolutePath
+      OnLuyenServerService.syncX11EnvToPython(
+        homeDir = homeDir,
+        display = res.display,
+        installed = res.x11Installed,
+        termuxInstalled = res.termuxInstalled,
+        connected = res.x11Installed,
+      )
+      runOnUiThread {
+        bridgeStatusText = res.detail
+      }
+    }
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     handleAuthDeepLink(intent)
   }
 
-  private fun startBackendService() {
+  private fun startBackendServiceOnce() {
+    if (serverStartRequested && OnLuyenServerService.serverPort > 0) return
+    serverStartRequested = true
     val svc = Intent(this, OnLuyenServerService::class.java).apply {
       action = OnLuyenServerService.ACTION_START
     }
@@ -242,14 +605,22 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  private fun openExternalUrlSafe(url: String) {
+    val parsed = try { Uri.parse(url) } catch (_: Throwable) { return }
+    val scheme = (parsed.scheme ?: "").lowercase()
+    if (scheme != "https" && scheme != "http") return
+    try {
+      startActivity(Intent(Intent.ACTION_VIEW, parsed))
+    } catch (_: Throwable) {}
+  }
+
   @SuppressLint("SetJavaScriptEnabled")
-  private fun createDashboardWebView(ctx: android.content.Context, initialUrl: String): WebView {
+  private fun createDashboardWebView(ctx: Context, initialUrl: String): WebView {
     return WebView(ctx).apply {
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
       )
-      // Clear stale CSS/JS cache once whenever a new APK build label is installed.
       val prefs = ctx.getSharedPreferences("onluyen_studio_ui", Context.MODE_PRIVATE)
       if (prefs.getString("last_build", "") != OnLuyenServerService.BUILD_LABEL) {
         try { clearCache(true) } catch (_: Throwable) {}
@@ -301,8 +672,11 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    cancelDownload = true
+    try { unregisterReceiver(packageAddedReceiver) } catch (_: Throwable) {}
     try { webViewRef?.destroy() } catch (_: Throwable) {}
     webViewRef = null
+    bgExecutor.shutdownNow()
     super.onDestroy()
   }
 
@@ -314,14 +688,33 @@ class MainActivity : ComponentActivity() {
 
     @JavascriptInterface
     fun openExternalUrl(url: String) {
-      val parsed = try { Uri.parse(url) } catch (_: Throwable) { return }
-      val scheme = (parsed.scheme ?: "").lowercase()
-      if (scheme != "https" && scheme != "http") return
-      runOnUiThread {
-        try {
-          startActivity(Intent(Intent.ACTION_VIEW, parsed))
-        } catch (_: Throwable) {}
-      }
+      runOnUiThread { openExternalUrlSafe(url) }
+    }
+
+    @JavascriptInterface
+    fun openTermuxX11(): Boolean {
+      return TermuxX11Manager.launchTermuxX11(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun isTermuxX11Installed(): Boolean {
+      return TermuxX11Manager.isX11Installed(this@MainActivity)
+    }
+
+    @JavascriptInterface
+    fun reconnectTermuxX11(): String {
+      val res = TermuxX11Manager.connectInBackground(
+        context = applicationContext,
+        dashboardPort = readyPort,
+        autoLaunchApp = false,
+      )
+      return JSONObject()
+        .put("x11_installed", res.x11Installed)
+        .put("termux_installed", res.termuxInstalled)
+        .put("command_dispatched", res.commandDispatched)
+        .put("display", res.display)
+        .put("detail", res.detail)
+        .toString()
     }
   }
 }

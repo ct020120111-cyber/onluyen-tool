@@ -26,7 +26,7 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
-    const val BUILD_LABEL = "v3.0.0 · Build 6"
+    const val BUILD_LABEL = "v3.0.0 · Build 7"
 
     @Volatile
     var serverPort: Int = 0
@@ -47,6 +47,22 @@ class OnLuyenServerService : Service() {
     fun clearStartupError() {
       startupError = ""
       statusStage = "Đang chuẩn bị…"
+    }
+
+    fun syncX11EnvToPython(
+      homeDir: String,
+      display: String,
+      installed: Boolean,
+      termuxInstalled: Boolean,
+      connected: Boolean,
+    ) {
+      try {
+        if (!Python.isStarted()) return
+        val mod = Python.getInstance().getModule("android_entry")
+        mod.callAttr("configure_x11_bridge", homeDir, display, installed, termuxInstalled, connected)
+      } catch (t: Throwable) {
+        Log.w("OnLuyenServer", "Failed syncing X11 env to Python", t)
+      }
     }
   }
 

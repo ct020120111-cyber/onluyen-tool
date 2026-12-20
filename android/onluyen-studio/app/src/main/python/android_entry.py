@@ -127,6 +127,34 @@ def get_last_error() -> str:
     return str(_RUNNING_STATE.get("error") or "")
 
 
+def configure_x11_bridge(
+    home_dir: str,
+    display: str = ":0",
+    installed: bool = True,
+    termux_installed: bool = False,
+    connected: bool = False,
+) -> str:
+    """Expose Termux:X11 bridge environment variables to the embedded Python runtime."""
+    os.environ["DISPLAY"] = display or ":0"
+    os.environ["TERMUX_X11_INSTALLED"] = "1" if installed else "0"
+    os.environ["TERMUX_X11_TERMUX"] = "1" if termux_installed else "0"
+    os.environ["TERMUX_X11_CONNECTED"] = "1" if connected else "0"
+    _append_boot_log(
+        home_dir,
+        f"x11_bridge display={os.environ['DISPLAY']} installed={installed} termux={termux_installed} connected={connected}",
+    )
+    return json.dumps(
+        {
+            "ok": True,
+            "display": os.environ["DISPLAY"],
+            "installed": bool(installed),
+            "termux_installed": bool(termux_installed),
+            "connected": bool(connected),
+        },
+        ensure_ascii=False,
+    )
+
+
 def stop_server() -> None:
     with _LOCK:
         ctx = _RUNNING_STATE.get("ctx")
