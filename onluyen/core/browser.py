@@ -62,6 +62,10 @@ def find_browser() -> str | None:
 
 def is_browser_automation_supported() -> tuple[bool, str, str | None]:
     """Check whether browser CDP automation can run on the current platform."""
+    from .android_webview_cdp import is_android_webview_bridge_available
+
+    if is_android_webview_bridge_available():
+        return True, "Trình duyệt WebView tích hợp sẵn trên Android sẵn sàng (không cần Termux).", "android-webview"
     plat = detect_platform()
     browser = find_browser()
     if browser:
@@ -152,6 +156,12 @@ def terminate_process_tree(proc: subprocess.Popen[Any] | None, timeout: float = 
     """Cleanly terminate a launched browser process tree without leaking orphan processes."""
     if proc is None:
         return
+    if getattr(proc, "pid", 0) == -1:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        return
     try:
         if proc.poll() is not None:
             return
@@ -184,7 +194,13 @@ def launch_isolated_browser(
     timeout: float = 20.0,
 ) -> tuple[subprocess.Popen[Any], int, CDP]:
     """Launch Chrome/Edge/Chromium with an isolated user profile and attach to a page target."""
+    from .android_webview_cdp import is_android_webview_bridge_available, open_webview_tab
+
     p = paths or get_paths()
+    if is_android_webview_bridge_available():
+        proc_wv, bound_port, cdp_wv = open_webview_tab(profile_key, start_url)
+        log_event("BROWSER", f"Opened embedded Android WebView tab={profile_key} port={bound_port}", paths=p)
+        return proc_wv, int(bound_port), cdp_wv  # type: ignore[return-value]
     ok, reason, exe = is_browser_automation_supported()
     if not ok or not exe:
         raise RuntimeError(reason)

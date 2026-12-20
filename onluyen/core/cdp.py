@@ -279,7 +279,15 @@ def cdp_read(cdp: CDP, expression: str, timeout: float = 20.0) -> Any:
 
 
 def cdp_new_tab(port: int, url: str) -> CDP | None:
-    """Open a new tab via Chromium remote debugging HTTP endpoint."""
+    """Open a new tab via Chromium remote debugging HTTP endpoint (or Android WebView bridge)."""
+    from .android_webview_cdp import bridge_port, is_android_webview_bridge_available, open_webview_tab
+
+    if is_android_webview_bridge_available() and (not port or int(port) == bridge_port()):
+        try:
+            _proc, _bp, wv_cdp = open_webview_tab(f"webai_{int(time.time() * 1000)}", url)
+            return wv_cdp  # type: ignore[return-value]
+        except Exception:
+            return None
     endpoint = f"http://127.0.0.1:{int(port)}/json/new?{urllib.parse.quote(url, safe='')}"
     for method in ("PUT", "GET"):
         try:

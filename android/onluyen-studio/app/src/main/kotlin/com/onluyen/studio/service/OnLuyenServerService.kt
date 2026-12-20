@@ -27,7 +27,7 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
-    const val BUILD_LABEL = "v3.0.0 · Build 10"
+    const val BUILD_LABEL = "v3.0.0 · Build 11"
 
     @Volatile
     var serverPort: Int = 0
@@ -90,6 +90,7 @@ class OnLuyenServerService : Service() {
             Python.getInstance().getModule("android_entry").callAttr("stop_server")
           }
         } catch (_: Throwable) {}
+        com.onluyen.studio.browser.EmbeddedBrowserBridge.stop()
         com.onluyen.studio.x11.TermuxX11Manager.stopDirectX11Server()
         isRunning = false
         serverPort = 0
@@ -138,6 +139,13 @@ class OnLuyenServerService : Service() {
             logBoot("configure_android_env => $envRaw")
           } catch (t: Throwable) {
             Log.w("OnLuyenServer", "Failed setting Android env", t)
+          }
+          try {
+            val (bridgeUrl, bridgeToken) = com.onluyen.studio.browser.EmbeddedBrowserBridge.start(applicationContext)
+            val bvRaw = mod.callAttr("configure_webview_bridge", homeDir.absolutePath, bridgeUrl, bridgeToken).toString()
+            logBoot("configure_webview_bridge => $bvRaw")
+          } catch (t: Throwable) {
+            Log.w("OnLuyenServer", "Failed starting EmbeddedBrowserBridge", t)
           }
           statusStage = "[3/4] Đang khởi chạy máy chủ HTTP nội bộ…"
           val rawJson = mod.callAttr("start_server_json", homeDir.absolutePath, 8765).toString()

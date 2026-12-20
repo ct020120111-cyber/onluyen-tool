@@ -5,8 +5,8 @@
   "rollout_percent": 100,
   "paused": false,
   "bundle_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/onluyen-v3.0.0.zip",
-  "bundle_sha256": "7744c058df27e55505756932fc47699e6a9bb7a2b19ab565cab1ccee0fcffb37",
-  "bundle_size": 1121161,
+  "bundle_sha256": "f9da10ac5bf5f1263015bee233e4fe6bebc68356d5d404951718cdf3aef042c1",
+  "bundle_size": 1124412,
   "apk_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-v3.0.0.apk",
   "widget_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-Widget-1.1.0.zip",
   "widget_sha256": "fda653121851dded0ef2a7b833e72037a542a4b2fd4f152b78c7ab3d3d5658a9",
@@ -128,9 +128,10 @@
     "onluyen/auth/users.py": "d1209bfdcbd5d01f2777842b1687962548301d83097e224bd1afc2c66400b4e5",
     "onluyen/config.py": "0430c97919d8765e57c009ca9c04856d70ca3d8ca3afa1c160172c05568ffc07",
     "onluyen/core/__init__.py": "d150391b1088fde539a10d8e3956ef6761792526b4c981145e1243f39db5c9f6",
-    "onluyen/core/account_worker.py": "c60731a6b2293802d0c743cfe19741065fcf288dd307bcb44a91c787fad6fd1f",
-    "onluyen/core/browser.py": "76e64d85b37180a4a2453267a761c45266563daec6f9b9ca7d3a4f05f7f567e7",
-    "onluyen/core/cdp.py": "8ceee108285d5000fe718b8b9b6debaffa1f177b7bd65ca7b83438fa7c6cceb3",
+    "onluyen/core/account_worker.py": "6b384760160ad8f64981322689b28d8894a6c78cc05a182e3f46283bb0901f2c",
+    "onluyen/core/android_webview_cdp.py": "ff65f4f9b26911420dfbb5632da0340c17a1769c8193a2d834e0f39025d1ba26",
+    "onluyen/core/browser.py": "5f0602e1149e563e4bc0919c2bb6b2440ddbb51413b269a67aab3b7ff0fbf4e4",
+    "onluyen/core/cdp.py": "07c4e3b015c1befb1793b8e5b4744c83f321286a167682fd88cf8df0068cc982",
     "onluyen/core/listening.py": "aabc07d6df0a5925a5385f75d0b7a91644c75e3c781e1688cf8b590fb043f19e",
     "onluyen/core/navigation.py": "580ec28a1cf274507e801c63ad8a532399202bfa965b1af9323d44f1cb2019ad",
     "onluyen/core/question_map.py": "17c8c4af64cd8a03a0a8613d06bac09245d2e551d78ae3258cbc35e0991fe5f8",
@@ -211,6 +212,6 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "1ff00c09fb65c0989c525e431c7df40e16687235d6d9430dfb9e07bac4132f48",
-  "apk_version_code": 10
+  "apk_sha256": "96b9441df28e42614a5af1e13b4baa18861752f19da4f87ea2bfb24e9ca54058",
+  "apk_version_code": 11
 }

@@ -148,6 +148,17 @@ def configure_android_env(home_dir: str, android_id: str = "", app_version_code:
     )
 
 
+def configure_webview_bridge(home_dir: str, bridge_url: str = "", bridge_token: str = "") -> str:
+    """Expose embedded Android WebView bridge credentials so workers run without Termux."""
+    clean_url = str(bridge_url or "").strip().rstrip("/")
+    clean_tok = str(bridge_token or "").strip()
+    if clean_url and clean_tok:
+        os.environ["ONLUYEN_WEBVIEW_BRIDGE_URL"] = clean_url
+        os.environ["ONLUYEN_WEBVIEW_BRIDGE_TOKEN"] = clean_tok
+    _append_boot_log(home_dir, f"webview_bridge url={clean_url} has_token={bool(clean_tok)}")
+    return json.dumps({"ok": bool(clean_url and clean_tok), "url": clean_url}, ensure_ascii=False)
+
+
 def configure_x11_bridge(
     home_dir: str,
     display: str = ":0",

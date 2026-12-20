@@ -504,8 +504,31 @@ def _release_port(port: int) -> None:
 
 
 def open_account_browser(account: AccountSession, url: str, username: str) -> tuple[CDP, str, int, Any]:
-    """Open or safely reuse an isolated Chrome/Edge profile scoped strictly to ``username``."""
+    """Open or safely reuse an isolated Chrome/Edge profile (or embedded Android WebView tab)."""
+    from .android_webview_cdp import is_android_webview_bridge_available, open_webview_tab
+
     profile_key = f"account_{account.number}_{account_profile_key(username)}"
+    if is_android_webview_bridge_available():
+        existing_proc = account.browser_proc
+        if existing_proc is not None and existing_proc.poll() is None and account.profile_key == profile_key and account.cdp is not None:
+            return account.cdp, "android-webview", int(account.cdp_port or 0), existing_proc
+        for conn in (account.web_cdp, account.cdp):
+            try:
+                if conn:
+                    conn.close()
+            except Exception:
+                pass
+        if existing_proc is not None:
+            terminate_process_tree(existing_proc)
+        account.profile = account.paths.browser_sessions_dir / profile_key
+        account.profile_key = profile_key
+        proc_wv, bound_port, cdp_wv = open_webview_tab(profile_key, url)
+        account.browser_proc = proc_wv  # type: ignore[assignment]
+        account.cdp_port = bound_port
+        account.cdp = cdp_wv  # type: ignore[assignment]
+        account.add_log("[BROWSER] Đang dùng WebView tích hợp sẵn trên Android (không cần Termux/Chromium).")
+        return cdp_wv, "android-webview", int(bound_port), proc_wv  # type: ignore[return-value]
+
     existing_proc = account.browser_proc
     existing_port = account.cdp_port
     if existing_proc is not None and existing_proc.poll() is None and existing_port:
