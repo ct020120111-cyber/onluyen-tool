@@ -10,10 +10,12 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.onluyen.studio.MainActivity
 import com.onluyen.studio.R
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -35,6 +37,10 @@ class OnLuyenServerService : Service() {
     @Volatile
     var isRunning: Boolean = false
       private set
+
+    fun clearStartupError() {
+      startupError = ""
+    }
   }
 
   private val executor = Executors.newSingleThreadExecutor()
@@ -66,6 +72,7 @@ class OnLuyenServerService : Service() {
     }
 
     if (!isRunning && serverPort == 0) {
+      startupError = ""
       executor.execute {
         try {
           if (!Python.isStarted()) {
@@ -74,19 +81,24 @@ class OnLuyenServerService : Service() {
           val homeDir = File(filesDir, "onluyen_home").apply { mkdirs() }
           val py = Python.getInstance()
           val mod = py.getModule("android_entry")
-          val res = mod.callAttr("start_server", homeDir.absolutePath, 8765)
-          val ok = res["ok"]?.toBoolean() == true
+          val rawJson = mod.callAttr("start_server_json", homeDir.absolutePath, 8765).toString()
+          Log.i("OnLuyenServer", "start_server_json => $rawJson")
+          val obj = JSONObject(rawJson)
+          val ok = obj.optBoolean("ok", false)
           if (ok) {
-            serverPort = res["port"]?.toInt() ?: 8765
+            serverPort = obj.optInt("port", 8765)
             startupError = ""
             isRunning = true
             updateNotification("Đang chạy tại http://127.0.0.1:$serverPort/")
           } else {
-            startupError = res["error"]?.toString() ?: "Không khởi động được server Python."
+            val err = obj.optString("error").ifBlank { "Không khởi động được server Python." }
+            Log.e("OnLuyenServer", "Python server failed: $err")
+            startupError = err
             isRunning = false
           }
         } catch (t: Throwable) {
-          startupError = t.message ?: t.javaClass.simpleName
+          Log.e("OnLuyenServer", "Exception starting Python server", t)
+          startupError = "${t.javaClass.simpleName}: ${t.message ?: "Không khởi động được server Python."}"
           isRunning = false
         }
       }

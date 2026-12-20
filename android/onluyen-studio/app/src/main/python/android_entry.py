@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
+import traceback
 from typing import Any
 
 _LOCK = threading.Lock()
@@ -78,9 +80,20 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
                 }
             )
             return {"ok": True, "port": int(server.port)}
-        except Exception as exc:
-            _RUNNING_STATE["error"] = f"{type(exc).__name__}: {exc}"
-            return {"ok": False, "port": 0, "error": _RUNNING_STATE["error"]}
+        except BaseException as exc:
+            if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+                raise
+            tb = traceback.format_exc(limit=8).strip()
+            msg = f"{type(exc).__name__}: {exc}"
+            if tb:
+                msg = f"{msg}\n{tb[-1200:]}"
+            _RUNNING_STATE["error"] = msg
+            return {"ok": False, "port": 0, "error": msg}
+
+
+def start_server_json(home_dir: str, preferred_port: int = 8765) -> str:
+    """JSON wrapper for Chaquopy Kotlin callers (avoids PyObject dict attribute lookup bug)."""
+    return json.dumps(start_server(home_dir, preferred_port), ensure_ascii=False)
 
 
 def get_server_port() -> int:

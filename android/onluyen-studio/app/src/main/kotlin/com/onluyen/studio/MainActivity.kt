@@ -2,8 +2,12 @@ package com.onluyen.studio
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.widget.Toast
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -24,14 +28,21 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +53,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -125,23 +137,49 @@ class MainActivity : ComponentActivity() {
             Column(
               modifier = Modifier
                 .fillMaxSize()
-                .padding(24.dp),
+                .padding(24.dp)
+                .verticalScroll(rememberScrollState()),
               verticalArrangement = Arrangement.Center,
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
               Text("Không khởi động được OnLuyen Studio", color = Color(0xFFEF4444), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-              Spacer(modifier = Modifier.height(8.dp))
-              Text(errorMessage, color = Color(0xFFA2B0C2), fontSize = 13.sp)
-              Spacer(modifier = Modifier.height(16.dp))
-              Button(
-                onClick = {
-                  errorMessage = ""
-                  readyPort = 0
-                  startBackendService()
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+              Spacer(modifier = Modifier.height(10.dp))
+              Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = Color(0xFF131922),
+                shape = RoundedCornerShape(12.dp),
               ) {
-                Text("Thử lại", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                  errorMessage,
+                  color = Color(0xFFA2B0C2),
+                  fontSize = 12.sp,
+                  fontFamily = FontFamily.Monospace,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+              Spacer(modifier = Modifier.height(16.dp))
+              Row(horizontalArrangement = Arrangement.Center) {
+                Button(
+                  onClick = {
+                    OnLuyenServerService.clearStartupError()
+                    errorMessage = ""
+                    readyPort = 0
+                    startBackendService()
+                  },
+                  colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+                ) {
+                  Text("Thử lại", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                OutlinedButton(
+                  onClick = {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("OnLuyen Error", errorMessage))
+                    Toast.makeText(this@MainActivity, "Đã sao chép lỗi", Toast.LENGTH_SHORT).show()
+                  },
+                ) {
+                  Text("Sao chép lỗi", color = Color(0xFFE2E8F0))
+                }
               }
             }
           }

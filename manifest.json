@@ -210,5 +210,5 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "0b815a329e3f1a10d0f0492f278b0d54ba1b4c5b3b57c7f758bf2f490ec2fbbc"
+  "apk_sha256": "08ddf96364a9606e3714da88e0f0c11c232ef68bd752d68fbcd10a70283122ea"
 }

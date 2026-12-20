@@ -29,7 +29,7 @@ android {
     applicationId = "com.onluyen.studio"
     minSdk = 26
     targetSdk = 35
-    versionCode = 2
+    versionCode = 3
     versionName = "3.0.0"
 
     ndk {
@@ -67,6 +67,7 @@ chaquopy {
   defaultConfig {
     version = "3.15"
     buildPython("C:/Users/111/AppData/Local/Programs/Python/Python315/python.exe")
+    extractPackages("onluyen")
     pyc {
       src = false
     }
