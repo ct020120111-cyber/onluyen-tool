@@ -5,8 +5,8 @@
   "rollout_percent": 100,
   "paused": false,
   "bundle_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/onluyen-v3.0.0.zip",
-  "bundle_sha256": "ed0f5ffd1db8d6ebdbe6b052676ba2f7d4741c012ee54734df09c2b667665fcd",
-  "bundle_size": 1110819,
+  "bundle_sha256": "42852df736ca215e22d615a246afac4e8304328806a12eb57bb6b96335e5ae00",
+  "bundle_size": 1110885,
   "apk_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-v3.0.0.apk",
   "widget_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-Widget-1.1.0.zip",
   "widget_sha256": "fda653121851dded0ef2a7b833e72037a542a4b2fd4f152b78c7ab3d3d5658a9",
@@ -120,7 +120,7 @@
     "onluyen/app.py": "b7acc724963abd29fde7c27ca1f8f7cb73d4e757150fb072d8bc537294e643d3",
     "onluyen/auth/__init__.py": "73cc320e04c3bf636f3411c077179f04df5e172edc97d834d0b33845708a61c3",
     "onluyen/auth/cloud_sync.py": "d5ae3b324b67217f4da14036482bd07d6854b8f0ef4c595721d234bd035734b4",
-    "onluyen/auth/db.py": "ff0bda9d0c0e6dc1d636a06a34df7cb24530bcb027a21884febd485e34da406e",
+    "onluyen/auth/db.py": "bedc0f8ccc817186017eee0d633409983ced4ea18f53347a8e5dfd5151988075",
     "onluyen/auth/device.py": "427c8a90fa311c496e6095886c7c1bfd8f24da2b1de6f1a9b083ae599fa92f83",
     "onluyen/auth/google_oauth.py": "2409b100fd1933039cdcf4ec50e15f54942d78a4669c242355fbd0bdb5278d14",
     "onluyen/auth/licenses.py": "4524a25923b258c548175dec84fb8b7cab7bcd75f79b91046ec3b37d03813d82",
@@ -210,5 +210,5 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "08ddf96364a9606e3714da88e0f0c11c232ef68bd752d68fbcd10a70283122ea"
+  "apk_sha256": "b77cd089595d1b0c1cead6b34b56ebd0da055e3cc1a157813f5ff2e1e7d5e5e3"
 }

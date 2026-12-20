@@ -66,6 +66,7 @@ import org.json.JSONObject
 class MainActivity : ComponentActivity() {
   private var readyPort by mutableIntStateOf(0)
   private var errorMessage by mutableStateOf("")
+  private var bootStage by mutableStateOf("Đang chuẩn bị…")
   private var webViewRef: WebView? = null
   private var pendingAuthToken: String? = null
   private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
         while (readyPort == 0 && errorMessage.isBlank()) {
           val p = OnLuyenServerService.serverPort
           val err = OnLuyenServerService.startupError
+          bootStage = OnLuyenServerService.statusStage
           if (p > 0) {
             readyPort = p
             break
@@ -142,7 +144,7 @@ class MainActivity : ComponentActivity() {
               verticalArrangement = Arrangement.Center,
               horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-              Text("Không khởi động được OnLuyen Studio", color = Color(0xFFEF4444), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+              Text("Không khởi động được OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})", color = Color(0xFFEF4444), fontSize = 17.sp, fontWeight = FontWeight.Bold)
               Spacer(modifier = Modifier.height(10.dp))
               Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -188,9 +190,9 @@ class MainActivity : ComponentActivity() {
               Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(color = Color(0xFF6857F5))
                 Spacer(modifier = Modifier.height(14.dp))
-                Text("Đang khởi chạy OnLuyen Studio v3.0.0…", color = Color(0xFFF0F4F8), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text("Đang nạp Python Runtime & Máy chủ nội bộ", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text("Đang khởi chạy OnLuyen Studio (${OnLuyenServerService.BUILD_LABEL})…", color = Color(0xFFF0F4F8), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(bootStage, color = Color(0xFF94A3B8), fontSize = 12.sp)
               }
             }
           }

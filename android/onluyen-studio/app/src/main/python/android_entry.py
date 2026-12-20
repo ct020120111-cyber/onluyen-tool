@@ -15,8 +15,20 @@ _RUNNING_STATE: dict[str, Any] = {
     "ctx": None,
     "port": 0,
     "error": "",
+    "stage": "init",
     "started": False,
 }
+
+
+def _append_boot_log(home_dir: str, line: str) -> None:
+    try:
+        log_dir = os.path.join(home_dir, "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open(os.path.join(log_dir, "android_boot.log"), "a", encoding="utf-8", errors="replace") as fh:
+            fh.write(f"[{stamp}] {line}\n")
+    except Exception:
+        pass
 
 
 def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
@@ -27,12 +39,15 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
                 "ok": True,
                 "port": int(_RUNNING_STATE["port"]),
                 "already_running": True,
+                "stage": "ready",
             }
 
         os.environ["ONLUYEN_HOME"] = home_dir
         os.environ["ONLUYEN_NO_VENV"] = "1"
         os.environ["ONLUYEN_ANDROID"] = "1"
         os.environ.setdefault("ONLUYEN_LOCAL_AUTH_ONLY", "0")
+        _RUNNING_STATE["stage"] = "certifi"
+        _append_boot_log(home_dir, f"start_server home={home_dir} port={preferred_port}")
 
         try:
             import certifi
@@ -41,18 +56,21 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
             if ca_path:
                 os.environ.setdefault("SSL_CERT_FILE", ca_path)
                 os.environ.setdefault("REQUESTS_CA_BUNDLE", ca_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            _append_boot_log(home_dir, f"certifi skipped: {type(exc).__name__}: {exc}")
 
         try:
+            _RUNNING_STATE["stage"] = "imports"
             from onluyen.app import build_app_context
             from onluyen.discord import SnapshotLoop, is_discord_disabled
             from onluyen.utils.logging_setup import log_event
             from onluyen.web.server import DashboardServer
 
+            _RUNNING_STATE["stage"] = "build_context"
             enable_discord = not is_discord_disabled()
             ctx = build_app_context(enable_discord=enable_discord)
 
+            _RUNNING_STATE["stage"] = "bind_http"
             server: DashboardServer | None = None
             try:
                 server = DashboardServer("127.0.0.1", int(preferred_port), ctx)
@@ -61,6 +79,7 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
 
             server.start(daemon=True)
 
+            _RUNNING_STATE["stage"] = "discord"
             if enable_discord:
                 ctx.discord_sync.start()
                 if ctx.discord_gateway is not None:
@@ -70,25 +89,29 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
                     snap_loop.start()
 
             log_event("SERVER", f"Android server listening on 127.0.0.1:{server.port}", paths=ctx.paths)
+            _append_boot_log(home_dir, f"OK listening on 127.0.0.1:{server.port}")
             _RUNNING_STATE.update(
                 {
                     "server": server,
                     "ctx": ctx,
                     "port": int(server.port),
                     "error": "",
+                    "stage": "ready",
                     "started": True,
                 }
             )
-            return {"ok": True, "port": int(server.port)}
+            return {"ok": True, "port": int(server.port), "stage": "ready"}
         except BaseException as exc:
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise
-            tb = traceback.format_exc(limit=8).strip()
-            msg = f"{type(exc).__name__}: {exc}"
+            stage = str(_RUNNING_STATE.get("stage") or "unknown")
+            tb = traceback.format_exc(limit=10).strip()
+            msg = f"[{stage}] {type(exc).__name__}: {exc}"
             if tb:
-                msg = f"{msg}\n{tb[-1200:]}"
+                msg = f"{msg}\n{tb[-1500:]}"
+            _append_boot_log(home_dir, f"FAIL {msg}")
             _RUNNING_STATE["error"] = msg
-            return {"ok": False, "port": 0, "error": msg}
+            return {"ok": False, "port": 0, "stage": stage, "error": msg}
 
 
 def start_server_json(home_dir: str, preferred_port: int = 8765) -> str:

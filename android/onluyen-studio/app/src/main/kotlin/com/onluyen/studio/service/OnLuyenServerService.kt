@@ -26,6 +26,8 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
+    const val BUILD_LABEL = "v3.0.0 · Build 4"
+
     @Volatile
     var serverPort: Int = 0
       private set
@@ -35,11 +37,16 @@ class OnLuyenServerService : Service() {
       private set
 
     @Volatile
+    var statusStage: String = "Đang chuẩn bị…"
+      private set
+
+    @Volatile
     var isRunning: Boolean = false
       private set
 
     fun clearStartupError() {
       startupError = ""
+      statusStage = "Đang chuẩn bị…"
     }
   }
 
@@ -73,32 +80,52 @@ class OnLuyenServerService : Service() {
 
     if (!isRunning && serverPort == 0) {
       startupError = ""
+      statusStage = "[1/4] Đang khởi động Python Runtime…"
       executor.execute {
+        val homeDir = File(filesDir, "onluyen_home").apply { mkdirs() }
+        val logDir = File(homeDir, "logs").apply { mkdirs() }
+        val bootLog = File(logDir, "android_boot.log")
+        fun logBoot(msg: String) {
+          Log.i("OnLuyenServer", msg)
+          try { bootLog.appendText("[Kotlin] $msg\n") } catch (_: Throwable) {}
+        }
         try {
+          val abi = Build.SUPPORTED_ABIS.joinToString(",")
+          logBoot("$BUILD_LABEL Android=${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) ABI=$abi")
           if (!Python.isStarted()) {
+            statusStage = "[1/4] Đang giải nén & khởi động Python 3.15…"
+            logBoot("Starting Chaquopy Python...")
             Python.start(AndroidPlatform(applicationContext))
           }
-          val homeDir = File(filesDir, "onluyen_home").apply { mkdirs() }
+          statusStage = "[2/4] Đang nạp module android_entry…"
           val py = Python.getInstance()
           val mod = py.getModule("android_entry")
+          statusStage = "[3/4] Đang khởi chạy máy chủ HTTP nội bộ…"
           val rawJson = mod.callAttr("start_server_json", homeDir.absolutePath, 8765).toString()
-          Log.i("OnLuyenServer", "start_server_json => $rawJson")
+          logBoot("start_server_json => $rawJson")
           val obj = JSONObject(rawJson)
           val ok = obj.optBoolean("ok", false)
           if (ok) {
             serverPort = obj.optInt("port", 8765)
             startupError = ""
+            statusStage = "[4/4] Sẵn sàng!"
             isRunning = true
             updateNotification("Đang chạy tại http://127.0.0.1:$serverPort/")
           } else {
-            val err = obj.optString("error").ifBlank { "Không khởi động được server Python." }
-            Log.e("OnLuyenServer", "Python server failed: $err")
-            startupError = err
+            val stage = obj.optString("stage").ifBlank { "python" }
+            val err = obj.optString("error").ifBlank { "Không khởi động được server Python. (raw=$rawJson)" }
+            val full = "$BUILD_LABEL · Android ${Build.VERSION.RELEASE} · stage=$stage\n$err"
+            Log.e("OnLuyenServer", "Python server failed: $full")
+            logBoot("FAIL $full")
+            startupError = full
             isRunning = false
           }
         } catch (t: Throwable) {
+          val detail = "${t.javaClass.name}: ${t.message ?: "(no message)"}\n${Log.getStackTraceString(t).take(1200)}"
+          val full = "$BUILD_LABEL · Android ${Build.VERSION.RELEASE} · stage=$statusStage\n$detail"
           Log.e("OnLuyenServer", "Exception starting Python server", t)
-          startupError = "${t.javaClass.simpleName}: ${t.message ?: "Không khởi động được server Python."}"
+          logBoot("EXCEPTION $full")
+          startupError = full
           isRunning = false
         }
       }

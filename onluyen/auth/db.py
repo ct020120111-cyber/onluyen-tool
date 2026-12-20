@@ -121,7 +121,13 @@ def open_auth_db(paths: AppPaths | None = None) -> sqlite3.Connection:
     p.data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(p.auth_db_file), timeout=15.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+    except sqlite3.Error:
+        try:
+            conn.execute("PRAGMA journal_mode=DELETE")
+        except sqlite3.Error:
+            pass
     conn.execute("PRAGMA busy_timeout=10000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
