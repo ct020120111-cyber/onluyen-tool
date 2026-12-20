@@ -1,9 +1,9 @@
 """Resilient HTTP client wrapper with timeouts, bounded response sizes, and retry backoff.
 
 Public interface:
-- ``HttpErrorResult``: structured HTTP/transport exception preserving status and scrubbed body.
+- ``NetError``: structured HTTP/transport exception preserving status and scrubbed body.
 - ``http_request(url, method='GET', headers=None, data=None, json_body=None, timeout=15.0,
-                retries=2, backoff_base=0.6, max_bytes=16*1024*1024)`` -> ``(status, headers, body_bytes)``
+                retries=2, backoff_base=0.6, max_bytes=16*1024*1024)`` -> ``HttpResponse``
 - ``http_get_json(...)`` / ``http_post_json(...)``
 - ``local_ipv4_addresses()``: non-loopback host IPv4 list.
 """

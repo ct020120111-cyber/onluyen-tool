@@ -24,8 +24,15 @@ from onluyen.utils.net import NetError, http_request
 from onluyen.utils.paths import AppPaths, get_paths
 
 DEFAULT_MANIFEST_URL = (
-    "https://raw.githubusercontent.com/ct020120111-cyber/onluyen-tool/main/manifest.json"
+    "https://raw.githubusercontent.com/ct020120111-cyber/onluyen-tool/refactor/v3/manifest.json"
 )
+DEFAULT_RELEASES_URL = (
+    "https://github.com/ct020120111-cyber/onluyen-tool/releases/tag/v3.0.0-beta.1"
+)
+
+
+def _is_android_apk_runtime() -> bool:
+    return str(os.environ.get("ONLUYEN_ANDROID") or "").strip() == "1"
 
 
 class UpdateManager:
@@ -64,17 +71,22 @@ class UpdateManager:
 
     def fetch_manifest(self, timeout: float = 12.0) -> tuple[UpdateManifest | None, str]:
         url = str(os.environ.get("ONLUYEN_MANIFEST_URL") or self.config.get("update_manifest_url") or DEFAULT_MANIFEST_URL).strip()
+        sep = "&" if "?" in url else "?"
         try:
-            status, _hdrs, raw = http_request(
-                "GET",
-                f"{url}?t={int(time.time())}",
+            resp = http_request(
+                f"{url}{sep}t={int(time.time())}",
+                method="GET",
                 timeout=timeout,
                 headers={"User-Agent": f"OnLuyenUpdater/{self.current_version}", "Cache-Control": "no-cache"},
             )
-            if not 200 <= int(status) < 300:
-                return None, f"Không tải được manifest (HTTP {status})."
-            parsed = json.loads(raw.decode("utf-8"))
-        except (NetError, ValueError, UnicodeDecodeError) as exc:
+            if not 200 <= int(resp.status) < 300:
+                return None, f"Không tải được manifest (HTTP {resp.status})."
+            parsed = json.loads(resp.body.decode("utf-8"))
+        except NetError as exc:
+            if exc.status:
+                return None, f"Không tải được manifest (HTTP {exc.status})."
+            return None, f"Lỗi tải manifest: {type(exc).__name__}"
+        except (ValueError, UnicodeDecodeError) as exc:
             return None, f"Lỗi tải manifest: {type(exc).__name__}"
         return validate_manifest(parsed)
 
@@ -124,6 +136,8 @@ class UpdateManager:
                 "message": "Chưa đến lượt thiết bị của bạn trong đợt rollout.",
             }
         newer = parse_version_tuple(manifest.version) > parse_version_tuple(self.current_version)
+        is_android = _is_android_apk_runtime()
+        download_url = (manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL) if is_android else (manifest.bundle_url or manifest.notes_url)
         return {
             "ok": True,
             "current_version": self.current_version,
@@ -131,6 +145,9 @@ class UpdateManager:
             "has_update": newer,
             "channel": manifest.channel,
             "release_notes": manifest.release_notes,
+            "is_android": is_android,
+            "apk_url": manifest.apk_url,
+            "download_url": download_url,
             "message": (f"Có bản cập nhật mới v{manifest.version}!" if newer else f"Đang ở phiên bản mới nhất (v{self.current_version})."),
         }
 
@@ -159,4 +176,17 @@ class UpdateManager:
             return False, str(ev.get("message") or "Không đủ điều kiện cập nhật."), {}
         if not force and not ev.get("has_update"):
             return False, str(ev.get("message") or "Không có bản cập nhật mới."), {}
+        if _is_android_apk_runtime():
+            dl_url = manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL
+            return (
+                True,
+                f"Đã mở link tải APK v{manifest.version} trên trình duyệt để cài đặt bản mới.",
+                {
+                    "mode": "android_apk",
+                    "version": manifest.version,
+                    "download_url": dl_url,
+                    "apk_url": manifest.apk_url,
+                    "has_update": bool(ev.get("has_update")),
+                },
+            )
         return stage_and_apply_bundle(manifest, self.current_version, paths=self.paths, timeout=timeout)

@@ -29,6 +29,8 @@ class UpdateManifest:
     bundle_url: str = ""
     bundle_sha256: str = ""
     bundle_size: int = 0
+    apk_url: str = ""
+    apk_sha256: str = ""
     notes_url: str = ""
     release_notes: str = ""
     published_at: str = ""
@@ -64,6 +66,13 @@ def validate_manifest(raw: Any) -> tuple[UpdateManifest | None, str]:
     if bundle_url and not bundle_sha:
         return None, "bundle_url bắt buộc phải đi kèm bundle_sha256."
 
+    apk_url = str(raw.get("apk_url") or "").strip()
+    apk_sha = str(raw.get("apk_sha256") or "").strip().lower()
+    if apk_url and not re.match(r"^https?://\S+$", apk_url, re.I):
+        return None, "apk_url phải là URL http:// hoặc https://."
+    if apk_sha and not re.fullmatch(r"[0-9a-f]{64}", apk_sha):
+        return None, "apk_sha256 phải đủ 64 ký tự hex SHA-256."
+
     files_in = raw.get("files") or {}
     if not isinstance(files_in, dict):
         return None, "Trường files phải là dict."
@@ -84,6 +93,8 @@ def validate_manifest(raw: Any) -> tuple[UpdateManifest | None, str]:
             bundle_url=bundle_url,
             bundle_sha256=bundle_sha,
             bundle_size=max(0, int(raw.get("bundle_size") or 0)),
+            apk_url=apk_url,
+            apk_sha256=apk_sha,
             notes_url=str(raw.get("notes_url") or "")[:500],
             release_notes=str(raw.get("release_notes") or "")[:2000],
             published_at=str(raw.get("published_at") or "")[:64],

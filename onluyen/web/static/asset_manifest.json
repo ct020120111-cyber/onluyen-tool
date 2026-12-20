@@ -29,8 +29,8 @@
       "sha256": "5b8eacf7b2629520c35d33b611ab8c7c3422d7335624558deadff6fcbb730467"
     },
     "js/auth.js": {
-      "bytes": 64593,
-      "sha256": "cec6ab6e315564375c490b2c4b5194b6f357ab0e826ed3ef78821ff82f784ce7"
+      "bytes": 65277,
+      "sha256": "fcf2a1a5c1054eefa8d0bced378759364460fbf209dc15b7f8c6b09b068da4c5"
     },
     "js/charts.js": {
       "bytes": 17096,
@@ -54,7 +54,7 @@
     },
     "sw.js": {
       "bytes": 1761,
-      "sha256": "67c249be8a355e061556171411261f88deeaf0b5982558c1d1b91e0f63996ca4"
+      "sha256": "398489f684a7f1b3ba21e1caa8b653fa2bba2d7a21532d53f1f8ce061130acbe"
     }
   }
 }

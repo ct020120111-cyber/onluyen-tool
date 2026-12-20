@@ -257,9 +257,17 @@ class MainActivity : ComponentActivity() {
   private inner class AndroidBridge {
     @JavascriptInterface
     fun openExternalAuth(url: String, @Suppress("UNUSED_PARAMETER") ticket: String) {
+      openExternalUrl(url)
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+      val parsed = try { Uri.parse(url) } catch (_: Throwable) { return }
+      val scheme = (parsed.scheme ?: "").lowercase()
+      if (scheme != "https" && scheme != "http") return
       runOnUiThread {
         try {
-          startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+          startActivity(Intent(Intent.ACTION_VIEW, parsed))
         } catch (_: Throwable) {}
       }
     }

@@ -123,3 +123,77 @@ def test_sha256_mismatch_rejects_and_rollback_recovers_from_bad_update(tmp_path:
     assert rb_ok
     assert live_file.read_text(encoding="utf-8") == "VERSION = '3.0.0'\n"
     assert "3.0.1" in get_bad_versions(paths)
+
+
+def test_update_manager_http_request_signature_and_android_mode(tmp_path: Path, monkeypatch):
+    import json
+    from unittest.mock import patch
+
+    from onluyen.config import ConfigStore
+    from onluyen.update.checker import DEFAULT_MANIFEST_URL, UpdateManager
+    from onluyen.utils.net import HttpResponse
+
+    assert "/refactor/v3/manifest.json" in DEFAULT_MANIFEST_URL
+
+    paths = build_paths(root=tmp_path)
+    paths.ensure_dirs()
+    cfg = ConfigStore(paths=paths)
+    cfg.update({"update_channel": "beta"})
+
+    good_zip = _make_zip_bytes({"onluyen/sample_mod.py": b"VERSION = '3.0.2'\n"})
+    good_sha = hashlib.sha256(good_zip).hexdigest()
+    manifest_payload = {
+        "version": "3.0.2",
+        "channel": "beta",
+        "min_python": "3.10.0",
+        "rollout_percent": 100,
+        "bundle_url": "https://example.com/v3.0.2.zip",
+        "bundle_sha256": good_sha,
+        "apk_url": "https://example.com/OnLuyen-Studio-v3.0.2.apk",
+        "notes_url": "https://example.com/releases/v3.0.2",
+    }
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_http_request(url, method="GET", **kwargs):
+        calls.append((url, method))
+        if "manifest.json" in url:
+            return HttpResponse(
+                status=200,
+                headers={},
+                body=json.dumps(manifest_payload).encode("utf-8"),
+                url=url,
+            )
+        return HttpResponse(status=200, headers={}, body=good_zip, url=url)
+
+    mgr = UpdateManager(config=cfg, paths=paths, current_version="3.0.0")
+
+    # 1. Desktop mode: uses http_request(url, method='GET'), reads HttpResponse, installs zip
+    monkeypatch.delenv("ONLUYEN_ANDROID", raising=False)
+    with patch("onluyen.update.checker.http_request", side_effect=fake_http_request), patch(
+        "onluyen.update.installer.http_request", side_effect=fake_http_request
+    ):
+        chk = mgr.check_for_update()
+        assert chk["ok"] is True and chk["has_update"] is True
+        assert chk["is_android"] is False
+        ok_a, _, info_a = mgr.apply_update(force=False)
+        assert ok_a is True and info_a["version"] == "3.0.2"
+        assert (tmp_path / "onluyen" / "sample_mod.py").read_text(encoding="utf-8") == "VERSION = '3.0.2'\n"
+    assert all(url.startswith("https://") and method == "GET" for url, method in calls)
+
+    # 2. Android APK mode: returns APK download URL and refuses ZIP extraction
+    monkeypatch.setenv("ONLUYEN_ANDROID", "1")
+    with patch("onluyen.update.checker.http_request", side_effect=fake_http_request):
+        chk_and = mgr.check_for_update()
+        assert chk_and["ok"] is True and chk_and["is_android"] is True
+        assert chk_and["download_url"] == "https://example.com/OnLuyen-Studio-v3.0.2.apk"
+        ok_and, msg_and, info_and = mgr.apply_update(force=False)
+        assert ok_and is True
+        assert info_and["mode"] == "android_apk"
+        assert info_and["download_url"] == "https://example.com/OnLuyen-Studio-v3.0.2.apk"
+        assert "APK" in msg_and
+
+    m_obj, m_err = validate_manifest(manifest_payload)
+    assert m_obj is not None and m_err == ""
+    ok_refuse, _, info_refuse = stage_and_apply_bundle(m_obj, "3.0.0", paths=paths, raw_bundle_bytes=good_zip)
+    assert ok_refuse is False and info_refuse.get("mode") == "android_apk"

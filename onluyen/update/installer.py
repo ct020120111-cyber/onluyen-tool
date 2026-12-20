@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import shutil
 import time
 import zipfile
@@ -76,6 +77,12 @@ def stage_and_apply_bundle(
     timeout: float = 20.0,
 ) -> tuple[bool, str, dict[str, Any]]:
     """Download/verify a bundle in ``.update/``, back up replaced files, and swap atomically."""
+    if str(os.environ.get("ONLUYEN_ANDROID") or "").strip() == "1":
+        return (
+            False,
+            "Bản APK Android không thể tự ghi đè mã nguồn trong APK. Vui lòng tải file APK mới từ GitHub Releases.",
+            {"mode": "android_apk", "download_url": manifest.apk_url or manifest.notes_url},
+        )
     p = paths or get_paths()
     p.ensure_dirs()
     p.update_tmp_dir.mkdir(parents=True, exist_ok=True)
@@ -90,14 +97,15 @@ def stage_and_apply_bundle(
         if raw_bundle_bytes is None:
             if not manifest.bundle_url:
                 return False, "Manifest không chứa bundle_url.", {}
-            status, _hdrs, raw_bundle_bytes = http_request(
-                "GET",
+            resp = http_request(
                 manifest.bundle_url,
+                method="GET",
                 timeout=timeout,
                 headers={"User-Agent": f"OnLuyenUpdater/{current_version}", "Cache-Control": "no-cache"},
             )
-            if not 200 <= int(status) < 300:
-                return False, f"Tải gói cập nhật thất bại (HTTP {status}).", {}
+            if not 200 <= int(resp.status) < 300:
+                return False, f"Tải gói cập nhật thất bại (HTTP {resp.status}).", {}
+            raw_bundle_bytes = resp.body
 
         if not verify_sha256_bytes(raw_bundle_bytes, manifest.bundle_sha256):
             return False, "Kiểm tra SHA-256 gói cập nhật THẤT BẠI — đã hủy cài đặt để bảo vệ dữ liệu.", {}
