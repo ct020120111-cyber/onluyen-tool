@@ -108,10 +108,17 @@ class MainActivity : ComponentActivity() {
         putExtra(QuizPeekOverlayService.EXTRA_RESULT_CODE, result.resultCode)
         putExtra(QuizPeekOverlayService.EXTRA_RESULT_DATA, result.data)
       }
-      ContextCompat.startForegroundService(this, svcIntent)
-      serviceRunning = true
-      statusMsg = "Đã bật bong bóng nổi! Chuyển sang app/web thi và chạm bong bóng để chụp giải."
+      try {
+        QuizPeekOverlayService.markStarting()
+        ContextCompat.startForegroundService(this, svcIntent)
+        serviceRunning = true
+        statusMsg = "Đang khởi động bong bóng nổi…"
+      } catch (t: Throwable) {
+        serviceRunning = false
+        statusMsg = "Không bật được bong bóng: ${t.message ?: t.javaClass.simpleName}"
+      }
     } else {
+      serviceRunning = QuizPeekOverlayService.isRunning
       statusMsg = "Bạn đã hủy cấp quyền chụp màn hình."
     }
   }
@@ -121,6 +128,17 @@ class MainActivity : ComponentActivity() {
     prefs = QuizPeekPrefs(this)
     enableEdgeToEdge()
     refreshUiState()
+    QuizPeekOverlayService.onStateChanged = {
+      runOnUiThread {
+        refreshUiState()
+        val err = QuizPeekOverlayService.lastError
+        if (err.isNotBlank()) {
+          statusMsg = "Lỗi: $err"
+        } else if (QuizPeekOverlayService.isRunning) {
+          statusMsg = "Đã bật bong bóng nổi! Chuyển sang app/web thi và chạm bong bóng để chụp giải."
+        }
+      }
+    }
     checkForUpdateAsync(manual = false)
 
     setContent {
@@ -146,6 +164,7 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    QuizPeekOverlayService.onStateChanged = null
     updateExecutor.shutdownNow()
     super.onDestroy()
   }
@@ -227,7 +246,11 @@ class MainActivity : ComponentActivity() {
 
   private fun refreshUiState() {
     hasOverlayPerm = Settings.canDrawOverlays(this)
-    serviceRunning = QuizPeekOverlayService.isRunning
+    serviceRunning = QuizPeekOverlayService.isRunning || QuizPeekOverlayService.isStarting
+    val svcErr = QuizPeekOverlayService.lastError
+    if (svcErr.isNotBlank() && !QuizPeekOverlayService.isRunning && !QuizPeekOverlayService.isStarting) {
+      statusMsg = "Lỗi: $svcErr"
+    }
     geminiLoggedIn = prefs.geminiLoggedIn
     geminiEmail = prefs.geminiEmail
     answerMode = prefs.answerMode
@@ -266,6 +289,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun stopBubble() {
+    QuizPeekOverlayService.clearError()
     startService(
       Intent(this, QuizPeekOverlayService::class.java).apply {
         action = QuizPeekOverlayService.ACTION_STOP

@@ -112,7 +112,7 @@ class HiddenGeminiWebEngine(
     val params = WindowManager.LayoutParams(
       widthPx,
       heightPx,
-      14000,
+      0,
       0,
       type,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -121,6 +121,8 @@ class HiddenGeminiWebEngine(
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
+      // Keep the WebView attached offscreen without extreme x coordinates rejected by some OEMs.
+      alpha = 0f
     }
 
     windowManager.addView(container, params)

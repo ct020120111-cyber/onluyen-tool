@@ -94,7 +94,8 @@ class FloatingBubbleManager(
     statusDot = dot
 
     val dm = context.resources.displayMetrics
-    val startX = if (prefs.bubbleX == Int.MIN_VALUE) dm.widthPixels - sizePx - dp(10) else prefs.bubbleX
+    val maxStartX = (dm.widthPixels - sizePx).coerceAtLeast(0)
+    val startX = if (prefs.bubbleX == Int.MIN_VALUE) (maxStartX - dp(10)).coerceAtLeast(0) else prefs.bubbleX.coerceIn(0, maxStartX)
     val startY = prefs.bubbleY.coerceIn(dp(60), (dm.heightPixels - sizePx - dp(80)).coerceAtLeast(dp(60)))
 
     val lp = WindowManager.LayoutParams(

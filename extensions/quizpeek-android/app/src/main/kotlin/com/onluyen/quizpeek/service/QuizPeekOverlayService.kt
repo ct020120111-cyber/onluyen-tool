@@ -37,6 +37,27 @@ class QuizPeekOverlayService : Service() {
     @Volatile
     var isRunning: Boolean = false
       private set
+
+    @Volatile
+    var isStarting: Boolean = false
+      private set
+
+    @Volatile
+    var lastError: String = ""
+      private set
+
+    @Volatile
+    var onStateChanged: (() -> Unit)? = null
+
+    fun markStarting() {
+      lastError = ""
+      isStarting = true
+      onStateChanged?.invoke()
+    }
+
+    fun clearError() {
+      lastError = ""
+    }
   }
 
   private lateinit var prefs: QuizPeekPrefs
@@ -50,30 +71,49 @@ class QuizPeekOverlayService : Service() {
 
   override fun onCreate() {
     super.onCreate()
+    isStarting = false
+    lastError = ""
     isRunning = true
     prefs = QuizPeekPrefs(this)
     windowManager = getSystemService(WindowManager::class.java)
 
     ensureNotificationChannel()
     val notif = buildNotification()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
-    } else {
-      startForeground(NOTIF_ID, notif)
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+      } else {
+        startForeground(NOTIF_ID, notif)
+      }
+    } catch (t: Throwable) {
+      isRunning = false
+      lastError = "Không khởi động được dịch vụ nền: ${t.javaClass.simpleName}: ${t.message ?: ""}"
+      onStateChanged?.invoke()
+      stopSelf()
+      return
     }
 
     answerCard = AnswerOverlayCard(this, windowManager)
 
     captureEngine = ScreenCaptureEngine(this) {
-      bubbleManager.setState(FloatingBubbleManager.BubbleState.NEEDS_PROJECTION)
+      if (::bubbleManager.isInitialized) {
+        bubbleManager.setState(FloatingBubbleManager.BubbleState.NEEDS_PROJECTION)
+      }
     }
 
     geminiEngine = HiddenGeminiWebEngine(this, windowManager) { session ->
       prefs.geminiLoggedIn = session.loggedIn
       if (session.email.isNotBlank()) prefs.geminiEmail = session.email
-      updateBubbleReadyState()
+      if (::bubbleManager.isInitialized) {
+        updateBubbleReadyState()
+      }
     }
-    geminiEngine.ensureStarted()
+    try {
+      geminiEngine.ensureStarted()
+    } catch (t: Throwable) {
+      // Do not kill the floating bubble just because hidden Gemini WebView overlay failed to attach.
+      lastError = "Gemini Web ẩn lỗi khởi tạo: ${t.message ?: t.javaClass.simpleName}"
+    }
 
     bubbleManager = FloatingBubbleManager(
       context = this,
@@ -84,18 +124,31 @@ class QuizPeekOverlayService : Service() {
       onOpenMainApp = { openMainApp() },
       onStopBubble = { stopSelf() },
     )
-    bubbleManager.show()
-    updateBubbleReadyState()
+    try {
+      bubbleManager.show()
+      updateBubbleReadyState()
+      onStateChanged?.invoke()
+    } catch (t: Throwable) {
+      isRunning = false
+      lastError = "Không hiện được bong bóng nổi: ${t.message ?: t.javaClass.simpleName}. Hãy kiểm tra quyền 'Hiển thị trên ứng dụng khác'."
+      onStateChanged?.invoke()
+      stopSelf()
+    }
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (!isRunning || !::bubbleManager.isInitialized || !::captureEngine.isInitialized) {
+      return START_NOT_STICKY
+    }
     when (intent?.action) {
       ACTION_STOP -> {
         stopSelf()
         return START_NOT_STICKY
       }
       ACTION_RELOAD_GEMINI -> {
-        geminiEngine.reloadSession()
+        if (::geminiEngine.isInitialized) {
+          geminiEngine.reloadSession()
+        }
       }
       ACTION_START, ACTION_UPDATE_PROJECTION -> {
         val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -106,8 +159,17 @@ class QuizPeekOverlayService : Service() {
           intent.getParcelableExtra(EXTRA_RESULT_DATA)
         }
         if (code == Activity.RESULT_OK && data != null) {
-          captureEngine.startProjection(code, data)
+          val ok = try {
+            captureEngine.startProjection(code, data)
+          } catch (t: Throwable) {
+            lastError = "Không kích hoạt được chụp màn hình: ${t.message ?: t.javaClass.simpleName}"
+            false
+          }
+          if (!ok && lastError.isBlank()) {
+            lastError = "Không thể khởi tạo MediaProjection. Hãy bấm bật lại."
+          }
           updateBubbleReadyState()
+          onStateChanged?.invoke()
         }
       }
     }
@@ -249,10 +311,12 @@ class QuizPeekOverlayService : Service() {
 
   override fun onDestroy() {
     isRunning = false
-    try { answerCard.hide() } catch (_: Throwable) {}
-    try { bubbleManager.hide() } catch (_: Throwable) {}
-    try { geminiEngine.destroy() } catch (_: Throwable) {}
-    try { captureEngine.stop() } catch (_: Throwable) {}
+    isStarting = false
+    if (::answerCard.isInitialized) try { answerCard.hide() } catch (_: Throwable) {}
+    if (::bubbleManager.isInitialized) try { bubbleManager.hide() } catch (_: Throwable) {}
+    if (::geminiEngine.isInitialized) try { geminiEngine.destroy() } catch (_: Throwable) {}
+    if (::captureEngine.isInitialized) try { captureEngine.stop() } catch (_: Throwable) {}
+    onStateChanged?.invoke()
     super.onDestroy()
   }
 
