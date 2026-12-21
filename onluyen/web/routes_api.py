@@ -135,7 +135,9 @@ def _build_settings_view(ctx: Any, is_admin: bool, port: int) -> dict[str, Any]:
                 "discord_notify_enabled": bool(cfg.get("discord_notify_enabled", False)),
                 "dashboard_public_url": str(cfg.get("dashboard_public_url") or ""),
                 "github_vault_repo": str(cfg.get("github_key_vault_repo") or "ct020120111-cyber/onluyen-key-vault"),
-                "github_vault_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_GITHUB_TOKEN") or cfg.get_secret("github_key_vault_token")),
+                "github_vault_proxy_url": str(cfg.get("github_key_vault_proxy_url") or ""),
+                "github_vault_admin_secret_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_ADMIN_SECRET") or cfg.get_secret("github_key_vault_admin_secret")),
+                "github_vault_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_PROXY_URL") or cfg.get("github_key_vault_proxy_url") or os.environ.get("ONLUYEN_KEY_VAULT_GITHUB_TOKEN") or cfg.get_secret("github_key_vault_token")),
                 "xlsx_mask_recovery_password": bool(cfg.get("xlsx_mask_recovery_password", False)),
             }
         )
@@ -723,6 +725,17 @@ def _apply_settings_post(handler: Any, ctx: Any, payload: dict[str, Any], is_adm
                     if len(ght) > 250 or "\n" in ght or "\r" in ght:
                         raise ValueError("Token kho key GitHub không hợp lệ.")
                     cfg.set_secret("github_key_vault_token", ght)
+            if "github_vault_proxy_url" in payload:
+                gpu = str(payload.get("github_vault_proxy_url") or "").strip().rstrip("/")
+                if gpu and (len(gpu) > 300 or "\n" in gpu or "\r" in gpu or not re.match(r"^https?://\S+$", gpu, re.I)):
+                    raise ValueError("URL Proxy kho key không hợp lệ.")
+                changes["github_key_vault_proxy_url"] = gpu
+            if "github_vault_admin_secret" in payload:
+                gas = str(payload.get("github_vault_admin_secret") or "").strip()
+                if gas or payload.get("replace_saved_keys"):
+                    if len(gas) > 250 or "\n" in gas or "\r" in gas:
+                        raise ValueError("Admin secret của Proxy kho key không hợp lệ.")
+                    cfg.set_secret("github_key_vault_admin_secret", gas)
         if "lan_access_enabled" in payload:
             changes["lan_access_enabled"] = bool(payload["lan_access_enabled"])
         if "lan_access_pin" in payload:

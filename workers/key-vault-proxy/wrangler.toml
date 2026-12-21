@@ -1,0 +1,11 @@
+name = "onluyen-key-vault-proxy"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+GITHUB_REPO = "ct020120111-cyber/onluyen-key-vault"
+GITHUB_PATH = "vault/keys.json"
+
+# Secrets (set strictly with `wrangler secret put`, NEVER commit here):
+#   wrangler secret put GITHUB_TOKEN
+#   wrangler secret put VAULT_ADMIN_SECRET

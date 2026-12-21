@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -57,6 +58,10 @@ import androidx.core.content.ContextCompat
 import com.onluyen.quizpeek.data.QuizPeekPrefs
 import com.onluyen.quizpeek.service.QuizPeekOverlayService
 import com.onluyen.quizpeek.ui.GeminiLoginActivity
+import com.onluyen.quizpeek.update.QuizPeekAutoUpdater
+import com.onluyen.quizpeek.update.QuizPeekUpdateInfo
+import java.io.File
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
   private lateinit var prefs: QuizPeekPrefs
@@ -71,6 +76,16 @@ class MainActivity : ComponentActivity() {
   private var lastAnswer by mutableStateOf("")
   private var lastLabel by mutableStateOf("")
   private var statusMsg by mutableStateOf("")
+  private var availableUpdate by mutableStateOf<QuizPeekUpdateInfo?>(null)
+  private var updateDismissed by mutableStateOf(false)
+  private var isCheckingUpdate by mutableStateOf(false)
+  private var isDownloadingUpdate by mutableStateOf(false)
+  private var updateProgress by mutableStateOf<Float?>(null)
+  private var updateStatus by mutableStateOf("")
+  private var updateError by mutableStateOf("")
+  private var downloadedUpdateApk by mutableStateOf<File?>(null)
+  private var awaitingUnknownSources by mutableStateOf(false)
+  private val updateExecutor = Executors.newSingleThreadExecutor()
 
   private val notifPermLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission(),
@@ -106,6 +121,7 @@ class MainActivity : ComponentActivity() {
     prefs = QuizPeekPrefs(this)
     enableEdgeToEdge()
     refreshUiState()
+    checkForUpdateAsync(manual = false)
 
     setContent {
       Surface(
@@ -123,6 +139,90 @@ class MainActivity : ComponentActivity() {
   override fun onResume() {
     super.onResume()
     refreshUiState()
+    if (awaitingUnknownSources && QuizPeekAutoUpdater.canInstallUnknownApps(this)) {
+      awaitingUnknownSources = false
+      downloadedUpdateApk?.let { openUpdateInstaller(it) }
+    }
+  }
+
+  override fun onDestroy() {
+    updateExecutor.shutdownNow()
+    super.onDestroy()
+  }
+
+  private fun checkForUpdateAsync(manual: Boolean) {
+    if (isCheckingUpdate || isDownloadingUpdate) return
+    isCheckingUpdate = true
+    if (manual) {
+      updateError = ""
+      updateStatus = "Đang kiểm tra bản mới trên GitHub…"
+    }
+    updateExecutor.execute {
+      val found = QuizPeekAutoUpdater.checkForUpdate(applicationContext)
+      runOnUiThread {
+        isCheckingUpdate = false
+        if (found != null) {
+          availableUpdate = found
+          updateDismissed = false
+          updateError = ""
+          updateStatus = ""
+        } else if (manual) {
+          updateStatus = ""
+          statusMsg = "Bạn đang dùng bản QuizPeek mới nhất (v${QuizPeekAutoUpdater.currentVersionName(this)})."
+        }
+      }
+    }
+  }
+
+  private fun startInPlaceUpdate(info: QuizPeekUpdateInfo) {
+    val existing = downloadedUpdateApk
+    if (existing != null && existing.isFile && existing.length() > 200_000L) {
+      openUpdateInstaller(existing)
+      return
+    }
+    if (isDownloadingUpdate) return
+    isDownloadingUpdate = true
+    updateError = ""
+    updateProgress = null
+    updateStatus = "Đang tải QuizPeek v${info.version}…"
+    updateExecutor.execute {
+      try {
+        val apk = QuizPeekAutoUpdater.downloadUpdateApk(applicationContext, info) { p ->
+          runOnUiThread {
+            updateProgress = p.fraction
+            updateStatus = p.statusText
+          }
+        }
+        runOnUiThread {
+          isDownloadingUpdate = false
+          updateProgress = 1f
+          downloadedUpdateApk = apk
+          openUpdateInstaller(apk)
+        }
+      } catch (t: Throwable) {
+        runOnUiThread {
+          isDownloadingUpdate = false
+          updateProgress = null
+          updateStatus = ""
+          updateError = t.message ?: "Không tải được bản cập nhật từ GitHub."
+        }
+      }
+    }
+  }
+
+  private fun openUpdateInstaller(apk: File) {
+    try {
+      val opened = QuizPeekAutoUpdater.launchApkInstaller(this, apk)
+      if (!opened) {
+        awaitingUnknownSources = true
+        updateStatus = "Hãy bật \"Cài đặt ứng dụng không xác định\" cho QuizPeek rồi quay lại."
+      } else {
+        awaitingUnknownSources = false
+        updateStatus = "Đang mở trình cài đè (giữ nguyên dữ liệu)…"
+      }
+    } catch (t: Throwable) {
+      updateError = "Không mở được trình cài đặt: ${t.message ?: t.javaClass.simpleName}"
+    }
   }
 
   private fun refreshUiState() {
@@ -210,7 +310,7 @@ class MainActivity : ComponentActivity() {
                   .border(1.dp, Color(0x5C6857F5), RoundedCornerShape(99.dp))
                   .padding(horizontal = 7.dp, vertical = 2.dp),
               ) {
-                Text("GEMINI APK", color = Color(0xFF8A7BF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text("v${QuizPeekAutoUpdater.currentVersionName(this@MainActivity)}", color = Color(0xFF8A7BF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
               }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -224,6 +324,87 @@ class MainActivity : ComponentActivity() {
                 text = if (serviceRunning) "Bong bóng đang chạy ngầm" else "Chưa bật bong bóng",
                 color = if (serviceRunning) Color(0xFF2ECC71) else Color(0xFFA2B0C2),
                 fontSize = 12.sp,
+              )
+            }
+          }
+        }
+        OutlinedButton(
+          onClick = { checkForUpdateAsync(manual = true) },
+          enabled = !isCheckingUpdate && !isDownloadingUpdate,
+          shape = RoundedCornerShape(10.dp),
+        ) {
+          Text(
+            if (isCheckingUpdate) "…" else "Cập nhật",
+            color = Color(0xFFC4B5FD),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+
+      val upd = availableUpdate
+      if (upd != null && !updateDismissed) {
+        SectionCard {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                "Có bản mới QuizPeek v${upd.version} (B${upd.versionCode})",
+                color = Color(0xFFF0F4F8),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+              )
+              Text(
+                updateStatus.ifBlank {
+                  if (updateError.isNotBlank()) updateError
+                  else upd.releaseNotes.ifBlank { "Cập nhật trực tiếp trên app, không cần gỡ cài đặt." }
+                },
+                color = if (updateError.isNotBlank()) Color(0xFFFF8A9B) else Color(0xFF94A3B8),
+                fontSize = 11.5.sp,
+                lineHeight = 15.sp,
+              )
+            }
+            OutlinedButton(
+              onClick = { updateDismissed = true },
+              enabled = !isDownloadingUpdate,
+              shape = RoundedCornerShape(9.dp),
+            ) {
+              Text("Sau", color = Color(0xFFCBD5E1), fontSize = 11.5.sp)
+            }
+          }
+          Spacer(modifier = Modifier.height(8.dp))
+          if (isDownloadingUpdate) {
+            val frac = updateProgress
+            if (frac != null) {
+              LinearProgressIndicator(
+                progress = { frac },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                color = Color(0xFF2ECC71),
+                trackColor = Color(0xFF253042),
+              )
+            } else {
+              LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+                color = Color(0xFF2ECC71),
+                trackColor = Color(0xFF253042),
+              )
+            }
+          } else {
+            Button(
+              onClick = { startInPlaceUpdate(upd) },
+              modifier = Modifier.fillMaxWidth().height(40.dp),
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+            ) {
+              Text(
+                if (downloadedUpdateApk != null) "Cài đặt v${upd.version} ngay"
+                else "Cập nhật ngay (giữ dữ liệu)",
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
               )
             }
           }

@@ -226,7 +226,7 @@ class ConfigStore:
         self.reload()
 
     def _register_known_secrets(self) -> None:
-        for key in ("discord_bot_token", "lan_access_pin", "dynamic_key_secret", "key_sign_secret", "github_key_vault_token"):
+        for key in ("discord_bot_token", "lan_access_pin", "dynamic_key_secret", "key_sign_secret", "github_key_vault_token", "github_key_vault_admin_secret"):
             val = self.get_secret(key)
             if isinstance(val, str) and len(val) >= 4:
                 register_secret(val)

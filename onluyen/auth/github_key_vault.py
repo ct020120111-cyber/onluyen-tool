@@ -28,6 +28,24 @@ DEFAULT_GITHUB_VAULT_PATH = "vault/keys.json"
 _GITHUB_API_BASE = "https://api.github.com"
 
 
+def _vault_proxy_url(config: Any) -> str:
+    env_url = str(os.environ.get("ONLUYEN_KEY_VAULT_PROXY_URL") or "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    if config is not None and hasattr(config, "get"):
+        return str(config.get("github_key_vault_proxy_url") or "").strip().rstrip("/")
+    return ""
+
+
+def _vault_admin_secret(config: Any) -> str:
+    env_sec = str(os.environ.get("ONLUYEN_KEY_VAULT_ADMIN_SECRET") or "").strip()
+    if env_sec:
+        return env_sec
+    if config is not None and hasattr(config, "get_secret"):
+        return str(config.get_secret("github_key_vault_admin_secret") or "").strip()
+    return ""
+
+
 def _clean_repo(raw: str) -> str:
     val = str(raw or "").strip().strip("/")
     if "/" not in val or len(val) > 120:
@@ -63,7 +81,21 @@ class GitHubKeyVault:
         self._last_pull_at: float = 0.0
 
     def is_configured(self) -> bool:
-        return bool(_vault_token(self.config))
+        return bool(_vault_proxy_url(self.config) or _vault_token(self.config))
+
+    def using_proxy(self) -> bool:
+        return bool(_vault_proxy_url(self.config))
+
+    def _proxy_headers(self, include_admin: bool = False) -> dict[str, str]:
+        hdrs = {
+            "Accept": "application/json",
+            "User-Agent": "OnLuyenStudio-KeyVault/3.0",
+        }
+        if include_admin:
+            sec = _vault_admin_secret(self.config)
+            if sec:
+                hdrs["X-Admin-Secret"] = sec
+        return hdrs
 
     def _headers(self, token: str) -> dict[str, str]:
         return {
@@ -122,6 +154,25 @@ class GitHubKeyVault:
         lic = rec["license"]
         if not (lic.get("key") or lic.get("deleted_key") or lic.get("deleted_by_admin")):
             return False, "no_key"
+        proxy_url = _vault_proxy_url(self.config)
+        if proxy_url:
+            if not _vault_admin_secret(self.config):
+                return False, "proxy_admin_secret_missing"
+            try:
+                resp = http_request(
+                    f"{proxy_url}/vault/push",
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=True),
+                    json_body={"records": {uk: rec}},
+                    timeout=10.0,
+                    retries=1,
+                )
+                if 200 <= int(resp.status) < 300:
+                    return True, "proxy_pushed"
+                return False, f"proxy_push_http_{resp.status}"
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                log_event("KEY_VAULT", f"Proxy vault push error: {exc}", paths=self.config.paths)
+                return False, "proxy_push_failed"
         with self._lock:
             for _attempt in range(2):
                 try:
@@ -162,13 +213,56 @@ class GitHubKeyVault:
             if min_interval_sec > 0 and (now - self._last_pull_at) < min_interval_sec:
                 return True, 0, "Vừa đồng bộ GitHub gần đây."
             self._last_pull_at = now
-        try:
-            remote_data, sha = self._fetch_file()
-        except (NetError, OSError, ValueError, RuntimeError) as exc:
-            return False, 0, f"Lỗi đọc kho key GitHub: {type(exc).__name__}"
-
-        records = [r for r in (remote_data.get("records") or {}).values() if isinstance(r, dict)]
+        proxy_url = _vault_proxy_url(self.config)
         target_uk = str(target_username_key or "").strip().casefold()
+        if proxy_url:
+            try:
+                if target_uk and not push_all_local:
+                    t_email = ""
+                    with auth_service._lock:
+                        tu = (auth_service.load_auth().get("users") or {}).get(target_uk) or {}
+                        t_email = str(tu.get("email") or "").strip().lower()
+                    resp = http_request(
+                        f"{proxy_url}/vault/pull-user",
+                        method="POST",
+                        headers=self._proxy_headers(include_admin=False),
+                        json_body={"username_key": target_uk, "email": t_email},
+                        timeout=8.0,
+                        retries=1,
+                    )
+                    if not 200 <= int(resp.status) < 300:
+                        return False, 0, f"Lỗi đọc Proxy kho key (HTTP {resp.status})."
+                    payload = json.loads(resp.body.decode("utf-8"))
+                    rec = payload.get("record")
+                    records = [rec] if isinstance(rec, dict) else []
+                    remote_by_u = {rec["u"]: rec} if isinstance(rec, dict) and rec.get("u") else {}
+                else:
+                    if not _vault_admin_secret(self.config):
+                        return False, 0, "Chưa cấu hình VAULT_ADMIN_SECRET để đồng bộ toàn bộ qua Proxy."
+                    resp = http_request(
+                        f"{proxy_url}/vault/pull-all",
+                        method="POST",
+                        headers=self._proxy_headers(include_admin=True),
+                        json_body={},
+                        timeout=10.0,
+                        retries=1,
+                    )
+                    if not 200 <= int(resp.status) < 300:
+                        return False, 0, f"Lỗi đọc toàn bộ Proxy kho key (HTTP {resp.status})."
+                    payload = json.loads(resp.body.decode("utf-8"))
+                    remote_by_u = payload.get("records") if isinstance(payload.get("records"), dict) else {}
+                    records = [r for r in remote_by_u.values() if isinstance(r, dict)]
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                return False, 0, f"Lỗi kết nối Proxy kho key: {type(exc).__name__}"
+            remote_data = {"v": 1, "records": remote_by_u}
+            sha = ""
+        else:
+            try:
+                remote_data, sha = self._fetch_file()
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                return False, 0, f"Lỗi đọc kho key GitHub: {type(exc).__name__}"
+            records = [r for r in (remote_data.get("records") or {}).values() if isinstance(r, dict)]
+
         applied = 0
         notes: list[str] = []
         to_push: dict[str, dict[str, Any]] = {}
@@ -202,17 +296,34 @@ class GitHubKeyVault:
 
         pushed = 0
         if to_push:
-            with self._lock:
+            if proxy_url and _vault_admin_secret(self.config):
                 try:
-                    merged_recs = dict(remote_data.get("records") or {})
-                    merged_recs.update(to_push)
-                    remote_data["records"] = merged_recs
-                    remote_data["updated_at"] = time.time()
-                    if self._put_file(remote_data, sha, f"sync: upsert {len(to_push)} license record(s)"):
+                    resp = http_request(
+                        f"{proxy_url}/vault/push",
+                        method="POST",
+                        headers=self._proxy_headers(include_admin=True),
+                        json_body={"records": to_push},
+                        timeout=12.0,
+                        retries=1,
+                    )
+                    if 200 <= int(resp.status) < 300:
                         pushed = len(to_push)
                 except (NetError, OSError, ValueError, RuntimeError):
                     pass
-        return True, applied, f"Đã đồng bộ kho key GitHub riêng tư (cập nhật {applied}, đẩy lên {pushed})."
+                return True, applied, f"Đã đồng bộ kho key qua Proxy (cập nhật {applied}, đẩy lên {pushed})."
+            if not proxy_url:
+                with self._lock:
+                    try:
+                        merged_recs = dict(remote_data.get("records") or {})
+                        merged_recs.update(to_push)
+                        remote_data["records"] = merged_recs
+                        remote_data["updated_at"] = time.time()
+                        if self._put_file(remote_data, sha, f"sync: upsert {len(to_push)} license record(s)"):
+                            pushed = len(to_push)
+                    except (NetError, OSError, ValueError, RuntimeError):
+                        pass
+        lbl = "Proxy" if proxy_url else "GitHub riêng tư"
+        return True, applied, f"Đã đồng bộ kho key {lbl} (cập nhật {applied}, đẩy lên {pushed})."
 
 
 class MultiKeyVault:

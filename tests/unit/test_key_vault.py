@@ -267,3 +267,45 @@ def test_delete_empty_accounts_allows_finished_empty_slots_and_updates_count(tmp
     assert cfg.get("account_count") == 1
     assert [a.number for a in mgr.list_accounts()] == [a2.number]
 
+
+def test_github_key_vault_proxy_mode(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import onluyen.auth.github_key_vault as gkv_mod
+
+    monkeypatch.setenv("ONLUYEN_KEY_VAULT_PROXY_URL", "https://proxy.example.workers.dev")
+    monkeypatch.setenv("ONLUYEN_KEY_VAULT_ADMIN_SECRET", "adm_secret_123")
+    monkeypatch.delenv("ONLUYEN_KEY_VAULT_GITHUB_TOKEN", raising=False)
+    calls: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    remote_store: dict[str, Any] = {}
+
+    def fake_http(url: str, method: str = "GET", headers=None, json_body=None, timeout=8.0, retries=1):
+        calls.append((url, dict(headers or {}), dict(json_body or {})))
+        if url.endswith("/vault/push"):
+            assert (headers or {}).get("X-Admin-Secret") == "adm_secret_123"
+            remote_store.update(json_body["records"])
+            return SimpleNamespace(status=200, body=b'{"ok":true}')
+        if url.endswith("/vault/pull-user"):
+            assert "X-Admin-Secret" not in (headers or {})
+            uk = json_body["username_key"]
+            return SimpleNamespace(status=200, body=json.dumps({"ok": True, "record": remote_store.get(uk)}).encode("utf-8"))
+        return SimpleNamespace(status=404, body=b"{}")
+
+    monkeypatch.setattr(gkv_mod, "http_request", fake_http)
+    paths = build_paths(root=tmp_path / "proxy")
+    cfg = ConfigStore(paths=paths)
+    auth = AuthService(config=cfg, paths=paths)
+    gv = gkv_mod.GitHubKeyVault(cfg)
+    assert gv.is_configured() and gv.using_proxy()
+
+    ok_p, msg_p = gv.push_user_license(
+        {"username": "pxuser", "email": "px@gmail.com", "license": {"key": "KEY-PX", "key_type": "issued", "expires_at": time.time() + 3600, "updated_at": time.time()}},
+        "pxuser",
+    )
+    assert ok_p and msg_p == "proxy_pushed"
+
+    auth.register_user("pxuser", "Secret!123", email="px@gmail.com", client_device_id="DEV-X")
+    ok_s, applied, _ = gv.sync_into_auth_service(auth, target_username_key="pxuser")
+    assert ok_s and applied == 1
+    assert auth.load_auth()["users"]["pxuser"]["license"]["key"] == "KEY-PX"
+
+
