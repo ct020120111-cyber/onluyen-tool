@@ -130,6 +130,7 @@ def build_tool_account_payload(auth_service: Any, uname_key: str, event: str = "
         "delete_key": "🗑️ Đã xóa key", "reset": "🔑 Đổi mật khẩu", "update": "ℹ️ Cập nhật tài khoản",
     }
     uname_disp = str(user.get("username") or uname_key)
+    uk_canon = uname_disp.strip().casefold() or str(uname_key).strip().casefold()
     fields: list[dict[str, Any]] = [{"name": "👤 Tên đăng nhập", "value": f"`{uname_disp}`", "inline": True}]
     if user.get("email"):
         fields.append({"name": "📧 Email Google", "value": f"`{str(user['email'])[:100]}`", "inline": True})
@@ -148,16 +149,16 @@ def build_tool_account_payload(auth_service: Any, uname_key: str, event: str = "
         {"name": "🕒 Dùng key / Hết hạn", "value": f"{lic.get('activated_at_str') or '—'} → {exp_text}"[:200], "inline": False},
     ])
     buttons = [
-        {"type": 2, "style": 2, "label": "Xác minh key", "custom_id": f"uverify:{uname_key}", "emoji": {"name": "🔐"}},
-        {"type": 2, "style": 4, "label": "Thu hồi key", "custom_id": f"urevoke:{uname_key}", "emoji": {"name": "⛔"}},
-        {"type": 2, "style": 4, "label": "Xóa key (Admin)", "custom_id": f"udelkey:{uname_key}", "emoji": {"name": "🗑️"}},
-        {"type": 2, "style": 1, "label": "Khóa tài khoản", "custom_id": f"ulock:{uname_key}", "emoji": {"name": "🔒"}},
-        {"type": 2, "style": 3, "label": "Mở khóa", "custom_id": f"uunlock:{uname_key}", "emoji": {"name": "🔓"}},
+        {"type": 2, "style": 2, "label": "Xác minh key", "custom_id": f"uverify:{uk_canon}", "emoji": {"name": "🔐"}},
+        {"type": 2, "style": 4, "label": "Thu hồi key", "custom_id": f"urevoke:{uk_canon}", "emoji": {"name": "⛔"}},
+        {"type": 2, "style": 4, "label": "Xóa key (Admin)", "custom_id": f"udelkey:{uk_canon}", "emoji": {"name": "🗑️"}},
+        {"type": 2, "style": 1, "label": "Khóa tài khoản", "custom_id": f"ulock:{uk_canon}", "emoji": {"name": "🔒"}},
+        {"type": 2, "style": 3, "label": "Mở khóa", "custom_id": f"uunlock:{uk_canon}", "emoji": {"name": "🔓"}},
     ]
     grant_row = [
         {
             "type": 3,
-            "custom_id": f"ugrant:{uname_key}",
+            "custom_id": f"ugrant:{uk_canon}",
             "placeholder": "Cấp key cho tài khoản đăng nhập này…",
             "min_values": 1,
             "max_values": 1,
@@ -232,18 +233,22 @@ class DiscordActionExecutor:
         payload = build_tool_account_payload(self.auth_service, uname_key, event=event, password=password)
         if not payload:
             return False
+        snap = self.auth_service.user_snapshot(uname_key)
+        uk_canon = str((snap or {}).get("user", {}).get("username") or uname_key).strip().casefold()
+        email_val = str((snap or {}).get("user", {}).get("email") or "").strip()
+        match_terms = tuple(t for t in (f"`{uk_canon}`", f"— {uk_canon}", f"`{email_val}`" if email_val else "") if t)
         cat = "key" if key_ch else "dangnhap"
         ok, _, new_id = self.messenger.upsert_category_message(
             cat,
-            f"uacct:{str(uname_key).lower()}",
+            f"uacct:{uk_canon}",
             payload,
-            match_terms=(f"`{uname_key}`", f"— {uname_key}"),
+            match_terms=match_terms,
             category_markers=("tài khoản đăng nhập",),
             dedupe=True,
         )
         if ok and new_id:
             st = self.state_store.load()
-            st.setdefault("user_messages", {})[uname_key] = new_id
+            st.setdefault("user_messages", {})[uk_canon] = new_id
             self.state_store.save(st)
         return ok
 

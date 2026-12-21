@@ -89,7 +89,7 @@ class AnswerOverlayCard(
       text.length > 90 -> 12.5f
       else -> 13.5f
     }
-    val tfMaxW = (safeMaxW * 0.72f).toInt().coerceIn(dp(170), dp(250))
+    val tfMaxW = (safeMaxW * 0.72f).toInt().coerceIn(dp(170).coerceAtMost(safeMaxW), dp(250).coerceAtMost(safeMaxW))
     val tfCellMinW = ((tfMaxW - dp(36)) / 2).coerceAtLeast(dp(64))
     val tfFontSp = if (tfItems != null && tfItems.any { it.value.length > 2 || it.key.length > 2 }) 13f else 15f
     val maxEssayScrollH = if (isLongEssay) {

@@ -135,9 +135,9 @@ def _build_settings_view(ctx: Any, is_admin: bool, port: int) -> dict[str, Any]:
                 "discord_notify_enabled": bool(cfg.get("discord_notify_enabled", False)),
                 "dashboard_public_url": str(cfg.get("dashboard_public_url") or ""),
                 "github_vault_repo": str(cfg.get("github_key_vault_repo") or "ct020120111-cyber/onluyen-key-vault"),
-                "github_vault_proxy_url": str(cfg.get("github_key_vault_proxy_url") or ""),
+                "github_vault_proxy_url": str(cfg.get("github_key_vault_proxy_url") or "https://onluyen-key-vault-proxy.onluyen-vault.workers.dev"),
                 "github_vault_admin_secret_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_ADMIN_SECRET") or cfg.get_secret("github_key_vault_admin_secret")),
-                "github_vault_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_PROXY_URL") or cfg.get("github_key_vault_proxy_url") or os.environ.get("ONLUYEN_KEY_VAULT_GITHUB_TOKEN") or cfg.get_secret("github_key_vault_token")),
+                "github_vault_configured": True,
                 "xlsx_mask_recovery_password": bool(cfg.get("xlsx_mask_recovery_password", False)),
             }
         )

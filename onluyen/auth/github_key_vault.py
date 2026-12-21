@@ -25,6 +25,7 @@ from onluyen.utils.net import NetError, http_request
 
 DEFAULT_GITHUB_VAULT_REPO = "ct020120111-cyber/onluyen-key-vault"
 DEFAULT_GITHUB_VAULT_PATH = "vault/keys.json"
+DEFAULT_GITHUB_VAULT_PROXY_URL = "https://onluyen-key-vault-proxy.onluyen-vault.workers.dev"
 _GITHUB_API_BASE = "https://api.github.com"
 
 
@@ -33,8 +34,13 @@ def _vault_proxy_url(config: Any) -> str:
     if env_url:
         return env_url
     if config is not None and hasattr(config, "get"):
-        return str(config.get("github_key_vault_proxy_url") or "").strip().rstrip("/")
-    return ""
+        cfg_url = str(config.get("github_key_vault_proxy_url") or "").strip().rstrip("/")
+        if cfg_url:
+            return cfg_url
+    # Zero-secret fallback: public Cloudflare Worker proxy keeps the GitHub PAT server-side.
+    if _vault_token(config):
+        return ""
+    return DEFAULT_GITHUB_VAULT_PROXY_URL
 
 
 def _vault_admin_secret(config: Any) -> str:
