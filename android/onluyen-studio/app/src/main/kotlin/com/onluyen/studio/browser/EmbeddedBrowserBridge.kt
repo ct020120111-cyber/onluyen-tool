@@ -19,6 +19,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.onluyen.studio.x11.TermuxX11Manager
+import com.onluyen.studio.x11.X11FrameMirror
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -52,6 +54,7 @@ object EmbeddedBrowserBridge {
   @Volatile private var serverPort: Int = 0
   @Volatile private var authToken: String = ""
   @Volatile private var running: Boolean = false
+  @Volatile private var activeMirrorTabId: String = ""
   @Volatile private var overlayListener: ((WebView?, String) -> Unit)? = null
   private var acceptExecutor = Executors.newCachedThreadPool()
 
@@ -101,12 +104,65 @@ object EmbeddedBrowserBridge {
         acceptExecutor.execute { handleClient(sock) }
       }
     }
+    ensureX11MirrorStarted()
     return getBaseUrl() to authToken
+  }
+
+  private fun ensureX11MirrorStarted() {
+    val ctx = appContext ?: return
+    val sockFile = TermuxX11Manager.getX11SocketFile(ctx)
+    X11FrameMirror.start(
+      socketFile = sockFile,
+      frameProvider = { captureActiveMirrorBitmap() },
+      onTap = { x, y ->
+        val tid = activeMirrorTabId
+        if (tid.isNotBlank()) {
+          dispatchClick(tid, x, y)
+        }
+      },
+    )
+  }
+
+  private fun targetViewSize(ctx: Context): Pair<Int, Int> {
+    return DEFAULT_VIEW_W to DEFAULT_VIEW_H
+  }
+
+  private fun desktopInitialScalePercent(ctx: Context): Int {
+    val density = ctx.resources.displayMetrics.density.coerceAtLeast(1f)
+    return (100f / density).toInt().coerceIn(20, 100)
+  }
+
+  private fun captureActiveMirrorBitmap(): Bitmap? {
+    val tid = activeMirrorTabId.ifBlank { tabs.keys().toList().firstOrNull().orEmpty() }
+    if (tid.isBlank()) return null
+    val holder = tabs[tid] ?: return null
+    val out = CompletableFuture<Bitmap?>()
+    mainHandler.post {
+      try {
+        val wv = holder.webView
+        val (fw, fh) = targetViewSize(wv.context)
+        val w = if (wv.width > 0) wv.width else fw
+        val h = if (wv.height > 0) wv.height else fh
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        wv.draw(canvas)
+        out.complete(bmp)
+      } catch (_: Throwable) {
+        out.complete(null)
+      }
+    }
+    return try {
+      out.get(2500L, TimeUnit.MILLISECONDS)
+    } catch (_: Throwable) {
+      null
+    }
   }
 
   @Synchronized
   fun stop() {
     running = false
+    activeMirrorTabId = ""
+    X11FrameMirror.stop()
     try { serverSocket?.close() } catch (_: Throwable) {}
     serverSocket = null
     serverPort = 0
@@ -142,13 +198,16 @@ object EmbeddedBrowserBridge {
       return existing
     }
     val ctx = appContext ?: throw IllegalStateException("EmbeddedBrowserBridge not initialized")
-    var created: TabHolder? = null
+    var holderRef: TabHolder? = null
     runOnMainSync {
       val wv = WebView(ctx)
+      // Use software layer so off-screen draw(canvas) reliably paints every frame to Termux:X11
+      wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+      val desktopScale = desktopInitialScalePercent(ctx)
+      wv.setInitialScale(desktopScale)
       wv.settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
-        databaseEnabled = true
         allowFileAccess = true
         allowContentAccess = true
         javaScriptCanOpenWindowsAutomatically = true
@@ -157,6 +216,10 @@ object EmbeddedBrowserBridge {
         cacheMode = WebSettings.LOAD_DEFAULT
         useWideViewPort = true
         loadWithOverviewMode = true
+        setSupportZoom(true)
+        builtInZoomControls = false
+        displayZoomControls = false
+        textZoom = 100
         // Use clean Chrome UA so OnLuyen & Web AI render full interactive web apps cleanly
         userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
       }
@@ -182,6 +245,20 @@ object EmbeddedBrowserBridge {
         override fun onPageFinished(view: WebView?, url: String?) {
           holder.currentUrl = url ?: holder.currentUrl
           holder.currentTitle = view?.title ?: holder.currentTitle
+          val scaleCss = (1f / ctx.resources.displayMetrics.density.coerceAtLeast(1f))
+          val scaleStr = String.format(java.util.Locale.US, "%.4f", scaleCss)
+          view?.evaluateJavascript(
+            """
+            (function(){
+              try {
+                var m = document.querySelector('meta[name="viewport"]');
+                if (!m) { m = document.createElement('meta'); m.name = 'viewport'; document.head && document.head.appendChild(m); }
+                if (m) m.setAttribute('content', 'width=$DEFAULT_VIEW_W, initial-scale=$scaleStr, minimum-scale=0.1, maximum-scale=3.0');
+              } catch (_) {}
+            })();
+            """.trimIndent(),
+            null,
+          )
         }
       }
       wv.webChromeClient = object : WebChromeClient() {
@@ -189,21 +266,33 @@ object EmbeddedBrowserBridge {
           holder.currentTitle = title ?: holder.currentTitle
         }
       }
-      val wSpec = View.MeasureSpec.makeMeasureSpec(DEFAULT_VIEW_W, View.MeasureSpec.EXACTLY)
-      val hSpec = View.MeasureSpec.makeMeasureSpec(DEFAULT_VIEW_H, View.MeasureSpec.EXACTLY)
+      val (vw, vh) = targetViewSize(ctx)
+      val wSpec = View.MeasureSpec.makeMeasureSpec(vw, View.MeasureSpec.EXACTLY)
+      val hSpec = View.MeasureSpec.makeMeasureSpec(vh, View.MeasureSpec.EXACTLY)
       wv.measure(wSpec, hSpec)
-      wv.layout(0, 0, DEFAULT_VIEW_W, DEFAULT_VIEW_H)
+      wv.layout(0, 0, vw, vh)
       if (initialUrl.isNotBlank()) {
         wv.loadUrl(initialUrl)
       }
       tabs[tabId] = holder
-      created = holder
+      holderRef = holder
     }
-    return created!!
+    val finalHolder = holderRef!!
+    if (!tabId.startsWith("webai_")) {
+      activeMirrorTabId = tabId
+      ensureX11MirrorStarted()
+    } else if (activeMirrorTabId.isBlank()) {
+      activeMirrorTabId = tabId
+      ensureX11MirrorStarted()
+    }
+    return finalHolder
   }
 
   private fun closeTab(tabId: String) {
     val holder = tabs.remove(tabId) ?: return
+    if (activeMirrorTabId == tabId) {
+      activeMirrorTabId = tabs.keys().toList().firstOrNull().orEmpty()
+    }
     mainHandler.post {
       try {
         overlayListener?.invoke(null, "")
@@ -378,8 +467,14 @@ object EmbeddedBrowserBridge {
   }
 
   private fun dispatch(method: String, path: String, body: JSONObject): Pair<Int, JSONObject> {
-    if (method == "GET" && path == "/health") {
-      return 200 to JSONObject().put("ok", true).put("tabs", tabs.size).put("sdk", Build.VERSION.SDK_INT)
+      if (method == "GET" && path == "/health") {
+      return 200 to JSONObject()
+        .put("ok", true)
+        .put("tabs", tabs.size)
+        .put("sdk", Build.VERSION.SDK_INT)
+        .put("x11_mirror_connected", X11FrameMirror.isConnected())
+        .put("x11_frames_sent", X11FrameMirror.getFramesSent())
+        .put("x11_error", X11FrameMirror.getLastError())
     }
     if (method == "GET" && path == "/tabs") {
       val arr = JSONArray()
@@ -393,7 +488,19 @@ object EmbeddedBrowserBridge {
       "/open" -> {
         val url = body.optString("url")
         val h = getOrCreateTab(tabId, url)
-        200 to JSONObject().put("ok", true).put("tab_id", h.id).put("url", h.currentUrl)
+        val ctx = appContext
+        if (ctx != null && !tabId.startsWith("webai_") && TermuxX11Manager.isX11Installed(ctx)) {
+          ensureX11MirrorStarted()
+          if (!TermuxX11Manager.isDirectX11Alive(ctx)) {
+            TermuxX11Manager.startDirectX11Server(ctx, waitMs = 3500L)
+          }
+          TermuxX11Manager.launchTermuxX11(ctx)
+        }
+        200 to JSONObject()
+          .put("ok", true)
+          .put("tab_id", h.id)
+          .put("url", h.currentUrl)
+          .put("x11_mirror", X11FrameMirror.isConnected())
       }
       "/navigate" -> {
         val url = body.optString("url")
@@ -424,8 +531,15 @@ object EmbeddedBrowserBridge {
       "/front" -> {
         val h = tabs[tabId]
         if (h != null) {
+          activeMirrorTabId = tabId
+          ensureX11MirrorStarted()
+          appContext?.let { ctx ->
+            if (TermuxX11Manager.isX11Installed(ctx)) {
+              TermuxX11Manager.launchTermuxX11(ctx)
+            }
+          }
           mainHandler.post { overlayListener?.invoke(h.webView, h.currentTitle.ifBlank { h.currentUrl.ifBlank { tabId } }) }
-          200 to JSONObject().put("ok", true)
+          200 to JSONObject().put("ok", true).put("x11_mirror", X11FrameMirror.isConnected())
         } else {
           404 to JSONObject().put("ok", false).put("error", "Tab not found")
         }

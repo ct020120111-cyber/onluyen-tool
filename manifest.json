@@ -5,8 +5,8 @@
   "rollout_percent": 100,
   "paused": false,
   "bundle_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/onluyen-v3.0.0.zip",
-  "bundle_sha256": "f9da10ac5bf5f1263015bee233e4fe6bebc68356d5d404951718cdf3aef042c1",
-  "bundle_size": 1124412,
+  "bundle_sha256": "7d2d46151e7bffe044402a604732286dce11697674548cc3629c259d790cab98",
+  "bundle_size": 1124458,
   "apk_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-v3.0.0.apk",
   "widget_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-Widget-1.1.0.zip",
   "widget_sha256": "fda653121851dded0ef2a7b833e72037a542a4b2fd4f152b78c7ab3d3d5658a9",
@@ -212,6 +212,6 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "96b9441df28e42614a5af1e13b4baa18861752f19da4f87ea2bfb24e9ca54058",
-  "apk_version_code": 11
+  "apk_sha256": "da5107262631756f9f42c2377ec6a9f49c3a61e658148e00310810c5f93e7e7c",
+  "apk_version_code": 12
 }
