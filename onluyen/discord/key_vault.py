@@ -61,6 +61,8 @@ def _build_vault_record(user: dict[str, Any], uname_key: str) -> dict[str, Any]:
     compact_lic = {
         "key": str(lic.get("key") or lic.get("deleted_key") or ""),
         "key_type": str(lic.get("key_type") or ""),
+        "pending_activation": bool(lic.get("pending_activation")),
+        "duration_seconds": int(lic.get("duration_seconds") or 0),
         "permanent": bool(lic.get("permanent")),
         "activated_at": float(lic.get("activated_at") or 0),
         "activated_at_str": str(lic.get("activated_at_str") or ""),

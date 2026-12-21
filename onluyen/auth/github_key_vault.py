@@ -1,0 +1,281 @@
+"""Private GitHub Key Vault + MultiKeyVault fan-out (Discord #kho-key + private GitHub repo).
+
+Security invariant: NEVER hardcode or commit a GitHub token in source code or APKs.
+The token is read at runtime only from ``ONLUYEN_KEY_VAULT_GITHUB_TOKEN`` or ``secrets.json``
+(``github_key_vault_token``), scoped ideally as a fine-grained PAT with Contents read/write
+strictly on ``ct020120111-cyber/onluyen-key-vault``.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import threading
+import time
+from typing import Any
+
+from onluyen.discord.key_vault import (
+    _build_vault_record,
+    _license_snapshot_timestamp,
+    apply_vault_record_to_auth_dict,
+)
+from onluyen.utils.logging_setup import log_event
+from onluyen.utils.net import NetError, http_request
+
+DEFAULT_GITHUB_VAULT_REPO = "ct020120111-cyber/onluyen-key-vault"
+DEFAULT_GITHUB_VAULT_PATH = "vault/keys.json"
+_GITHUB_API_BASE = "https://api.github.com"
+
+
+def _clean_repo(raw: str) -> str:
+    val = str(raw or "").strip().strip("/")
+    if "/" not in val or len(val) > 120:
+        return DEFAULT_GITHUB_VAULT_REPO
+    return val
+
+
+def _vault_token(config: Any) -> str:
+    env_tok = str(os.environ.get("ONLUYEN_KEY_VAULT_GITHUB_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    if config is not None and hasattr(config, "get_secret"):
+        return str(config.get_secret("github_key_vault_token") or "").strip()
+    return ""
+
+
+def _vault_repo(config: Any) -> str:
+    env_repo = str(os.environ.get("ONLUYEN_KEY_VAULT_REPO") or "").strip()
+    if env_repo:
+        return _clean_repo(env_repo)
+    if config is not None and hasattr(config, "get"):
+        return _clean_repo(str(config.get("github_key_vault_repo") or DEFAULT_GITHUB_VAULT_REPO))
+    return DEFAULT_GITHUB_VAULT_REPO
+
+
+class GitHubKeyVault:
+    """Private GitHub repository key-vault backend using GitHub Contents REST API."""
+
+    def __init__(self, config: Any, file_path: str = DEFAULT_GITHUB_VAULT_PATH) -> None:
+        self.config = config
+        self.file_path = file_path.strip("/")
+        self._lock = threading.RLock()
+        self._last_pull_at: float = 0.0
+
+    def is_configured(self) -> bool:
+        return bool(_vault_token(self.config))
+
+    def _headers(self, token: str) -> dict[str, str]:
+        return {
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "OnLuyenStudio-KeyVault/3.0",
+        }
+
+    def _fetch_file(self, timeout: float = 8.0) -> tuple[dict[str, Any], str]:
+        tok = _vault_token(self.config)
+        if not tok:
+            return {"v": 1, "updated_at": 0, "records": {}}, ""
+        repo = _vault_repo(self.config)
+        url = f"{_GITHUB_API_BASE}/repos/{repo}/contents/{self.file_path}"
+        resp = http_request(url, method="GET", headers=self._headers(tok), timeout=timeout, retries=1)
+        if int(resp.status) == 404:
+            return {"v": 1, "updated_at": 0, "records": {}}, ""
+        if not 200 <= int(resp.status) < 300:
+            raise RuntimeError(f"GitHub Vault HTTP {resp.status}")
+        meta = json.loads(resp.body.decode("utf-8"))
+        sha = str(meta.get("sha") or "")
+        raw_b64 = str(meta.get("content") or "").replace("\n", "")
+        if not raw_b64:
+            return {"v": 1, "updated_at": 0, "records": {}}, sha
+        decoded = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
+        if not isinstance(decoded, dict):
+            return {"v": 1, "updated_at": 0, "records": {}}, sha
+        decoded.setdefault("v", 1)
+        decoded.setdefault("records", {})
+        return decoded, sha
+
+    def _put_file(self, payload: dict[str, Any], sha: str, message: str, timeout: float = 10.0) -> bool:
+        tok = _vault_token(self.config)
+        if not tok:
+            return False
+        repo = _vault_repo(self.config)
+        url = f"{_GITHUB_API_BASE}/repos/{repo}/contents/{self.file_path}"
+        blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        body: dict[str, Any] = {
+            "message": message[:120],
+            "content": base64.b64encode(blob).decode("ascii"),
+        }
+        if sha:
+            body["sha"] = sha
+        resp = http_request(url, method="PUT", headers=self._headers(tok), json_body=body, timeout=timeout, retries=1)
+        return 200 <= int(resp.status) < 300
+
+    def push_user_license(self, user: dict[str, Any], uname_key: str) -> tuple[bool, str]:
+        if not self.is_configured():
+            return False, "github_vault_unconfigured"
+        uk = str(uname_key or user.get("username") or "").strip().casefold()
+        if not uk or uk == "admin" or user.get("role") == "admin":
+            return False, "skip_admin"
+        rec = _build_vault_record(user, uk)
+        lic = rec["license"]
+        if not (lic.get("key") or lic.get("deleted_key") or lic.get("deleted_by_admin")):
+            return False, "no_key"
+        with self._lock:
+            for _attempt in range(2):
+                try:
+                    data, sha = self._fetch_file()
+                    recs = data.setdefault("records", {})
+                    prev = recs.get(uk) if isinstance(recs.get(uk), dict) else {}
+                    if _license_snapshot_timestamp(rec["license"]) >= _license_snapshot_timestamp(prev.get("license")):
+                        recs[uk] = rec
+                        data["updated_at"] = time.time()
+                        ok = self._put_file(data, sha, f"sync: update key for {uk}")
+                        if ok:
+                            return True, "github_pushed"
+                except (NetError, OSError, ValueError, RuntimeError) as exc:
+                    log_event("KEY_VAULT", f"GitHub vault push retry error: {exc}", paths=self.config.paths)
+        return False, "github_push_failed"
+
+    def push_user_license_async(self, user: dict[str, Any], uname_key: str) -> None:
+        if not self.is_configured():
+            return
+        user_copy = json.loads(json.dumps(user, ensure_ascii=False))
+        threading.Thread(
+            target=lambda: self.push_user_license(user_copy, uname_key),
+            name=f"gh-vault-push-{uname_key[:16]}",
+            daemon=True,
+        ).start()
+
+    def sync_into_auth_service(
+        self,
+        auth_service: Any,
+        target_username_key: str = "",
+        push_all_local: bool = False,
+        min_interval_sec: float = 0.0,
+    ) -> tuple[bool, int, str]:
+        if not self.is_configured():
+            return False, 0, "Chưa cấu hình token kho key GitHub riêng tư."
+        now = time.time()
+        with self._lock:
+            if min_interval_sec > 0 and (now - self._last_pull_at) < min_interval_sec:
+                return True, 0, "Vừa đồng bộ GitHub gần đây."
+            self._last_pull_at = now
+        try:
+            remote_data, sha = self._fetch_file()
+        except (NetError, OSError, ValueError, RuntimeError) as exc:
+            return False, 0, f"Lỗi đọc kho key GitHub: {type(exc).__name__}"
+
+        records = [r for r in (remote_data.get("records") or {}).values() if isinstance(r, dict)]
+        target_uk = str(target_username_key or "").strip().casefold()
+        applied = 0
+        notes: list[str] = []
+        to_push: dict[str, dict[str, Any]] = {}
+        with auth_service._lock:
+            data = auth_service.load_auth()
+            for rec in records:
+                if target_uk and rec.get("u") != target_uk:
+                    tu = data.get("users", {}).get(target_uk) or {}
+                    t_email = str(tu.get("email") or "").strip().lower()
+                    if not (t_email and t_email == str(rec.get("email") or "").strip().lower()):
+                        continue
+                ch, note = apply_vault_record_to_auth_dict(data, rec)
+                if ch:
+                    applied += 1
+                    notes.append(note)
+            if applied:
+                auth_service.save_auth(data)
+                log_event("DATABASE", f"Synced {applied} license(s) from private GitHub vault: {', '.join(notes[:8])}", paths=auth_service.paths)
+
+            if push_all_local:
+                remote_by_u = remote_data.get("records") or {}
+                for uk, u in (data.get("users") or {}).items():
+                    if uk == "admin" or u.get("role") == "admin":
+                        continue
+                    lic = u.get("license") or {}
+                    if not (lic.get("key") or lic.get("deleted_key") or lic.get("deleted_by_admin")):
+                        continue
+                    rem = remote_by_u.get(uk) if isinstance(remote_by_u.get(uk), dict) else {}
+                    if not rem or _license_snapshot_timestamp(lic) > _license_snapshot_timestamp(rem.get("license")):
+                        to_push[uk] = _build_vault_record(u, uk)
+
+        pushed = 0
+        if to_push:
+            with self._lock:
+                try:
+                    merged_recs = dict(remote_data.get("records") or {})
+                    merged_recs.update(to_push)
+                    remote_data["records"] = merged_recs
+                    remote_data["updated_at"] = time.time()
+                    if self._put_file(remote_data, sha, f"sync: upsert {len(to_push)} license record(s)"):
+                        pushed = len(to_push)
+                except (NetError, OSError, ValueError, RuntimeError):
+                    pass
+        return True, applied, f"Đã đồng bộ kho key GitHub riêng tư (cập nhật {applied}, đẩy lên {pushed})."
+
+
+class MultiKeyVault:
+    """Fan-out coordinator pairing Discord `#kho-key` and the private GitHub Key Vault."""
+
+    def __init__(self, discord_vault: Any = None, github_vault: GitHubKeyVault | None = None) -> None:
+        self.discord_vault = discord_vault
+        self.github_vault = github_vault
+
+    def ensure_channel(self, force_create: bool = False) -> str:
+        if self.discord_vault is not None:
+            return str(self.discord_vault.ensure_channel(force_create=force_create) or "")
+        return ""
+
+    def push_user_license(self, user: dict[str, Any], uname_key: str) -> tuple[bool, str]:
+        results: list[str] = []
+        any_ok = False
+        if self.discord_vault is not None:
+            ok_d, msg_d = self.discord_vault.push_user_license(user, uname_key)
+            any_ok = any_ok or ok_d
+            results.append(f"discord={msg_d}")
+        if self.github_vault is not None and self.github_vault.is_configured():
+            ok_g, msg_g = self.github_vault.push_user_license(user, uname_key)
+            any_ok = any_ok or ok_g
+            results.append(f"github={msg_g}")
+        return any_ok, ", ".join(results) or "no_vault"
+
+    def push_user_license_async(self, user: dict[str, Any], uname_key: str) -> None:
+        if self.discord_vault is not None:
+            self.discord_vault.push_user_license_async(user, uname_key)
+        if self.github_vault is not None and self.github_vault.is_configured():
+            self.github_vault.push_user_license_async(user, uname_key)
+
+    def sync_into_auth_service(
+        self,
+        auth_service: Any,
+        target_username_key: str = "",
+        push_all_local: bool = False,
+        min_interval_sec: float = 0.0,
+    ) -> tuple[bool, int, str]:
+        total_applied = 0
+        any_ok = False
+        msgs: list[str] = []
+        if self.discord_vault is not None:
+            ok_d, n_d, m_d = self.discord_vault.sync_into_auth_service(
+                auth_service,
+                target_username_key=target_username_key,
+                push_all_local=push_all_local,
+                min_interval_sec=min_interval_sec,
+            )
+            any_ok = any_ok or ok_d
+            total_applied += n_d
+            if m_d:
+                msgs.append(m_d)
+        if self.github_vault is not None and self.github_vault.is_configured():
+            ok_g, n_g, m_g = self.github_vault.sync_into_auth_service(
+                auth_service,
+                target_username_key=target_username_key,
+                push_all_local=push_all_local,
+                min_interval_sec=min_interval_sec,
+            )
+            any_ok = any_ok or ok_g
+            total_applied += n_g
+            if m_g:
+                msgs.append(m_g)
+        return any_ok, total_applied, " | ".join(msgs) or "Chưa có kho key nào hoạt động."

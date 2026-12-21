@@ -172,3 +172,98 @@ def test_key_vault_parse_and_admin_deletion_precedence():
     changed, note = apply_vault_record_to_auth_dict(local, del_rec)
     assert changed is True and "vault_sync:bob" in note
     assert local["users"]["bob"]["license"]["deleted_by_admin"] is True
+
+
+def test_resolve_user_key_matches_google_fields():
+    from onluyen.auth.licenses import resolve_user_key
+
+    data = {
+        "users": {
+            "ct02012011": {
+                "username": "ct02012011",
+                "email": "ct02012011@gmail.com",
+                "google_sub": "10998877665544",
+                "google_name": "Nguyen Van A",
+            }
+        }
+    }
+    assert resolve_user_key(data, "ct02012011") == "ct02012011"
+    assert resolve_user_key(data, "ct02012011@gmail.com") == "ct02012011"
+    assert resolve_user_key(data, "CT02012011@GMAIL.COM") == "ct02012011"
+    assert resolve_user_key(data, "10998877665544") == "ct02012011"
+    assert resolve_user_key(data, "Nguyen Van A") == "ct02012011"
+    assert resolve_user_key(data, "nonexistent") == ""
+
+
+def test_github_key_vault_and_multi_vault_round_trip(tmp_path: Path, monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    import onluyen.auth.github_key_vault as gkv_mod
+
+    monkeypatch.setenv("ONLUYEN_KEY_VAULT_GITHUB_TOKEN", "ghp_test_token_only")
+    store: dict[str, Any] = {"sha": "sha1", "data": {"v": 1, "updated_at": 0, "records": {}}}
+
+    def fake_http(url: str, method: str = "GET", headers=None, json_body=None, timeout=8.0, retries=1):
+        assert "ct020120111-cyber/onluyen-key-vault" in url
+        if method == "GET":
+            raw = base64.b64encode(json.dumps(store["data"]).encode("utf-8")).decode("ascii")
+            body = json.dumps({"sha": store["sha"], "content": raw}).encode("utf-8")
+            return SimpleNamespace(status=200, body=body)
+        if method == "PUT":
+            decoded = json.loads(base64.b64decode(json_body["content"]).decode("utf-8"))
+            store["data"] = decoded
+            store["sha"] = "sha2"
+            return SimpleNamespace(status=200, body=b"{}")
+        return SimpleNamespace(status=404, body=b"{}")
+
+    monkeypatch.setattr(gkv_mod, "http_request", fake_http)
+
+    paths = build_paths(root=tmp_path / "ghv")
+    cfg = ConfigStore(paths=paths)
+    auth = AuthService(config=cfg, paths=paths)
+    gh_vault = gkv_mod.GitHubKeyVault(cfg)
+    monkeypatch.setattr(gh_vault, "push_user_license_async", lambda u, k: gh_vault.push_user_license(u, k))
+    multi = gkv_mod.MultiKeyVault(discord_vault=None, github_vault=gh_vault)
+    auth.set_key_vault(multi)
+
+    ok_r, _, reg = auth.register_user("guser", "Pass!1234", email="guser@gmail.com", client_device_id="DEV-1")
+    assert ok_r
+    ok_k, _, _ = auth.request_license_key(reg["token"], client_device_id="DEV-1")
+    assert ok_k
+    reqs = auth.load_auth()["key_requests"]
+    req_id = reqs[0]["id"]
+    ok_c, _, entry = auth.create_key_for_request(req_id, 24.0)
+    assert ok_c and entry["issued_key"]
+    assert "guser" in store["data"]["records"]
+    assert store["data"]["records"]["guser"]["license"]["key"] == entry["issued_key"]
+
+    # Pending key should auto-activate live on user session poll
+    sess = auth.get_session_info(reg["token"], client_device_id="DEV-1")
+    assert sess is not None
+    assert sess["license"]["active"] is True
+    assert sess["license"]["key"] == entry["issued_key"]
+
+
+def test_delete_empty_accounts_allows_finished_empty_slots_and_updates_count(tmp_path: Path):
+    from onluyen.core.account_worker import AccountRegistry
+
+    paths = build_paths(root=tmp_path / "del_empty")
+    cfg = ConfigStore(paths=paths)
+    cfg.update({"account_count": 0})
+    mgr = AccountRegistry(config=cfg)
+    assert mgr.list_accounts() == []
+    a1 = mgr.add_account()
+    a2 = mgr.add_account()
+    a1.state = "finished"
+    a1.username = "  "
+    a1.password = ""
+    a1.display_name = ""
+    a2.state = "stopped"
+    a2.username = "real@edu.vn"
+    a2.password = "pw"
+
+    deleted = mgr.delete_accounts(empty_only=True)
+    assert deleted == [a1.number]
+    assert cfg.get("account_count") == 1
+    assert [a.number for a in mgr.list_accounts()] == [a2.number]
+

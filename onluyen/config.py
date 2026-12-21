@@ -186,7 +186,7 @@ def upgrade_config_dict(raw: dict[str, Any]) -> dict[str, Any]:
 
     merged["default_hold_seconds"] = _clamp_int(merged.get("default_hold_seconds"), 60, 0, 86400)
     merged["question_pause_seconds"] = _clamp_float(merged.get("question_pause_seconds"), 3.0, 0.0, 120.0)
-    merged["account_count"] = _clamp_int(merged.get("account_count"), 3, 1, 100)
+    merged["account_count"] = _clamp_int(merged.get("account_count"), 3, 0, 100)
     merged["dynamic_rotate_seconds"] = _clamp_int(merged.get("dynamic_rotate_seconds"), 300, 15, 86400)
     merged["dynamic_grant_seconds"] = _clamp_int(merged.get("dynamic_grant_seconds"), 86400, 60, 31536000)
     merged["vip_grant_seconds"] = _clamp_int(merged.get("vip_grant_seconds"), 0, 0, 315360000)
@@ -226,7 +226,7 @@ class ConfigStore:
         self.reload()
 
     def _register_known_secrets(self) -> None:
-        for key in ("discord_bot_token", "lan_access_pin", "dynamic_key_secret", "key_sign_secret"):
+        for key in ("discord_bot_token", "lan_access_pin", "dynamic_key_secret", "key_sign_secret", "github_key_vault_token"):
             val = self.get_secret(key)
             if isinstance(val, str) and len(val) >= 4:
                 register_secret(val)

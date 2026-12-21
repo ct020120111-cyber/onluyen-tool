@@ -73,15 +73,37 @@ class AnswerOverlayCard(
     val isTf = tfItems != null || questionType == "tf"
     val isWritten = !loading && !isError && (questionType == "fill" || questionType == "essay")
     val isEssay = !loading && !isError && !isTf && (questionType == "essay" || text.length > 40 || text.contains("\n"))
+    val isLongEssay = isEssay && (text.length > 180 || text.count { it == '\n' } >= 4)
     val isMultiOrLong = !isEssay && !isTf && (questionType == "fill" || (text.length > 5 && text != "..."))
     val shouldAutoCopy = autoCopy && !loading && !isError && text != "?" && (questionType == "essay" || questionType == "fill")
+
+    val dm = context.resources.displayMetrics
+    val screenW = dm.widthPixels
+    val screenH = dm.heightPixels
+    val safeMarginH = dp(16)
+    val safeMaxW = (screenW - safeMarginH * 2).coerceAtLeast(dp(180))
+    val essayFontSp = when {
+      text.length > 500 -> 9.5f
+      text.length > 320 -> 10.5f
+      text.length > 180 -> 11.5f
+      text.length > 90 -> 12.5f
+      else -> 13.5f
+    }
+    val tfMaxW = (safeMaxW * 0.72f).toInt().coerceIn(dp(170), dp(250))
+    val tfCellMinW = ((tfMaxW - dp(36)) / 2).coerceAtLeast(dp(64))
+    val tfFontSp = if (tfItems != null && tfItems.any { it.value.length > 2 || it.key.length > 2 }) 13f else 15f
+    val maxEssayScrollH = if (isLongEssay) {
+      (screenH / 4).coerceIn(dp(110), dp(220))
+    } else {
+      (screenH / 4).coerceIn(dp(90), dp(190))
+    }
 
     val container = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
       gravity = if (isEssay) Gravity.START else Gravity.CENTER_HORIZONTAL
       elevation = dp(12).toFloat()
-      val padH = dp(if (isEssay) 16 else if (isTf) 14 else if (isMultiOrLong) 16 else 18)
-      val padV = dp(if (isEssay) 13 else if (isTf) 11 else 12)
+      val padH = dp(if (isEssay) 12 else if (isTf) 10 else if (isMultiOrLong) 14 else 18)
+      val padV = dp(if (isEssay) 9 else if (isTf) 9 else 11)
       setPadding(padH, padV, padH, padV)
       background = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
@@ -142,11 +164,13 @@ class AnswerOverlayCard(
         val cell = TextView(context).apply {
           this.text = "${item.key}) ${item.value}"
           gravity = Gravity.CENTER
-          setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, tfFontSp)
+          maxLines = 2
           typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
           setTextColor(Color.parseColor(if (isTrue) "#6EE7B7" else "#FCA5A5"))
-          setPadding(dp(12), dp(7), dp(12), dp(7))
-          minWidth = dp(76)
+          setPadding(dp(8), dp(6), dp(8), dp(6))
+          minWidth = tfCellMinW
+          maxWidth = tfCellMinW + dp(12)
           background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(9).toFloat()
@@ -159,11 +183,16 @@ class AnswerOverlayCard(
           GridLayout.spec(idx % 2, 1f),
         ).apply {
           val m = dp(3)
+          width = 0
           setMargins(m, m, m, m)
         }
         grid.addView(cell, glp)
       }
-      container.addView(grid)
+      val gridLp = LinearLayout.LayoutParams(
+        tfMaxW - dp(20),
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+      )
+      container.addView(grid, gridLp)
     } else if (!(loading && questionLabel.isNotBlank())) {
       val mainText = TextView(context).apply {
         this.text = text
@@ -173,25 +202,45 @@ class AnswerOverlayCard(
         setTextSize(
           TypedValue.COMPLEX_UNIT_SP,
           when {
-            isEssay -> 14f
-            isMultiOrLong -> 19f
-            else -> 28f
+            isEssay -> essayFontSp
+            isMultiOrLong -> if (text.length > 22) 15f else 18f
+            else -> 26f
           },
         )
-        setLineSpacing(dp(2).toFloat(), 1.15f)
+        setLineSpacing(dp(1).toFloat(), if (isLongEssay) 1.08f else 1.12f)
       }
       if (isEssay) {
         val scroll = ScrollView(context).apply {
           isVerticalScrollBarEnabled = true
-          addView(mainText)
+          addView(
+            mainText,
+            android.widget.FrameLayout.LayoutParams(
+              android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+              android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+            ),
+          )
         }
         val slp = LinearLayout.LayoutParams(
           LinearLayout.LayoutParams.MATCH_PARENT,
-          LinearLayout.LayoutParams.WRAP_CONTENT,
+          if (isLongEssay) maxEssayScrollH else LinearLayout.LayoutParams.WRAP_CONTENT,
         )
         container.addView(scroll, slp)
+        if (!isLongEssay) {
+          container.post {
+            if (scroll.height > maxEssayScrollH) {
+              scroll.layoutParams = scroll.layoutParams.apply { height = maxEssayScrollH }
+              scroll.requestLayout()
+            }
+          }
+        }
       } else {
-        container.addView(mainText)
+        container.addView(
+          mainText,
+          LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+          ),
+        )
       }
     }
 
@@ -220,12 +269,11 @@ class AnswerOverlayCard(
       container.addView(hint)
     }
 
-    val dm = context.resources.displayMetrics
     val maxWidthPx = when {
-      isEssay -> (dm.widthPixels - dp(32)).coerceAtMost(dp(340))
-      isTf -> (dm.widthPixels - dp(32)).coerceAtMost(dp(240))
-      isMultiOrLong -> (dm.widthPixels - dp(32)).coerceAtMost(dp(300))
-      else -> (dm.widthPixels - dp(32)).coerceAtMost(dp(220))
+      isEssay -> safeMaxW.coerceAtMost(dp(340))
+      isTf -> tfMaxW
+      isMultiOrLong -> safeMaxW.coerceAtMost(dp(280))
+      else -> safeMaxW.coerceAtMost(dp(220))
     }
 
     val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -235,16 +283,28 @@ class AnswerOverlayCard(
       WindowManager.LayoutParams.TYPE_PHONE
     }
 
+    val maxHeightPx = (screenH / 4).coerceIn(dp(120), dp(260))
     val params = WindowManager.LayoutParams(
-      if (isEssay) maxWidthPx else WindowManager.LayoutParams.WRAP_CONTENT,
+      when {
+        isEssay -> maxWidthPx
+        isTf -> tfMaxW
+        else -> WindowManager.LayoutParams.WRAP_CONTENT
+      },
       WindowManager.LayoutParams.WRAP_CONTENT,
       type,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.BOTTOM or Gravity.END
-      x = dp(16)
+      x = safeMarginH
       y = dp(24)
+    }
+    container.measure(
+      View.MeasureSpec.makeMeasureSpec(maxWidthPx, View.MeasureSpec.AT_MOST),
+      View.MeasureSpec.makeMeasureSpec(if (isEssay) maxHeightPx + dp(56) else screenH / 2, View.MeasureSpec.AT_MOST),
+    )
+    if (container.measuredWidth > maxWidthPx) {
+      params.width = maxWidthPx
     }
 
     container.alpha = 0f

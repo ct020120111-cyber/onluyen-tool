@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.onluyen.studio.service.OnLuyenServerService
+import com.onluyen.studio.update.AppAutoUpdater
+import com.onluyen.studio.update.AppUpdateInfo
 import com.onluyen.studio.x11.TermuxX11Manager
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -93,6 +95,14 @@ class MainActivity : ComponentActivity() {
   private var readyPort by mutableIntStateOf(0)
   private var errorMessage by mutableStateOf("")
   private var bootStage by mutableStateOf("Đang chuẩn bị…")
+  private var availableAppUpdate by mutableStateOf<AppUpdateInfo?>(null)
+  private var updateBannerDismissed by mutableStateOf(false)
+  private var isDownloadingAppUpdate by mutableStateOf(false)
+  private var appUpdateProgress by mutableStateOf<Float?>(null)
+  private var appUpdateStatus by mutableStateOf("")
+  private var appUpdateError by mutableStateOf("")
+  private var downloadedUpdateApk by mutableStateOf<File?>(null)
+  private var awaitingUpdateUnknownSources by mutableStateOf(false)
   private var webViewRef: WebView? = null
   private var pendingAuthToken: String? = null
   private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -157,6 +167,7 @@ class MainActivity : ComponentActivity() {
     }
     onX11StateRefresh(justInstalled = false)
     handleAuthDeepLink(intent)
+    checkAppUpdateOnStartup()
 
     onBackPressedDispatcher.addCallback(
       this,
@@ -289,10 +300,13 @@ class MainActivity : ComponentActivity() {
           }
           else -> {
             val baseUrl = "http://127.0.0.1:$readyPort/"
-            AndroidView(
-              modifier = Modifier.fillMaxSize(),
-              factory = { ctx -> createDashboardWebView(ctx, baseUrl) },
-            )
+            Column(modifier = Modifier.fillMaxSize()) {
+              renderAppUpdateBannerIfNeeded()
+              AndroidView(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                factory = { ctx -> createDashboardWebView(ctx, baseUrl) },
+              )
+            }
           }
         }
       }
@@ -503,6 +517,150 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  @androidx.compose.runtime.Composable
+  private fun renderAppUpdateBannerIfNeeded() {
+    val upd = availableAppUpdate ?: return
+    if (updateBannerDismissed) return
+    Surface(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 6.dp),
+      color = Color(0xFF1A1F32),
+      shape = RoundedCornerShape(14.dp),
+      shadowElevation = 6.dp,
+    ) {
+      Column(modifier = Modifier.padding(12.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              "Có bản mới v${upd.version} · Build ${upd.versionCode}",
+              color = Color(0xFFF4F0E8),
+              fontSize = 13.sp,
+              fontWeight = FontWeight.Bold,
+            )
+            Text(
+              appUpdateStatus.ifBlank {
+                if (appUpdateError.isNotBlank()) appUpdateError
+                else "Cập nhật trực tiếp trên app, không cần gỡ cài đặt."
+              },
+              color = if (appUpdateError.isNotBlank()) Color(0xFFFF8A9B) else Color(0xFF94A3B8),
+              fontSize = 11.5.sp,
+              lineHeight = 15.sp,
+            )
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          OutlinedButton(
+            onClick = { updateBannerDismissed = true },
+            enabled = !isDownloadingAppUpdate,
+          ) {
+            Text("Sau", color = Color(0xFFCBD5E1), fontSize = 11.5.sp)
+          }
+        }
+        if (isDownloadingAppUpdate) {
+          Spacer(modifier = Modifier.height(8.dp))
+          val frac = appUpdateProgress
+          if (frac != null) {
+            LinearProgressIndicator(
+              progress = { frac },
+              modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+              color = Color(0xFF10B981),
+              trackColor = Color(0xFF283247),
+            )
+          } else {
+            LinearProgressIndicator(
+              modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(999.dp)),
+              color = Color(0xFF10B981),
+              trackColor = Color(0xFF283247),
+            )
+          }
+        } else {
+          Spacer(modifier = Modifier.height(8.dp))
+          Button(
+            onClick = { startInPlaceAppUpdate(upd) },
+            modifier = Modifier.fillMaxWidth().height(38.dp),
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
+          ) {
+            Text(
+              if (downloadedUpdateApk != null) "Cài đặt Build ${upd.versionCode} ngay"
+              else "Cập nhật ngay (giữ dữ liệu)",
+              color = Color.White,
+              fontSize = 12.5.sp,
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  private fun checkAppUpdateOnStartup() {
+    bgExecutor.execute {
+      val upd = AppAutoUpdater.checkForUpdate(applicationContext)
+      if (upd != null) {
+        runOnUiThread {
+          availableAppUpdate = upd
+          updateBannerDismissed = false
+        }
+      }
+    }
+  }
+
+  private fun startInPlaceAppUpdate(upd: AppUpdateInfo) {
+    val existing = downloadedUpdateApk
+    if (existing != null && existing.isFile && existing.length() > 200_000L) {
+      openUpdateInstaller(existing)
+      return
+    }
+    if (isDownloadingAppUpdate) return
+    isDownloadingAppUpdate = true
+    appUpdateError = ""
+    appUpdateProgress = null
+    appUpdateStatus = "Đang tải v${upd.version} · Build ${upd.versionCode}…"
+    bgExecutor.execute {
+      try {
+        val apk = AppAutoUpdater.downloadUpdateApk(applicationContext, upd) { p ->
+          runOnUiThread {
+            appUpdateProgress = p.fraction
+            appUpdateStatus = p.statusText
+          }
+        }
+        runOnUiThread {
+          isDownloadingAppUpdate = false
+          appUpdateProgress = 1f
+          downloadedUpdateApk = apk
+          openUpdateInstaller(apk)
+        }
+      } catch (t: Throwable) {
+        runOnUiThread {
+          isDownloadingAppUpdate = false
+          appUpdateProgress = null
+          appUpdateStatus = ""
+          appUpdateError = t.message ?: "Không tải được bản cập nhật từ GitHub."
+        }
+      }
+    }
+  }
+
+  private fun openUpdateInstaller(apk: File) {
+    try {
+      val opened = TermuxX11Manager.launchApkInstaller(this, apk)
+      if (!opened) {
+        awaitingUpdateUnknownSources = true
+        appUpdateStatus = "Hãy bật \"Cài đặt ứng dụng không xác định\" rồi quay lại để cài bản mới."
+      } else {
+        awaitingUpdateUnknownSources = false
+        appUpdateStatus = "Đang mở trình cài đặt cập nhật (giữ nguyên dữ liệu)…"
+      }
+    } catch (t: Throwable) {
+      appUpdateError = "Không mở được trình cài đặt: ${t.message ?: t.javaClass.simpleName}"
+    }
+  }
+
   private fun copyTextWithToast(label: String, text: String, toastMsg: String) {
     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -669,6 +827,11 @@ class MainActivity : ComponentActivity() {
       awaitingX11Return = false
       x11SessionConfirmed = true
       triggerBackgroundX11Bridge(if (readyPort > 0) readyPort else 8765, launchApp = false)
+      return
+    }
+    if (awaitingUpdateUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {
+      awaitingUpdateUnknownSources = false
+      downloadedUpdateApk?.let { openUpdateInstaller(it) }
       return
     }
     if (!nowInstalled && awaitingUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {

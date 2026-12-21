@@ -394,6 +394,45 @@ def resume_paused_license_if_new_device(
     return True
 
 
+def resolve_user_key(data: dict[str, Any], target: str) -> str:
+    """Resolve a user record key by username_key, username, email, Google name, sub, or unique email local-part."""
+    raw = clean_str(target)
+    if not raw:
+        return ""
+    users = data.get("users") or {}
+    if not isinstance(users, dict):
+        return ""
+    fold = raw.casefold()
+    low = raw.lower()
+    if fold in users:
+        return fold
+    # Exact match by username, email, google_sub, or google_name
+    for uk, u in users.items():
+        if not isinstance(u, dict):
+            continue
+        if str(u.get("username") or "").strip().casefold() == fold:
+            return uk
+        if str(u.get("email") or "").strip().lower() == low:
+            return uk
+        if str(u.get("google_sub") or "").strip() == raw:
+            return uk
+        if str(u.get("google_name") or "").strip().casefold() == fold:
+            return uk
+    # Fallback: match email local-part if someone typed prefix of Gmail
+    if "@" in low:
+        local = low.split("@", 1)[0]
+        if local in users:
+            return local
+    else:
+        hits = [
+            uk for uk, u in users.items()
+            if isinstance(u, dict) and str(u.get("email") or "").strip().lower().split("@", 1)[0] == low
+        ]
+        if len(hits) == 1:
+            return hits[0]
+    return ""
+
+
 def restore_user_license_from_registry(
     data: dict[str, Any],
     user: dict[str, Any],
@@ -408,8 +447,13 @@ def restore_user_license_from_registry(
     lic = user.get("license")
     if isinstance(lic, dict) and (lic.get("key") or lic.get("deleted_by_admin")):
         return False
-    target = str(uname_key or user.get("username") or "").strip().casefold()
-    if not target:
+    targets = {
+        str(uname_key or "").strip().casefold(),
+        str(user.get("username") or "").strip().casefold(),
+        str(user.get("email") or "").strip().lower(),
+    }
+    targets.discard("")
+    if not targets:
         return False
 
     candidates: list[dict[str, Any]] = []
@@ -426,9 +470,10 @@ def restore_user_license_from_registry(
                 str(rec.get("username_key") or "").strip().casefold(),
                 str(rec.get("username") or "").strip().casefold(),
                 str(rec.get("target_user") or "").strip().casefold(),
+                str(rec.get("email") or "").strip().lower(),
             }
             owners.discard("")
-            if target not in owners:
+            if not (targets & owners):
                 continue
             key_val = str(rec.get("key") or k_up or "").strip()
             if not key_val:
@@ -451,13 +496,13 @@ def restore_user_license_from_registry(
     expires_at = float(rec.get("expires_at") or 0)
     bound_id = str(rec.get("bound_device_id") or "")
     bound_sum = str(rec.get("bound_device_summary") or rec.get("device_summary") or "")
-    if not activated_at and best["bucket"] == "issued_keys" and not rec.get("used"):
-        # Pending issued key will be activated by _activate_attached_license
-        return False
+    is_pending = (not activated_at and best["bucket"] == "issued_keys" and not rec.get("used"))
     user["license"] = {
         "key": key_val,
         "key_type": str(rec.get("key_type") or ("vip" if permanent else "issued")),
         "permanent": permanent,
+        "pending_activation": is_pending,
+        "duration_seconds": int(rec.get("duration_seconds") or 0),
         "activated_at": activated_at,
         "activated_at_str": str(rec.get("activated_at_str") or ""),
         "expires_at": 0 if permanent else expires_at,

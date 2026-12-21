@@ -425,8 +425,9 @@ class AccountRegistry:
     def _init_from_config(self) -> None:
         creds = self.config.get("account_credentials") or {}
         names = self.config.get("account_names") or {}
-        saved_count = int(self.config.get("account_count") or 3)
-        ids = set(range(1, max(1, min(100, saved_count)) + 1))
+        raw_count = self.config.get("account_count")
+        saved_count = 3 if raw_count is None else int(raw_count)
+        ids = set(range(1, max(0, min(100, saved_count)) + 1))
         for src in (creds, names):
             for k in src:
                 try:
@@ -465,15 +466,17 @@ class AccountRegistry:
             for acc in self._accounts:
                 with acc.lock:
                     alive = bool(acc.worker and acc.worker.is_alive())
-                    is_stopped = (not alive) and acc.state == "stopped"
+                    is_stopped = (not alive) and acc.state in ("stopped", "needs_attention", "finished", "submitted")
                     cred = creds.get(str(acc.number)) or {}
-                    has_cred = bool(clean(acc.username or "") or clean(cred.get("username") or "") or cred.get("password"))
+                    u_val = clean(acc.username or "") or clean(cred.get("username") or "")
+                    p_val = str(cred.get("password") or "").strip()
+                    has_cred = bool(u_val or p_val)
                     has_name = bool(clean(acc.display_name or "") or clean(names.get(str(acc.number)) or ""))
                     has_logs = bool(acc.logs)
                 should_delete = False
-                if empty_only and is_stopped and not has_cred and not has_name and not has_logs:
+                if empty_only and (not alive) and not has_cred and not has_name:
                     should_delete = True
-                elif account_ids is not None and acc.number in account_ids and is_stopped:
+                elif account_ids is not None and acc.number in account_ids and (not alive):
                     should_delete = True
                 if should_delete:
                     deleted_ids.append(acc.number)
@@ -490,7 +493,7 @@ class AccountRegistry:
                     "account_credentials": creds,
                     "account_names": names,
                     "account_hold_seconds": holds,
-                    "account_count": max(1, len(remaining)),
+                    "account_count": len(remaining),
                 }
             )
             for aid in deleted_ids:

@@ -30,6 +30,7 @@ from .licenses import (
     generate_signed_license_key,
     match_dynamic_key,
     match_vip_key,
+    resolve_user_key,
     restore_user_license_from_registry,
     resume_paused_license_if_new_device,
     user_license_status,
@@ -411,24 +412,11 @@ class AuthService:
             lic = user_license_status(user, device_info["device_id"], data)
 
         self._trigger_sync(True, False)
-        self._notify_discord(
-            "login",
-            {
-                "username": user["username"],
-                "role": user.get("role", "user"),
-                "device": device_info,
-                "license": lic,
-            },
-        )
         if attached_activated:
-            self._notify_discord(
-                "license",
-                {
-                    "username": user["username"],
-                    "license": lic,
-                    "device": device_info,
-                },
-            )
+            self._push_key_vault(user, key_name)
+        self._notify_discord("login", {"username": user["username"], "role": user.get("role", "user"), "device": device_info, "license": lic})
+        if attached_activated:
+            self._notify_discord("license", {"username": user["username"], "license": lic, "device": device_info})
         log_event("LOGIN", f"Login ok user={user['username']} device={device_info['device_id']} resumed={resumed}", paths=self.paths)
         msg = "Đã chuyển thiết bị thành công và tiếp tục đếm ngược thời gian khóa!" if resumed else "Đăng nhập thành công."
         return True, msg, {
@@ -581,32 +569,30 @@ class AuthService:
             if not user or str(user.get("status") or "active") in ("locked", "revoked"):
                 return None
             now = time.time()
+            is_admin = bool(uname_key == "admin" or user.get("role") == "admin")
+            cur_dev = str(device_info["device_id"] or sess.get("device_id") or "")
+            if not is_admin:
+                # Live pull + auto-activate any key issued via Discord or Admin UI while app was open/closed.
+                self._pull_key_vault(uname_key, min_interval_sec=12.0)
+                data = self.load_auth()
+                user = data["users"].get(uname_key) or user
+                restored = restore_user_license_from_registry(data, user, uname_key)
+                activated = self._activate_attached_license(data, user, uname_key, device_info, now)
+                if restored or activated:
+                    self.save_auth(data)
+                    self._push_key_vault(user, uname_key)
             if now - float(sess.get("last_seen_at") or 0) > 60:
                 conn = open_auth_db(self.paths)
                 try:
-                    conn.execute(
-                        "UPDATE sessions SET last_seen_at=?, expires_at=? WHERE token_hash=?",
-                        (now, now + SESSION_TTL_SECONDS, skey),
-                    )
+                    conn.execute("UPDATE sessions SET last_seen_at=?, expires_at=? WHERE token_hash=?", (now, now + SESSION_TTL_SECONDS, skey))
                 finally:
                     conn.close()
-            is_admin = bool(sess.get("is_admin")) or (
-                uname_key == DEFAULT_ADMIN_USERNAME.casefold() and user.get("role") == "admin"
-            )
-            cur_dev = str(client_device_id or sess.get("device_id") or device_info["device_id"])
-            latest_req = next(
-                (r for r in data.get("key_requests", []) if str(r.get("username", "")).casefold() == uname_key),
-                None,
-            )
+            latest_req = next((r for r in data.get("key_requests", []) if str(r.get("username", "")).casefold() == uname_key), None)
             return {
-                "token": token,
-                "username_key": uname_key,
-                "username": user["username"],
-                "role": user.get("role", "user"),
-                "status": user.get("status", "active"),
-                "is_admin": is_admin,
-                "license": user_license_status(user, cur_dev, data),
-                "device": device_info,
+                "token": token, "username_key": uname_key, "username": user["username"],
+                "email": str(user.get("email") or ""), "role": user.get("role", "user"),
+                "status": user.get("status", "active"), "is_admin": is_admin,
+                "license": user_license_status(user, cur_dev, data), "device": device_info,
                 "latest_key_request": latest_req,
             }
 
@@ -879,8 +865,9 @@ class AuthService:
 
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(t_fold)
-            if user and t_fold != DEFAULT_ADMIN_USERNAME.casefold():
+            rk = resolve_user_key(data, target_clean)
+            user = data["users"].get(rk) if rk else None
+            if user and rk != DEFAULT_ADMIN_USERNAME.casefold():
                 old_lic = dict(user.get("license") or {})
                 old_key = str(old_lic.get("key") or old_lic.get("deleted_key") or "").upper()
                 if old_key:
@@ -1084,22 +1071,27 @@ class AuthService:
                 saved_req = dict(req_entry)
             else:
                 saved_req = {
-                    "id": key_id,
-                    "username": uname or "*",
-                    "username_key": (uname or "*").casefold(),
-                    "suggested_key": new_key,
-                    "issued_key": new_key,
-                    "hours": hours_val,
-                    "status": "created",
-                    "created_at": now,
-                    "created_at_str": time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now)),
-                    "updated_at": now,
-                    "device": get_device_info(paths=self.paths),
-                    "message_id": "",
+                    "id": key_id, "username": uname or "*", "username_key": (uname or "*").casefold(),
+                    "suggested_key": new_key, "issued_key": new_key, "hours": hours_val, "status": "created",
+                    "created_at": now, "created_at_str": time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now)),
+                    "updated_at": now, "device": get_device_info(paths=self.paths), "message_id": "",
                 }
                 data["key_requests"].insert(0, saved_req)
+            # Attach pending key onto the user record so their device updates automatically.
+            u_push: tuple[dict[str, Any], str] | None = None
+            uk_match = resolve_user_key(data, uname) if uname else ""
+            if uk_match and uk_match != DEFAULT_ADMIN_USERNAME.casefold():
+                u_obj = data["users"][uk_match]
+                u_obj["license"] = {
+                    "key": new_key, "key_type": "signed", "pending_activation": True,
+                    "permanent": permanent, "duration_seconds": dur_sec, "revoked": False, "updated_at": now,
+                }
+                u_obj["updated_at"] = now
+                u_push = (copy.deepcopy(u_obj), uk_match)
             self.save_auth(data)
         self._trigger_sync(True, False)
+        if u_push:
+            self._push_key_vault(u_push[0], u_push[1])
         self._notify_discord("key_request", {"entry": saved_req})
         dur_label = "Vĩnh viễn [VIP]" if permanent else f"{hours_val:g} giờ"
         log_event("LICENSE", f"Created remote key for target={uname or '*'} dur={dur_label}", paths=self.paths)
@@ -1257,27 +1249,20 @@ class AuthService:
 
     def user_snapshot(self, uname_key: str) -> dict[str, Any] | None:
         """Return safe user record + computed license status for Discord & Admin UI."""
-        key = clean_text(uname_key).casefold()
-        if not key:
+        if not clean_text(uname_key):
             return None
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(key)
+            rk = resolve_user_key(data, uname_key)
+            user = data["users"].get(rk) if rk else None
             if not user:
                 return None
-            st = user_license_status(user, "", data)
-            return {"user": copy.deepcopy(user), "status": st}
+            return {"user": copy.deepcopy(user), "status": user_license_status(user, "", data)}
 
-    def admin_grant_user_key(
-        self,
-        username: str,
-        hours: float = 24,
-        granted_by: str = "admin",
-    ) -> tuple[bool, str, dict[str, Any] | None]:
-        """Issue and attach a signed license key directly onto a user account."""
+    def admin_grant_user_key(self, username: str, hours: float = 24, granted_by: str = "admin") -> tuple[bool, str, dict[str, Any] | None]:
+        """Issue and attach a signed license key directly onto a user account (supports Google email)."""
         uname = clean_text(username)
-        key = uname.casefold()
-        if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
+        if not uname:
             return False, "Tài khoản không hợp lệ.", None
         try:
             hours_val = float(hours)
@@ -1289,64 +1274,39 @@ class AuthService:
         dur_sec = 0 if permanent else max(60, int(round(hours_val * 3600)))
         now = time.time()
         key_id = secrets.token_hex(4).upper()
-        new_key = self.create_signed_key(uname, hours_val, key_id)
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(key)
-            if not user:
+            key = resolve_user_key(data, uname)
+            if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
                 return False, f"Không tìm thấy tài khoản `{uname}`.", None
+            user = data["users"][key]
+            new_key = self.create_signed_key(user["username"], hours_val, key_id)
             issued = {
-                "key": new_key,
-                "key_type": "signed",
-                "target_user": user["username"],
-                "hours": hours_val,
-                "duration_seconds": dur_sec,
-                "permanent": permanent,
-                "created_at": now,
+                "key": new_key, "key_type": "signed", "target_user": user["username"],
+                "email": str(user.get("email") or ""), "hours": hours_val, "duration_seconds": dur_sec,
+                "permanent": permanent, "created_at": now,
                 "created_at_str": time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now)),
-                "status": "issued",
-                "bound_device_id": "",
-                "bound_device_summary": "",
-                "activated_at": 0,
-                "expires_at": 0,
-                "paused_remaining_seconds": 0,
-                "max_devices": 1,
-                "revoked": False,
-                "request_id": key_id,
-                "updated_at": now,
+                "status": "issued", "bound_device_id": "", "bound_device_summary": "",
+                "activated_at": 0, "expires_at": 0, "paused_remaining_seconds": 0,
+                "max_devices": 1, "revoked": False, "request_id": key_id, "updated_at": now,
             }
             data["issued_keys"][new_key.upper()] = issued
             user["license"] = {
-                "key": new_key,
-                "key_type": "signed",
-                "pending_activation": True,
-                "permanent": permanent,
-                "duration_seconds": dur_sec,
-                "revoked": False,
-                "updated_at": now,
+                "key": new_key, "key_type": "signed", "pending_activation": True,
+                "permanent": permanent, "duration_seconds": dur_sec, "revoked": False, "updated_at": now,
             }
             user["updated_at"] = now
+            user_copy = copy.deepcopy(user)
             self.save_auth(data)
         self._trigger_sync(True, False)
-        self._notify_discord(
-            "license",
-            {
-                "username": uname,
-                "license": {
-                    "key": new_key,
-                    "key_type": "signed",
-                    "permanent": permanent,
-                    "activated_at_str": issued.get("created_at_str", "—"),
-                    "expires_at_str": "Vĩnh viễn [VIP]" if permanent else f"Sau khi đăng nhập ({hours_val:g} giờ)",
-                },
-                "device": {},
-                "title": f"🎫 Admin Đã Cấp Key ({granted_by})",
-                "color": 0x8B5CF6,
-                "target_category": "key",
-            },
-        )
+        self._push_key_vault(user_copy, key)
+        self._notify_discord("license", {
+            "username": user_copy["username"],
+            "license": {"key": new_key, "key_type": "signed", "permanent": permanent, "activated_at_str": issued.get("created_at_str", "—"), "expires_at_str": "Vĩnh viễn [VIP]" if permanent else f"Sau khi đăng nhập ({hours_val:g} giờ)"},
+            "device": {}, "title": f"🎫 Admin Đã Cấp Key ({granted_by})", "color": 0x8B5CF6, "target_category": "key",
+        })
         dur_label = "Vĩnh viễn [VIP]" if permanent else f"{hours_val:g} giờ"
-        return True, f"Đã cấp key `{new_key}` ({dur_label}) cho **{uname}** bởi {granted_by}.", issued
+        return True, f"Đã cấp key `{new_key}` ({dur_label}) cho **{user_copy['username']}** bởi {granted_by}.", issued
 
     def admin_revoke_license(self, target: str = "", reason: str = "Admin thu hồi") -> tuple[bool, str, dict[str, Any] | None]:
         """Revoke active license on a user or key without full delete banner."""
@@ -1356,8 +1316,9 @@ class AuthService:
         now = time.time()
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(t_clean.casefold())
-            if not user or t_clean.casefold() == DEFAULT_ADMIN_USERNAME.casefold():
+            rk = resolve_user_key(data, t_clean)
+            user = data["users"].get(rk) if rk and rk != DEFAULT_ADMIN_USERNAME.casefold() else None
+            if not user:
                 return False, f"Không tìm thấy tài khoản `{t_clean}`.", None
             lic = user.get("license") or {}
             lic["revoked"] = True
@@ -1367,20 +1328,16 @@ class AuthService:
             lic["updated_at"] = now
             user["license"] = lic
             user["updated_at"] = now
+            user_copy = copy.deepcopy(user)
             self.save_auth(data)
         self._trigger_sync(True, False)
-        self._notify_discord(
-            "license",
-            {
-                "username": user["username"],
-                "license": dict(user.get("license") or {}),
-                "device": dict(user.get("device") or {}),
-                "title": "⛔ Key Đã Bị Admin Thu Hồi",
-                "color": 0xEF4444,
-                "target_category": "key",
-            },
-        )
-        return True, f"Đã thu hồi key của **{user['username']}**.", {"username": user["username"]}
+        self._push_key_vault(user_copy, rk)
+        self._notify_discord("license", {
+            "username": user_copy["username"], "license": dict(user_copy.get("license") or {}),
+            "device": dict(user_copy.get("device") or {}), "title": "⛔ Key Đã Bị Admin Thu Hồi",
+            "color": 0xEF4444, "target_category": "key",
+        })
+        return True, f"Đã thu hồi key của **{user_copy['username']}**.", {"username": user_copy["username"]}
 
     def admin_renew_license(self, target: str = "", hours: float = 24) -> tuple[bool, str, dict[str, Any] | None]:
         """Extend or set new validity duration for a user's active license."""
@@ -1394,58 +1351,49 @@ class AuthService:
         now = time.time()
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(t_clean.casefold())
+            rk = resolve_user_key(data, t_clean)
+            user = data["users"].get(rk) if rk else None
             if not user:
                 return False, f"Không tìm thấy `{t_clean}`.", None
             lic = dict(user.get("license") or {})
             if not lic.get("key"):
                 return self.admin_grant_user_key(user["username"], hours=hours_val, granted_by="renew")
             if hours_val == 0:
-                lic["permanent"] = True
-                lic["expires_at"] = 0
-                lic["expires_at_str"] = "Vĩnh viễn [VIP]"
+                lic["permanent"], lic["expires_at"], lic["expires_at_str"] = True, 0, "Vĩnh viễn [VIP]"
             else:
-                base = max(now, float(lic.get("expires_at") or now))
-                new_exp = base + max(60, int(round(hours_val * 3600)))
-                lic["permanent"] = False
-                lic["expires_at"] = new_exp
+                new_exp = max(now, float(lic.get("expires_at") or now)) + max(60, int(round(hours_val * 3600)))
+                lic["permanent"], lic["expires_at"] = False, new_exp
                 lic["expires_at_str"] = time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(new_exp))
-            lic["revoked"] = False
-            lic["deleted_by_admin"] = False
-            lic["updated_at"] = now
-            user["license"] = lic
-            user["updated_at"] = now
+            lic["revoked"], lic["deleted_by_admin"], lic["updated_at"] = False, False, now
+            user["license"], user["updated_at"] = lic, now
+            user_copy = copy.deepcopy(user)
             self.save_auth(data)
         self._trigger_sync(True, False)
-        return True, f"Đã gia hạn cho **{user['username']}** (+{hours_val:g} giờ).", lic
+        self._push_key_vault(user_copy, rk)
+        return True, f"Đã gia hạn cho **{user_copy['username']}** (+{hours_val:g} giờ).", lic
 
     def admin_set_user_status(self, target: str = "", status: str = "locked") -> tuple[bool, str]:
         """Lock or unlock a non-admin tool user account."""
-        key = clean_text(target).casefold()
-        if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
-            return False, "Không thể đổi trạng thái tài khoản này."
         if status not in ("active", "locked", "revoked"):
             return False, "Trạng thái không hợp lệ."
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(key)
-            if not user:
-                return False, f"Không tìm thấy `{target}`."
-            user["status"] = status
-            user["updated_at"] = time.time()
+            key = resolve_user_key(data, target)
+            if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
+                return False, "Không tìm thấy hoặc không thể đổi trạng thái tài khoản này."
+            user = data["users"][key]
+            user["status"], user["updated_at"] = status, time.time()
             self.save_auth(data)
         self._trigger_sync(True, False)
         return True, f"Đã chuyển trạng thái `{user['username']}` sang `{status}`."
 
     def admin_delete_user(self, target: str = "") -> tuple[bool, str]:
         """Delete a non-admin user account and prune active sessions."""
-        key = clean_text(target).casefold()
-        if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
-            return False, "Không thể xóa tài khoản quản trị."
         with self._lock:
             data = self.load_auth()
-            if key not in data["users"]:
-                return False, f"Không tìm thấy tài khoản `{target}`."
+            key = resolve_user_key(data, target)
+            if not key or key == DEFAULT_ADMIN_USERNAME.casefold():
+                return False, "Không tìm thấy hoặc không thể xóa tài khoản này."
             removed = data["users"].pop(key)
             data["sessions"] = {k: v for k, v in (data.get("sessions") or {}).items() if v.get("username") != key}
             self.save_auth(data)
@@ -1454,14 +1402,12 @@ class AuthService:
 
     def admin_reset_password(self, target: str = "", new_password: str = "") -> tuple[bool, str]:
         """Admin reset password for a tool user account."""
-        key = clean_text(target).casefold()
-        if not key:
-            return False, "Thiếu tên tài khoản."
         if not isinstance(new_password, str) or len(new_password) < 4 or len(new_password) > 128:
             return False, "Mật khẩu mới phải từ 4–128 ký tự."
         with self._lock:
             data = self.load_auth()
-            user = data["users"].get(key)
+            key = resolve_user_key(data, target)
+            user = data["users"].get(key) if key else None
             if not user:
                 return False, f"Không tìm thấy tài khoản `{target}`."
             user["password_hash"] = hash_password(new_password, iterations=210_000)

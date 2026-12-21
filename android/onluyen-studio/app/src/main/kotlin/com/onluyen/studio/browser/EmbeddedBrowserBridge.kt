@@ -55,6 +55,7 @@ object EmbeddedBrowserBridge {
   @Volatile private var authToken: String = ""
   @Volatile private var running: Boolean = false
   @Volatile private var activeMirrorTabId: String = ""
+  @Volatile private var x11AutoLaunchedOnce: Boolean = false
   @Volatile private var overlayListener: ((WebView?, String) -> Unit)? = null
   private var acceptExecutor = Executors.newCachedThreadPool()
 
@@ -542,13 +543,19 @@ object EmbeddedBrowserBridge {
           if (!TermuxX11Manager.isDirectX11Alive(ctx)) {
             TermuxX11Manager.startDirectX11Server(ctx, waitMs = 3500L)
           }
-          TermuxX11Manager.launchTermuxX11(ctx)
+          // Run X11 mirroring in the background; only auto-switch to Termux:X11 once per session
+          // to stop aggressive app <-> Termux:X11 bouncing.
+          if (!x11AutoLaunchedOnce && body.optBoolean("auto_launch_x11", false)) {
+            x11AutoLaunchedOnce = true
+            TermuxX11Manager.launchTermuxX11(ctx)
+          }
         }
         200 to JSONObject()
           .put("ok", true)
           .put("tab_id", h.id)
           .put("url", h.currentUrl)
           .put("x11_mirror", X11FrameMirror.isConnected())
+          .put("x11_background", true)
       }
       "/navigate" -> {
         val url = body.optString("url")
@@ -582,9 +589,12 @@ object EmbeddedBrowserBridge {
         if (h != null) {
           activeMirrorTabId = tabId
           ensureX11MirrorStarted()
-          appContext?.let { ctx ->
-            if (TermuxX11Manager.isX11Installed(ctx)) {
-              TermuxX11Manager.launchTermuxX11(ctx)
+          // Keep mirroring silently in the background; do NOT hijack foreground activity repeatedly.
+          if (body.optBoolean("launch_x11", false)) {
+            appContext?.let { ctx ->
+              if (TermuxX11Manager.isX11Installed(ctx)) {
+                TermuxX11Manager.launchTermuxX11(ctx)
+              }
             }
           }
           mainHandler.post {

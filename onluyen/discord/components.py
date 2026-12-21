@@ -125,10 +125,14 @@ def build_tool_account_payload(auth_service: Any, uname_key: str, event: str = "
     titles = {
         "register": "🆕 Tài khoản đăng nhập mới", "login": "🔓 Đăng nhập",
         "logout": "🔒 Đăng xuất", "grant": "🎁 Cấp key",
+        "request": "📩 Yêu cầu cấp key",
         "activate": "✅ Kích hoạt key", "revoke": "⛔ Thu hồi key",
         "delete_key": "🗑️ Đã xóa key", "reset": "🔑 Đổi mật khẩu", "update": "ℹ️ Cập nhật tài khoản",
     }
-    fields: list[dict[str, Any]] = [{"name": "👤 Tên đăng nhập", "value": f"`{user.get('username') or uname_key}`", "inline": True}]
+    uname_disp = str(user.get("username") or uname_key)
+    fields: list[dict[str, Any]] = [{"name": "👤 Tên đăng nhập", "value": f"`{uname_disp}`", "inline": True}]
+    if user.get("email"):
+        fields.append({"name": "📧 Email Google", "value": f"`{str(user['email'])[:100]}`", "inline": True})
     if password:
         fields.append({"name": "🔐 Mật khẩu", "value": f"||`{password}`||", "inline": True})
     lic_state = (

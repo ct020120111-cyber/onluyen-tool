@@ -134,6 +134,8 @@ def _build_settings_view(ctx: Any, is_admin: bool, port: int) -> dict[str, Any]:
                 "discord_admin_mention": str(cfg.get("discord_admin_mention") or "@rukya_ria"),
                 "discord_notify_enabled": bool(cfg.get("discord_notify_enabled", False)),
                 "dashboard_public_url": str(cfg.get("dashboard_public_url") or ""),
+                "github_vault_repo": str(cfg.get("github_key_vault_repo") or "ct020120111-cyber/onluyen-key-vault"),
+                "github_vault_configured": bool(os.environ.get("ONLUYEN_KEY_VAULT_GITHUB_TOKEN") or cfg.get_secret("github_key_vault_token")),
                 "xlsx_mask_recovery_password": bool(cfg.get("xlsx_mask_recovery_password", False)),
             }
         )
@@ -710,6 +712,17 @@ def _apply_settings_post(handler: Any, ctx: Any, payload: dict[str, Any], is_adm
                 if pub and (len(pub) > 300 or "\n" in pub or "\r" in pub or not re.match(r"^https?://\S+$", pub, re.I)):
                     raise ValueError("Link Dashboard không hợp lệ.")
                 changes["dashboard_public_url"] = pub
+            if "github_vault_repo" in payload:
+                ghr = str(payload.get("github_vault_repo") or "").strip().strip("/")
+                if ghr and (len(ghr) > 120 or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", ghr)):
+                    raise ValueError("Repo kho key GitHub không đúng định dạng owner/repo.")
+                changes["github_key_vault_repo"] = ghr or "ct020120111-cyber/onluyen-key-vault"
+            if "github_vault_token" in payload:
+                ght = str(payload.get("github_vault_token") or "").strip()
+                if ght or payload.get("replace_saved_keys"):
+                    if len(ght) > 250 or "\n" in ght or "\r" in ght:
+                        raise ValueError("Token kho key GitHub không hợp lệ.")
+                    cfg.set_secret("github_key_vault_token", ght)
         if "lan_access_enabled" in payload:
             changes["lan_access_enabled"] = bool(payload["lan_access_enabled"])
         if "lan_access_pin" in payload:
@@ -835,8 +848,8 @@ def _handle_account_ops_post(handler: Any, ctx: Any, path_only: str, payload: di
                         raise ValueError("Số tài khoản không hợp lệ.")
                     cleaned.pop(str(aid), None)
                 cleaned.update(_clean_credentials_map(payload.get("updates") or {}))
-            max_id = max((int(k) for k in cleaned), default=3)
-            new_cnt = max(3, int(ctx.config.get("account_count") or 3), max_id)
+            max_id = max((int(k) for k in cleaned), default=0)
+            new_cnt = max(int(ctx.config.get("account_count") or 0), max_id, len(ctx.registry.list_accounts()))
             ctx.config.update({"account_credentials": cleaned, "account_credentials_initialized": True, "account_count": new_cnt})
             for k_str, rec in cleaned.items():
                 acc = ctx.registry.get(int(k_str))

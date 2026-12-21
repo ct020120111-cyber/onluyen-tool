@@ -62,11 +62,15 @@ def _device_block(dev: dict[str, Any], compact: bool = False) -> str:
 class DiscordAuthNotifier:
     """Dispatches deduplicated 1-message-per-item Discord category notices for AuthService events."""
 
-    def __init__(self, messenger: ChannelMessenger) -> None:
+    def __init__(self, messenger: ChannelMessenger, key_menu_callback: Any = None) -> None:
         self.messenger = messenger
+        self._key_menu_callback = key_menu_callback
         self._lock = threading.Lock()
         self._threads: set[threading.Thread] = set()
         self._auto_map_attempted = False
+
+    def set_key_menu_callback(self, callback: Any) -> None:
+        self._key_menu_callback = callback
 
     def notify(self, event_type: str, data: dict[str, Any]) -> None:
         """Schedule a non-blocking notification dispatch for an auth or license lifecycle event."""
@@ -377,6 +381,12 @@ class DiscordAuthNotifier:
             category_markers=("yêu cầu cấp khóa", "tạo key", "key yêu cầu"),
             dedupe=True,
         )
+        # Also show/update the interactive key management menu card (ảnh 4) directly in `#key`.
+        if self._key_menu_callback is not None:
+            try:
+                self._key_menu_callback(str(req_entry.get("username_key") or uname).casefold(), "request")
+            except Exception as exc:
+                log_event("DISCORD", f"Could not upsert #key menu card for {uname}: {exc}", paths=cfg.paths)
 
     def _send_device_change(self, data: dict[str, Any]) -> None:
         dev_req = dict(data.get("entry") or {})

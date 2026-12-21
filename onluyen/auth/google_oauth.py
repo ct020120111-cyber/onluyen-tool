@@ -338,6 +338,8 @@ def perform_google_login(
         lic = user_license_status(user, device_info["device_id"], data)
 
     auth_service._trigger_sync(True, False)
+    if attached_activated:
+        auth_service._push_key_vault(user, matched_key)
     if is_new_user:
         auth_service._notify_discord(
             "registration",

@@ -52,13 +52,17 @@ def build_app_context(
     auth_service = AuthService(config=config, paths=resolved_paths)
     auth_service.ensure_initialized()
 
+    from onluyen.auth.github_key_vault import GitHubKeyVault, MultiKeyVault
+
     discord_state_store = DiscordStateStore(paths=resolved_paths)
     discord_client = DiscordRestClient(config=config)
     discord_messenger = ChannelMessenger(client=discord_client, state_store=discord_state_store)
     discord_key_vault = DiscordKeyVault(client=discord_client, messenger=discord_messenger)
+    github_key_vault = GitHubKeyVault(config=config)
+    multi_key_vault = MultiKeyVault(discord_vault=discord_key_vault, github_vault=github_key_vault)
     discord_auth_notifier = DiscordAuthNotifier(messenger=discord_messenger)
     auth_service.set_discord_notifier(discord_auth_notifier.notify)
-    auth_service.set_key_vault(discord_key_vault)
+    auth_service.set_key_vault(multi_key_vault)
 
     holder: dict[str, AppContext] = {}
 
@@ -92,6 +96,7 @@ def build_app_context(
         sync_worker=discord_sync,
         command_queue=discord_queue,
     )
+    discord_auth_notifier.set_key_menu_callback(discord_executor.upsert_tool_account_message)
     discord_gateway = DiscordGatewayService(executor=discord_executor) if enable_discord and not is_discord_disabled() else None
     snapshot_loop = SnapshotLoop(registry=registry, auth_service=auth_service, client=discord_client, config=config)
     updater = update_manager if update_manager is not None else UpdateManager(config=config, paths=resolved_paths, current_version=APP_VERSION)
@@ -115,7 +120,8 @@ def build_app_context(
     holder["ctx"] = ctx
     ctx._snapshot_loop = snapshot_loop  # type: ignore[attr-defined]
     ctx._discord_auth_notifier = discord_auth_notifier  # type: ignore[attr-defined]
-    ctx.discord_key_vault = discord_key_vault  # type: ignore[attr-defined]
+    ctx.discord_key_vault = multi_key_vault  # type: ignore[attr-defined]
+    ctx.github_key_vault = github_key_vault  # type: ignore[attr-defined]
     return ctx
 
 
