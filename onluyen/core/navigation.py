@@ -63,6 +63,14 @@ def _noop(*_args: Any, **_kwargs: Any) -> None:
     return None
 
 
+def _alog(account: Any, msg: str) -> None:
+    if account is not None and hasattr(account, "add_log"):
+        try:
+            account.add_log(msg)
+        except Exception:
+            pass
+
+
 def page_has_login_form(cdp: CDP) -> bool:
     try:
         return bool(cdp.evaluate(JS_PAGE_HAS_LOGIN_FORM))
@@ -311,7 +319,11 @@ def _scan_assignment_cards(
                 if time.monotonic() - last_not_open_notice >= 300:
                     notify_native("OnLuyen · bài chưa mở", f"Bài tập chưa mở. Đang chờ {interval} giây.")
                     last_not_open_notice = time.monotonic()
+            else:
+                reason = str(r.get("reason") or r.get("error") or "NO_CARD")
+                _alog(account, f"[ASSIGNMENT] Chưa thấy bài tập đang mở ({reason}) — kiểm tra lại sau {interval}s.")
             return None, last_not_open_notice
+        _alog(account, f"[ASSIGNMENT] Đã bấm vào bài tập: {str(r.get('label') or r.get('method') or 'card')[:80]}")
         if account:
             cursor_map[account.number] = cursor + 1
         deadline = time.monotonic() + 6.0
@@ -339,6 +351,7 @@ def _scan_assignment_cards(
                 not_open_after = True
                 break
             if re.search(r"\bBắt\s*đầu\b", tx_cur, re.I) or is_question_screen_text(tx_cur) or (new_url and "/home-student" not in new_url):
+                _alog(account, f"[ASSIGNMENT] Đã vào màn hình bài tập: {new_url[:120] or 'đang tải...'}")
                 time.sleep(0.5)
                 return True, last_not_open_notice
             time.sleep(0.4)
@@ -359,6 +372,7 @@ def wait_for_assignment_forever(
 ) -> Any:
     """Scan `/home-student` for pending assignments until one opens or none remain."""
     print(f"\n[*] Monitoring assignments ({interval}s interval).")
+    _alog(account, f"[MONITOR] Đang theo dõi bài tập trên OnLuyen (quét mỗi {interval}s).")
     last_not_open_notice = 0.0
     cursor_map = cursors if cursors is not None else {}
     while True:
@@ -366,6 +380,7 @@ def wait_for_assignment_forever(
         try:
             state = get_page_state(cdp)
             if is_login_page(state):
+                _alog(account, "[LOGIN] Phiên bị đăng xuất — đang chờ đăng nhập lại...")
                 wait_for_login(cdp, stop_check=stop_check)
                 continue
             url = str(state.get("url") or "")
@@ -416,6 +431,7 @@ def wait_for_assignment_forever(
             raise
         except Exception as exc:
             print("[!] monitor err:", type(exc).__name__)
+            _alog(account, f"[ERROR] Lỗi quét bài tập ({type(exc).__name__}): {str(exc)[:140]}")
             time.sleep(3.0)
 
 
@@ -541,13 +557,15 @@ def _commit_and_advance(
                 logger.log_question(
                     qnum, kind, qid, qtext, opts_block, ans, solve_res.answer, solve_res.reason, True
                 )
+            _alog(account, f"[Q{qnum}] Đã bấm Trả lời và chuyển câu tiếp.")
             return "advanced", time.monotonic()
     if logger:
         logger.log_question(qnum, kind, qid, qtext, opts_block, ans, solve_res.answer, solve_res.reason, False, extra="No advance.")
+    _alog(account, f"[Q{qnum}] Đã bấm Trả lời nhưng chưa thấy chuyển câu.")
     return "stuck", 0.0
 
 
-def _wait_question_ready(cdp: CDP, stop_check: StopCheckFn) -> str | bool:
+def _wait_question_ready(cdp: CDP, stop_check: StopCheckFn, account: Any = None) -> str | bool:
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         stop_check()
@@ -560,9 +578,11 @@ def _wait_question_ready(cdp: CDP, stop_check: StopCheckFn) -> str | bool:
                 pass
             return "completed_screen"
         if is_question_screen_text(tx):
+            _alog(account, "[RUN] Đã vào màn hình câu hỏi.")
             time.sleep(3.0)
             return True
         if click_start(cdp).get("ok"):
+            _alog(account, "[RUN] Đã bấm nút Bắt đầu / Tiếp tục làm bài.")
             time.sleep(3.0)
             load_deadline = time.monotonic() + 25.0
             while time.monotonic() < load_deadline:
@@ -575,10 +595,12 @@ def _wait_question_ready(cdp: CDP, stop_check: StopCheckFn) -> str | bool:
                         pass
                     return "completed_screen"
                 if is_question_screen_text(tx2):
+                    _alog(account, "[RUN] Câu hỏi đã tải xong.")
                     time.sleep(3.0)
                     return True
                 time.sleep(0.5)
         time.sleep(0.5)
+    _alog(account, "[STUCK] Hết 30s chờ màn hình câu hỏi sẵn sàng.")
     return False
 
 
@@ -615,6 +637,7 @@ def _solve_single_step(
         qnum = str(cur.get("qnum") or qnum)
         qid = str(cur.get("qid") or qid)
     if not has_question_content(qtext):
+        _alog(account, f"[Q{qnum}] Không đọc được nội dung câu hỏi — dừng để kiểm tra.")
         return "stuck"
     if account is not None:
         with account.lock:
@@ -632,21 +655,25 @@ def _solve_single_step(
     dom_kind, dom_reason = detect_kind(cdp)
     kind = dom_kind if dom_kind and (dom_reason or {}).get("reason") not in ("DEFAULT", "NO_HEADER") else classify_question_text(qtext)
     if not kind:
+        _alog(account, f"[Q{qnum}] Không nhận diện được dạng câu hỏi ({(dom_reason or {}).get('reason', 'unknown')}).")
         return "stuck"
+    sec_label = {"mcq": "Trắc nghiệm", "truefalse": "Đúng / Sai", "essay": "Tự luận", "rewrite": "Viết lại câu"}.get(kind, str(kind))
     if account is not None:
-        sec_label = {"mcq": "Trắc nghiệm", "truefalse": "Đúng / Sai", "essay": "Tự luận", "rewrite": "Viết lại câu"}.get(kind, str(kind))
         with account.lock:
             account.current_section = sec_label
         if schedule_sync:
             schedule_sync(account)
+    _alog(account, f"[Q{qnum}] Phát hiện câu hỏi ({sec_label}).")
 
     before_prog = get_answer_progress(cdp)
     if has_answer_marker(cdp, kind).get("found"):
+        _alog(account, f"[Q{qnum}] Đã có đáp án sẵn — bỏ qua.")
         if logger:
             logger.log_question(
                 qnum, kind, qid, qtext, extract_options_block(qtext), "", "", "", False, skipped=True, skip_reason="already_answered"
             )
         if not skip_current_question(cdp).get("ok"):
+            _alog(account, f"[Q{qnum}] Không bấm được nút Bỏ qua / Tiếp theo.")
             return "stuck"
         time.sleep(min(2.0, max(0.0, float(cfg.get("question_pause_seconds") or 0))))
         return "continue"
@@ -656,10 +683,21 @@ def _solve_single_step(
         qtext_ai, _tr = augment_question_with_listening(cdp, qtext, config=cfg)
     except Exception as exc:
         print(f"[LISTENING] error: {type(exc).__name__}: {str(exc)[:160]}")
+        _alog(account, f"[LISTENING] Lỗi xử lý audio: {type(exc).__name__}")
+    _alog(account, f"[Q{qnum}] Đang hỏi AI ({provider}/{ai_mode})...")
     ans, ai_error = _ask_question_ai(ai_mode, provider, api_key, model, web_cdp, qtext_ai, kind)
     if ans is None or not ans or is_refusal_response(ans) or not is_valid_final_response(ans, kind, qtext_ai):
-        print("[!] AI rejected/failed:", str(ai_error or "")[:200])
+        err_msg = str(ai_error or "invalid/refused response")[:160]
+        print("[!] AI rejected/failed:", err_msg)
+        _alog(account, f"[Q{qnum}] AI lỗi/từ chối: {err_msg}")
+        if ai_mode == "web" and web_cdp is not None and ("NO_INPUT" in err_msg or "NO_SEND_BUTTON" in err_msg):
+            try:
+                bring_tab_to_front(web_cdp)
+                _alog(account, f"[AI] Đã chuyển Termux:X11 sang tab {provider} — vui lòng đăng nhập hoặc chọn chế độ API Key.")
+            except Exception:
+                pass
         return "stuck"
+    _alog(account, f"[Q{qnum}] AI trả lời: {clean(ans)[:90]}")
     bring_tab_to_front(cdp)
     time.sleep(0.35)
 
@@ -674,9 +712,11 @@ def _solve_single_step(
     solver = solvers[kind]
     solve_res = solver.solve(cdp, ans, question=qtext, wrong_mode=wrong_this, kind=kind) if kind in ("essay", "rewrite") else solver.solve(cdp, ans, question=qtext, wrong_mode=wrong_this)
     if not solve_res.verified:
+        _alog(account, f"[Q{qnum}] Không chọn/xác minh được đáp án ({solve_res.reason}).")
         if logger:
             logger.log_question(qnum, kind, qid, qtext, opts_block, ans, solve_res.answer or "UNVERIFIED", solve_res.reason, False)
         return "stuck"
+    _alog(account, f"[Q{qnum}] Đã chọn & xác minh: {solve_res.answer}")
 
     outcome, ans_ts = _commit_and_advance(cdp, account, qnum, kind, qid, qtext, opts_block, ans, solve_res, before_prog, logger, stop_check)
     if outcome != "advanced":
@@ -702,7 +742,7 @@ def run_assignment(
 ) -> Any:
     """Solve every open question in an assignment cleanly until ready_to_end / ready_to_submit."""
     cfg = config or get_config()
-    ready = _wait_question_ready(cdp, stop_check)
+    ready = _wait_question_ready(cdp, stop_check, account=account)
     if ready is not True:
         return ready
     solvers = {"mcq": MCQSolver(), "truefalse": TrueFalseSolver(), "essay": EssaySolver(), "rewrite": EssaySolver()}
@@ -739,6 +779,7 @@ def run_assignment(
         if qkey == last_q:
             unchanged += 1
             if unchanged > 30:
+                _alog(account, "[STUCK] Trang câu hỏi không thay đổi quá 30 lần kiểm tra.")
                 return "stuck"
             time.sleep(0.4)
             continue

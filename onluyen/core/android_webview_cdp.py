@@ -155,7 +155,12 @@ class AndroidWebViewCDP:
             if str(p.get("type") or "") == "mousePressed":
                 return _bridge_call(
                     "/click",
-                    {"tab_id": self.tab_id, "x": float(p.get("x") or 0), "y": float(p.get("y") or 0)},
+                    {
+                        "tab_id": self.tab_id,
+                        "x": float(p.get("x") or 0),
+                        "y": float(p.get("y") or 0),
+                        "from_view_pixels": False,
+                    },
                     timeout=timeout,
                 )
             return {}

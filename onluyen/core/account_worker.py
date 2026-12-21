@@ -757,6 +757,7 @@ def account_worker_loop(
     with account.lock:
         account.username = username.strip()
         account.state = "starting"
+    account.add_log(f"[START] Bắt đầu chạy {username.strip()} (chế độ AI: {ai_mode}, nguồn: {provider}).")
     logger: QuestionLogger | None = None
     try:
         cfg = account.config
@@ -766,8 +767,10 @@ def account_worker_loop(
             account.add_log("[AI] Required API key is not configured.")
             account.set_state("needs_attention")
             return
+        account.add_log("[BROWSER] Đang mở trình duyệt OnLuyen...")
         cdp, _browser, port, _proc = open_account_browser(account, DEFAULT_ONLUYEN_URL, username)
         prepare_background_page(cdp)
+        account.add_log("[PAGE] Đang chờ trang OnLuyen tải xong...")
         state: dict[str, Any] = {}
         readable = 0
         for _ in range(60):
@@ -779,21 +782,30 @@ def account_worker_loop(
             if readable >= 5:
                 break
             time.sleep(0.25)
+        loaded_url = str(state.get("url") or "").strip()
+        if loaded_url:
+            account.add_log(f"[PAGE] Đã mở: {loaded_url[:140]}")
         if is_login_page(state) or page_has_login_form(cdp):
+            account.add_log("[LOGIN] Phát hiện trang đăng nhập — đang tự điền tài khoản...")
             res = try_onluyen_login(cdp, username, password, stop_check=_stop_check)
             if res not in ("login_succeeded", "already_signed_in"):
                 account.add_log(f"[LOGIN] {res}")
                 account.set_state("needs_attention")
                 return
+            account.add_log("[LOGIN] Đăng nhập OnLuyen thành công!" if res == "login_succeeded" else "[LOGIN] Phiên đã đăng nhập sẵn.")
+        else:
+            account.add_log("[LOGIN] Đã vào phiên OnLuyen (không hiện form đăng nhập).")
         if ai_mode == "web":
             _stop_check()
             target_url = "https://chatgpt.com/" if provider == "chatgpt" else "https://gemini.google.com/app"
+            account.add_log(f"[AI] Đang mở tab Web AI ({provider}): {target_url}")
             account.web_cdp = cdp_new_tab(port, target_url)
             if not account.web_cdp:
                 account.add_log("[AI] Could not open web AI tab.")
                 account.set_state("needs_attention")
                 return
             bring_tab_to_front(cdp)
+            account.add_log(f"[AI] Đã kết nối tab {provider} (nếu chưa đăng nhập {provider}, có thể chọn API Key ở Cài đặt).")
         stamp = time.strftime("%Y%m%d_%H%M%S")
         logger = QuestionLogger(
             account.paths.answers_dir / f"onluyen_ai_answers_account_{account.number}_{stamp}.txt",
@@ -803,6 +815,7 @@ def account_worker_loop(
         with account.lock:
             account.state = "running"
             account.current_section = "Đang quét bài tập"
+        account.add_log("[SCAN] Đang quét danh sách bài tập trên OnLuyen...")
         if schedule_sync:
             schedule_sync(account, immediate=True)
 
@@ -831,6 +844,7 @@ def account_worker_loop(
                 with account.lock:
                     account.state = "finished"
                     account.completed_at = time.strftime("%H:%M:%S %d/%m/%Y")
+                account.add_log("[DONE] Tài khoản không còn bài tập chưa làm.")
                 notify_discord(account, "finished", detail="Tài khoản không còn bài tập chưa làm.")
                 return
             if not ready:
@@ -857,6 +871,7 @@ def account_worker_loop(
                     account.state = "ready_to_end"
                     account.completed_questions = prog["completed"]
                     account.total_questions = prog["total"]
+                account.add_log(f"[DONE] Đã làm xong ({prog['completed']}/{prog['total']} câu); đang mở KẾT THÚC.")
                 notify_discord(account, "ready_to_end", detail="Đã hoàn thành; đang mở KẾT THÚC.")
                 end_account_for_submit(
                     account,
@@ -873,6 +888,7 @@ def account_worker_loop(
                     account.state = "ready_to_submit"
                     account.completed_questions = prog["completed"]
                     account.total_questions = prog["total"]
+                account.add_log(f"[DONE] Đã sẵn sàng nộp bài ({prog['completed']}/{prog['total']} câu).")
                 submit_after_end(
                     account,
                     cdp,
@@ -887,9 +903,11 @@ def account_worker_loop(
                 with account.lock:
                     account.state = "finished"
                     account.completed_at = time.strftime("%H:%M:%S %d/%m/%Y")
+                account.add_log("[DONE] Bài tập đã hoàn thành.")
                 notify_discord(account, "finished", detail="Bài tập đã hoàn thành.")
                 return
             if result == "stuck":
+                account.add_log("[STUCK] Worker dừng ở bước kiểm tra an toàn — hãy mở tab Hỏi & đáp hoặc Termux:X11 để kiểm tra.")
                 account.set_state("needs_attention")
                 notify_discord(account, "needs_attention", detail="Worker dừng ở bước kiểm tra an toàn.")
                 return
@@ -902,6 +920,7 @@ def account_worker_loop(
         account.add_log("[STOP] Stop requested.")
     except CDPTransportError as exc:
         log_event("CDP", "Worker hit CDP transport error", worker=worker_id, error=exc, paths=account.paths)
+        account.add_log(f"[CDP] Mất kết nối trình duyệt: {str(exc)[:180]}")
         account.set_state("needs_attention")
     except Exception as exc:
         log_event("ERROR", "Worker stopped safely", worker=worker_id, error=exc, paths=account.paths)

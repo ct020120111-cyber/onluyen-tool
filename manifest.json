@@ -5,8 +5,8 @@
   "rollout_percent": 100,
   "paused": false,
   "bundle_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/onluyen-v3.0.0.zip",
-  "bundle_sha256": "7d2d46151e7bffe044402a604732286dce11697674548cc3629c259d790cab98",
-  "bundle_size": 1124458,
+  "bundle_sha256": "5673defd483cba1ee9971ba8e362ce6d8c38686e654cad9463fd95975f8a6e76",
+  "bundle_size": 1125924,
   "apk_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-v3.0.0.apk",
   "widget_url": "https://github.com/ct020120111-cyber/onluyen-tool/releases/download/v3.0.0-beta.1/OnLuyen-Studio-Widget-1.1.0.zip",
   "widget_sha256": "fda653121851dded0ef2a7b833e72037a542a4b2fd4f152b78c7ab3d3d5658a9",
@@ -128,12 +128,12 @@
     "onluyen/auth/users.py": "d1209bfdcbd5d01f2777842b1687962548301d83097e224bd1afc2c66400b4e5",
     "onluyen/config.py": "0430c97919d8765e57c009ca9c04856d70ca3d8ca3afa1c160172c05568ffc07",
     "onluyen/core/__init__.py": "d150391b1088fde539a10d8e3956ef6761792526b4c981145e1243f39db5c9f6",
-    "onluyen/core/account_worker.py": "6b384760160ad8f64981322689b28d8894a6c78cc05a182e3f46283bb0901f2c",
-    "onluyen/core/android_webview_cdp.py": "ff65f4f9b26911420dfbb5632da0340c17a1769c8193a2d834e0f39025d1ba26",
+    "onluyen/core/account_worker.py": "bc3d5b0d5e003dbeb2e701f655318590e209e2938f36109c059c8b6660e8c2df",
+    "onluyen/core/android_webview_cdp.py": "9d3ca5c2fb36b334f5ca7578e034b20866406f06ed05369bcf465fa35e59acdb",
     "onluyen/core/browser.py": "5f0602e1149e563e4bc0919c2bb6b2440ddbb51413b269a67aab3b7ff0fbf4e4",
     "onluyen/core/cdp.py": "07c4e3b015c1befb1793b8e5b4744c83f321286a167682fd88cf8df0068cc982",
     "onluyen/core/listening.py": "aabc07d6df0a5925a5385f75d0b7a91644c75e3c781e1688cf8b590fb043f19e",
-    "onluyen/core/navigation.py": "580ec28a1cf274507e801c63ad8a532399202bfa965b1af9323d44f1cb2019ad",
+    "onluyen/core/navigation.py": "a533a297f7f4f5d0ada427fb4691e5c22381364fb9bf62481f70243e392d7c09",
     "onluyen/core/question_map.py": "17c8c4af64cd8a03a0a8613d06bac09245d2e551d78ae3258cbc35e0991fe5f8",
     "onluyen/core/recorder.py": "fd07950e42f889a7a5726ba44089a351f0a345adaf7b6e2817ac6ce65f22e614",
     "onluyen/core/scoring.py": "76693c90edb73c47dc8ffe16cf8d5fa8a654e9e06e9c6c400a44cfd9c4481c73",
@@ -212,6 +212,6 @@
     "tools/measure_ui_perf.py": "37f16bed3ea0e238fd2b258a29fb4399d5316c2ff9bb06df31fbee32f3f2436c",
     "tools/smoke_sandbox.ps1": "93a40d36639685f627e5ac4869432ea2ac30863f89c3d275209bb26c85188605"
   },
-  "apk_sha256": "da5107262631756f9f42c2377ec6a9f49c3a61e658148e00310810c5f93e7e7c",
-  "apk_version_code": 12
+  "apk_sha256": "cdeeea3067ae0b5fe4d401576ebd12f2af95bbe6a51c319be0fe304d2b756363",
+  "apk_version_code": 13
 }

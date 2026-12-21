@@ -117,7 +117,7 @@ object EmbeddedBrowserBridge {
       onTap = { x, y ->
         val tid = activeMirrorTabId
         if (tid.isNotBlank()) {
-          dispatchClick(tid, x, y)
+          dispatchClick(tid, x, y, fromViewPixels = true)
         }
       },
     )
@@ -228,6 +228,7 @@ object EmbeddedBrowserBridge {
         setAcceptThirdPartyCookies(wv, true)
       }
       val holder = TabHolder(id = tabId, webView = wv, currentUrl = initialUrl)
+      try { wv.resumeTimers() } catch (_: Throwable) {}
       wv.addJavascriptInterface(
         object {
           @JavascriptInterface
@@ -363,8 +364,54 @@ object EmbeddedBrowserBridge {
     }
   }
 
-  private fun dispatchClick(tabId: String, x: Float, y: Float): JSONObject {
+  private fun dispatchClick(
+    tabId: String,
+    x: Float,
+    y: Float,
+    fromViewPixels: Boolean = false,
+  ): JSONObject {
     val holder = tabs[tabId] ?: return JSONObject().put("ok", false).put("error", "Tab not found: $tabId")
+    var viewW = DEFAULT_VIEW_W
+    var viewH = DEFAULT_VIEW_H
+    runOnMainSync {
+      viewW = holder.webView.width.coerceAtLeast(DEFAULT_VIEW_W)
+      viewH = holder.webView.height.coerceAtLeast(DEFAULT_VIEW_H)
+    }
+    // Convert view pixels (from Termux:X11 taps) to CSS viewport coordinates, then trigger a real
+    // DOM pointer/mouse/click sequence because detached offscreen WebViews drop MotionEvents.
+    val clickJs = """
+      (() => {
+        const rx = ${x.toDouble()}, ry = ${y.toDouble()};
+        const fromView = ${if (fromViewPixels) "true" else "false"};
+        const vw = $viewW, vh = $viewH;
+        const cx = fromView ? (rx * (window.innerWidth || vw) / vw) : rx;
+        const cy = fromView ? (ry * (window.innerHeight || vh) / vh) : ry;
+        const el = document.elementFromPoint(cx, cy);
+        if (!el) return { ok: false, reason: 'NO_ELEMENT', cx, cy };
+        const clickable = el.closest('button,a,[role="button"],[role="radio"],[role="checkbox"],[role="option"],label,input,select,textarea,[onclick]') || el;
+        try { clickable.focus({ preventScroll: true }); } catch (_) {}
+        const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy };
+        for (const ev of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+          try {
+            const Ctor = ev.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+            el.dispatchEvent(new Ctor(ev, opts));
+          } catch (_) {}
+        }
+        try {
+          if (typeof el.click === 'function') el.click();
+          else if (clickable !== el && typeof clickable.click === 'function') clickable.click();
+        } catch (e) {
+          return { ok: false, reason: 'CLICK_ERR', error: String(e) };
+        }
+        return { ok: true, method: 'dom-point', tag: (clickable.tagName || '').toLowerCase(), cx, cy };
+      })()
+    """.trimIndent()
+    val domRes = evalJs(tabId, clickJs, awaitPromise = false, timeoutMs = 5000L)
+    val innerRes = domRes.optJSONObject("value")
+    if (domRes.optBoolean("ok", false) && innerRes != null && innerRes.optBoolean("ok", false)) {
+      return innerRes
+    }
+    // Fallback to raw Android MotionEvent for non-DOM surfaces (canvas/iframe).
     runOnMainSync {
       val now = SystemClock.uptimeMillis()
       val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
@@ -374,7 +421,7 @@ object EmbeddedBrowserBridge {
       down.recycle()
       up.recycle()
     }
-    return JSONObject().put("ok", true)
+    return JSONObject().put("ok", true).put("method", "motion-event")
   }
 
   private fun insertText(tabId: String, text: String): JSONObject {
@@ -471,6 +518,7 @@ object EmbeddedBrowserBridge {
       return 200 to JSONObject()
         .put("ok", true)
         .put("tabs", tabs.size)
+        .put("active_mirror_tab", activeMirrorTabId)
         .put("sdk", Build.VERSION.SDK_INT)
         .put("x11_mirror_connected", X11FrameMirror.isConnected())
         .put("x11_frames_sent", X11FrameMirror.getFramesSent())
@@ -520,7 +568,8 @@ object EmbeddedBrowserBridge {
       "/click" -> {
         val x = body.optDouble("x", 0.0).toFloat()
         val y = body.optDouble("y", 0.0).toFloat()
-        200 to dispatchClick(tabId, x, y)
+        val fromView = body.optBoolean("from_view_pixels", false)
+        200 to dispatchClick(tabId, x, y, fromViewPixels = fromView)
       }
       "/type" -> {
         200 to insertText(tabId, body.optString("text"))
@@ -538,7 +587,10 @@ object EmbeddedBrowserBridge {
               TermuxX11Manager.launchTermuxX11(ctx)
             }
           }
-          mainHandler.post { overlayListener?.invoke(h.webView, h.currentTitle.ifBlank { h.currentUrl.ifBlank { tabId } }) }
+          mainHandler.post {
+            try { h.webView.resumeTimers() } catch (_: Throwable) {}
+            overlayListener?.invoke(h.webView, h.currentTitle.ifBlank { h.currentUrl.ifBlank { tabId } })
+          }
           200 to JSONObject().put("ok", true).put("x11_mirror", X11FrameMirror.isConnected())
         } else {
           404 to JSONObject().put("ok", false).put("error", "Tab not found")

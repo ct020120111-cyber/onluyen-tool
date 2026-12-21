@@ -27,7 +27,7 @@ class OnLuyenServerService : Service() {
     private const val CHANNEL_ID = "onluyen_studio_server"
     private const val NOTIF_ID = 5201
 
-    const val BUILD_LABEL = "v3.0.0 · Build 12"
+    const val BUILD_LABEL = "v3.0.0 · Build 13"
 
     @Volatile
     var serverPort: Int = 0
