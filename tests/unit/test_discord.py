@@ -335,6 +335,71 @@ class TestDiscordUnits(unittest.TestCase):
                 self.assertNotIn("tok1.tok2.tok3", cfg_cli.paths.dashboard_settings_file.read_text(encoding="utf-8"))
                 self.assertNotIn("adm-sec-123", cfg_cli.paths.dashboard_settings_file.read_text(encoding="utf-8"))
 
+    def test_guild_ids_never_caches_empty_or_error_and_key_request_sync(self) -> None:
+        from types import SimpleNamespace
+        from onluyen.auth.github_key_vault import GitHubKeyVault, MultiKeyVault
+        from onluyen.auth.users import AuthService
+        from onluyen.discord.channels import DiscordRestClient, auto_map_guild_channels
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+            cfg.set_secret("discord_bot_token", "t1.t2.t3")
+            client = DiscordRestClient(config=cfg)
+            calls = [0]
+
+            def _fake_req(method, path, payload=None, bot_token="", timeout=12.0):
+                calls[0] += 1
+                if path == "/users/@me/guilds":
+                    if calls[0] == 1:
+                        return []  # bot not invited yet
+                    return [{"id": "999888777666555444"}]
+                if path == "/guilds/999888777666555444/channels":
+                    return [{"id": "111222333444555666", "type": 0, "name": "yeu-cau-key"}]
+                return []
+
+            with patch.object(client, "request", side_effect=_fake_req):
+                # First call returns [] -> must NOT be cached!
+                self.assertEqual(client.guild_ids("t1.t2.t3"), [])
+                # Second call MUST hit API again and find the newly joined server
+                ok_map, _msg, mapped = auto_map_guild_channels(client, "t1.t2.t3", force=True)
+                self.assertTrue(ok_map)
+                self.assertEqual(mapped.get("yeucaukey"), "111222333444555666")
+                self.assertGreaterEqual(calls[0], 2)
+
+            # Test cross-device key_request submit & admin pull
+            reqs_store: list[dict[str, object]] = []
+
+            def _fake_http(url: str, method: str = "GET", headers=None, json_body=None, **_k):
+                import json as _j
+                if url.endswith("/vault/key-requests/submit"):
+                    reqs_store.append(dict(json_body["request"]))
+                    return SimpleNamespace(status=200, body=b'{"ok":true}')
+                if url.endswith("/vault/key-requests/pull"):
+                    return SimpleNamespace(status=200, body=_j.dumps({"ok": True, "requests": reqs_store}).encode("utf-8"))
+                raise AssertionError(f"Unexpected url {url}")
+
+            cfg.update({"github_key_vault_proxy_url": "https://proxy.example.workers.dev"})
+            cfg.set_secret("github_key_vault_admin_secret", "sec-xyz")
+            gh = GitHubKeyVault(config=cfg)
+            mv = MultiKeyVault(discord_vault=None, github_vault=gh)
+            auth = AuthService(config=cfg, paths=paths)
+            auth.ensure_initialized()
+            notified: list[tuple[str, dict[str, object]]] = []
+            with patch("onluyen.auth.github_key_vault.http_request", side_effect=_fake_http):
+                ok_sub, _ = gh.submit_key_request({
+                    "id": "REQTEST01",
+                    "username": "phone_user",
+                    "username_key": "phone_user",
+                    "status": "pending",
+                    "created_at": 1700000001.0,
+                })
+                self.assertTrue(ok_sub)
+                added = mv.pull_key_requests_into_auth(auth, notify_discord=lambda ev, d: notified.append((ev, d)))
+                self.assertEqual(added, 1)
+                self.assertEqual(notified[0][0], "key_request")
+                self.assertEqual(notified[0][1]["entry"]["username"], "phone_user")
+
 
 if __name__ == "__main__":
     unittest.main()

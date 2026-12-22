@@ -55,9 +55,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.onluyen.quizpeek.auth.AuthUser
+import com.onluyen.quizpeek.auth.QuizPeekAuthManager
 import com.onluyen.quizpeek.data.QuizPeekPrefs
 import com.onluyen.quizpeek.service.QuizPeekOverlayService
 import com.onluyen.quizpeek.ui.GeminiLoginActivity
+import com.onluyen.quizpeek.ui.QuizPeekAuthScreen
 import com.onluyen.quizpeek.update.QuizPeekAutoUpdater
 import com.onluyen.quizpeek.update.QuizPeekUpdateInfo
 import java.io.File
@@ -85,6 +88,14 @@ class MainActivity : ComponentActivity() {
   private var updateError by mutableStateOf("")
   private var downloadedUpdateApk by mutableStateOf<File?>(null)
   private var awaitingUnknownSources by mutableStateOf(false)
+  private var accountLoggedIn by mutableStateOf(false)
+  private var accountUsername by mutableStateOf("")
+  private var accountEmail by mutableStateOf("")
+  private var accountRole by mutableStateOf("user")
+  private var accountLicenseStatus by mutableStateOf("Chưa có key")
+  private var authBusy by mutableStateOf(false)
+  private var authError by mutableStateOf("")
+  private var authSuccess by mutableStateOf("")
   private val updateExecutor = Executors.newSingleThreadExecutor()
 
   private val notifPermLauncher = registerForActivityResult(
@@ -140,6 +151,10 @@ class MainActivity : ComponentActivity() {
       }
     }
     checkForUpdateAsync(manual = false)
+    handleOAuthRedirectIntent(intent)
+    if (accountLoggedIn && prefs.accountToken.isNotBlank() && prefs.accountUsernameKey.isNotBlank()) {
+      refreshAccountSessionAsync()
+    }
 
     setContent {
       Surface(
@@ -149,9 +164,148 @@ class MainActivity : ComponentActivity() {
           .safeDrawingPadding(),
         color = Color(0xFF090D13),
       ) {
-        MainControlScreen()
+        if (!accountLoggedIn) {
+          QuizPeekAuthScreen(
+            savedUsername = prefs.rememberedUsername,
+            isBusy = authBusy,
+            errorText = authError,
+            successText = authSuccess,
+            onLogin = { u, p, rem -> performPasswordLogin(u, p, rem) },
+            onRegister = { u, e, p -> performRegister(u, e, p) },
+            onGoogleLogin = { startGoogleSignIn() },
+            onOpenDiscord = { openExternalUrl(QuizPeekAuthManager.DISCORD_INVITE_URL) },
+            onClearFeedback = { authError = ""; authSuccess = "" },
+          )
+        } else {
+          MainControlScreen()
+        }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    handleOAuthRedirectIntent(intent)
+  }
+
+  private fun applyAuthenticatedUser(user: AuthUser, remember: Boolean? = null) {
+    prefs.accountLoggedIn = true
+    prefs.accountUsername = user.username
+    prefs.accountUsernameKey = user.usernameKey
+    prefs.accountEmail = user.email
+    prefs.accountRole = user.role
+    prefs.accountProvider = user.provider
+    prefs.accountToken = user.token
+    prefs.accountLicenseKey = user.licenseKey
+    prefs.accountLicenseStatus = user.licenseStatus
+    if (remember == true) prefs.rememberedUsername = user.username
+    else if (remember == false) prefs.rememberedUsername = ""
+    accountLoggedIn = true
+    accountUsername = user.username
+    accountEmail = user.email
+    accountRole = user.role
+    accountLicenseStatus = user.licenseStatus
+  }
+
+  private fun performPasswordLogin(username: String, password: String, remember: Boolean) {
+    if (authBusy) return
+    authBusy = true
+    authError = ""
+    authSuccess = ""
+    updateExecutor.execute {
+      val res = QuizPeekAuthManager.login(username, password)
+      runOnUiThread {
+        authBusy = false
+        if (res.ok && res.user != null) {
+          applyAuthenticatedUser(res.user, remember = remember)
+          authSuccess = res.message
+        } else {
+          authError = res.message
+        }
+      }
+    }
+  }
+
+  private fun performRegister(username: String, email: String, password: String) {
+    if (authBusy) return
+    authBusy = true
+    authError = ""
+    authSuccess = ""
+    updateExecutor.execute {
+      val res = QuizPeekAuthManager.register(username, email, password)
+      runOnUiThread {
+        authBusy = false
+        if (res.ok && res.user != null) {
+          applyAuthenticatedUser(res.user, remember = true)
+          authSuccess = res.message
+        } else {
+          authError = res.message
+        }
+      }
+    }
+  }
+
+  private fun startGoogleSignIn() {
+    authError = ""
+    authSuccess = ""
+    try {
+      QuizPeekAuthManager.startGoogleOAuthInBrowser(this)
+    } catch (t: Throwable) {
+      authError = "Không mở được trình duyệt đăng nhập Google: ${t.message ?: t.javaClass.simpleName}"
+    }
+  }
+
+  private fun handleOAuthRedirectIntent(intent: Intent?) {
+    val data = intent?.data ?: return
+    if (data.scheme != QuizPeekAuthManager.GOOGLE_REDIRECT_SCHEME) return
+    authBusy = true
+    authError = ""
+    authSuccess = "Đang xác minh tài khoản Google…"
+    updateExecutor.execute {
+      val res = QuizPeekAuthManager.exchangeGoogleRedirect(applicationContext, data)
+      runOnUiThread {
+        authBusy = false
+        if (res.ok && res.user != null) {
+          applyAuthenticatedUser(res.user, remember = true)
+          authSuccess = res.message
+        } else {
+          authSuccess = ""
+          authError = res.message
+        }
+      }
+    }
+  }
+
+  private fun refreshAccountSessionAsync() {
+    val uk = prefs.accountUsernameKey
+    val tok = prefs.accountToken
+    if (uk.isBlank() || tok.isBlank()) return
+    updateExecutor.execute {
+      val res = QuizPeekAuthManager.refreshMe(uk, tok)
+      runOnUiThread {
+        if (res.ok && res.user != null) {
+          applyAuthenticatedUser(res.user)
+        }
+      }
+    }
+  }
+
+  private fun logoutAccount() {
+    stopBubble()
+    prefs.clearAccountSession()
+    accountLoggedIn = false
+    accountUsername = ""
+    accountEmail = ""
+    accountRole = "user"
+    accountLicenseStatus = "Chưa có key"
+    authError = ""
+    authSuccess = ""
+  }
+
+  private fun openExternalUrl(url: String) {
+    try {
+      startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: Throwable) {}
   }
 
   override fun onResume() {
@@ -258,6 +412,11 @@ class MainActivity : ComponentActivity() {
     newChatOnSolve = prefs.newChatOnSolve
     lastAnswer = prefs.lastAnswer
     lastLabel = prefs.lastQuestionLabel
+    accountLoggedIn = prefs.accountLoggedIn
+    accountUsername = prefs.accountUsername
+    accountEmail = prefs.accountEmail
+    accountRole = prefs.accountRole
+    accountLicenseStatus = prefs.accountLicenseStatus
   }
 
   private fun startBubbleFlow() {
@@ -431,6 +590,55 @@ class MainActivity : ComponentActivity() {
                 fontWeight = FontWeight.Bold,
               )
             }
+          }
+        }
+      }
+
+      // Account bar
+      SectionCard {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.weight(1f)) {
+            Box(
+              modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(0x336857F5)),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(
+                accountUsername.firstOrNull()?.uppercaseChar()?.toString() ?: "U",
+                color = Color(0xFFC4B5FD),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+              )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                accountUsername.ifBlank { "Người dùng" },
+                color = Color(0xFFF0F4F8),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Text(
+                if (accountEmail.isNotBlank()) "$accountEmail · $accountLicenseStatus" else accountLicenseStatus,
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+          }
+          OutlinedButton(
+            onClick = { logoutAccount() },
+            shape = RoundedCornerShape(9.dp),
+          ) {
+            Text("Đăng xuất", color = Color(0xFFFF8A9B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
           }
         }
       }

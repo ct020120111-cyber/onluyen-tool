@@ -314,6 +314,8 @@ class DiscordRestClient:
         self.api_base = api_base.rstrip("/")
         self._meta_lock = threading.Lock()
         self._meta_cache: dict[str, Any] = {"flags": {}, "guilds": {}, "guild_meta": {}}
+        self.last_guilds_error: str = ""
+        self.last_guilds_status: int = 0
 
     def token(self) -> str:
         return get_bot_token(self.config)
@@ -399,23 +401,45 @@ class DiscordRestClient:
     def message_content_enabled(self, token: str = "") -> bool:
         return bool(self.app_flags(token) & ((1 << 15) | (1 << 14)))
 
-    def guild_ids(self, token: str = "") -> list[str]:
+    def guild_ids(self, token: str = "", force_refresh: bool = False) -> list[str]:
         tok = str(token or self.token()).strip()
         if not tok:
+            self.last_guilds_status = 0
+            self.last_guilds_error = "Chưa cấu hình Discord Bot Token."
             return []
         now = time.time()
-        with self._meta_lock:
-            cached = self._meta_cache["guilds"].get(tok)
-            if cached and (now - cached[1]) < 600:
-                return list(cached[0])
+        if not force_refresh:
+            with self._meta_lock:
+                cached = self._meta_cache["guilds"].get(tok)
+                # Only reuse non-empty guild lists (never lock in a stale [] or transient failure).
+                if cached and cached[0] and (now - cached[1]) < 120:
+                    return list(cached[0])
         guilds: list[str] = []
+        fetch_ok = False
+        self.last_guilds_status = 0
+        self.last_guilds_error = ""
         try:
-            data = self.request("GET", "/users/@me/guilds", None, tok) or []
-            guilds = [str(g.get("id")) for g in data if isinstance(g, dict) and g.get("id")]
-        except (NetError, OSError, ValueError):
-            guilds = []
+            data = self.request("GET", "/users/@me/guilds", None, tok)
+            if isinstance(data, list):
+                guilds = [str(g.get("id")) for g in data if isinstance(g, dict) and g.get("id")]
+                fetch_ok = True
+                self.last_guilds_status = 200
+            else:
+                self.last_guilds_error = f"Phản hồi /users/@me/guilds không hợp lệ ({type(data).__name__})."
+        except NetError as exc:
+            self.last_guilds_status = int(exc.status or 0)
+            self.last_guilds_error = (
+                "Token Bot Discord không hợp lệ hoặc đã bị thu hồi (HTTP 401)."
+                if exc.status == 401
+                else f"Discord API lỗi HTTP {exc.status}: {exc}"
+            )
+        except (OSError, ValueError) as exc:
+            self.last_guilds_error = f"Lỗi mạng khi kiểm tra server Discord: {type(exc).__name__}: {exc}"
         with self._meta_lock:
-            self._meta_cache["guilds"][tok] = (guilds, now)
+            if fetch_ok and guilds:
+                self._meta_cache["guilds"][tok] = (guilds, now)
+            else:
+                self._meta_cache["guilds"].pop(tok, None)
         return guilds
 
     def guild_meta(self, guild_id: str, token: str = "") -> dict[str, Any]:
@@ -515,9 +539,16 @@ def auto_map_guild_channels(
     tok = str(token or client.token()).strip()
     if not tok:
         return False, "Chưa cấu hình Discord Bot Token.", {}
-    guilds = client.guild_ids(tok)
+    guilds = client.guild_ids(tok, force_refresh=True)
     if not guilds:
-        return False, "Bot chưa tham gia server Discord nào.", {}
+        err = getattr(client, "last_guilds_error", "")
+        if err:
+            return False, err, {}
+        inv = bot_invite_url(tok)
+        bid = bot_user_id_from_token(tok)
+        extra = f" (Bot ID: {bid})" if bid else ""
+        hint = f" Mời Bot vào server: {inv}" if inv else ""
+        return False, f"Bot chưa tham gia server Discord nào{extra}.{hint}", {}
     channels_cfg = dict(client.config.get("discord_channels") or {})
     all_channels: list[tuple[str, str, str]] = []
     for gid in guilds:

@@ -11,7 +11,12 @@
 const DEFAULT_REPO = "ct020120111-cyber/onluyen-key-vault";
 const DEFAULT_PATH = "vault/keys.json";
 const DEFAULT_BOT_CONFIG_PATH = "vault/bot_config.json";
+const DEFAULT_KEY_REQUESTS_PATH = "vault/key_requests.json";
+const DEFAULT_USERS_PATH = "vault/users.json";
 const GITHUB_API = "https://api.github.com";
+const ALLOWED_GOOGLE_CLIENT_IDS = new Set([
+  "379835639374-83m2u1e4drdenc5tmobjkuiha7ljmlfj.apps.googleusercontent.com",
+]);
 
 let cachedVault = null;
 let cachedSha = "";
@@ -223,6 +228,275 @@ async function putVault(env, data, sha, message) {
   return { ok: true, conflict: false, status: res.status };
 }
 
+async function pbkdf2Hash(password, saltHex) {
+  const enc = new TextEncoder();
+  const keyMat = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const saltBytes = new Uint8Array(saltHex.match(/.{1,2}/g).map((b) => parseInt(b, 16)));
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBytes, iterations: 100000, hash: "SHA-256" },
+    keyMat,
+    256,
+  );
+  return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomHex(byteLen = 16) {
+  const arr = new Uint8Array(byteLen);
+  crypto.getRandomValues(arr);
+  return [...arr].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function timingSafeHexEqual(a, b) {
+  const s1 = String(a || "");
+  const s2 = String(b || "");
+  if (!s1 || s1.length !== s2.length) return false;
+  let diff = 0;
+  for (let i = 0; i < s1.length; i++) diff |= s1.charCodeAt(i) ^ s2.charCodeAt(i);
+  return diff === 0;
+}
+
+function buildPublicUser(u, licRecord) {
+  const lic = licRecord && licRecord.license ? licRecord.license : null;
+  return {
+    username: u.username,
+    username_key: u.username_key,
+    email: u.email || "",
+    role: u.role || "user",
+    provider: u.provider || "password",
+    status: u.status || "active",
+    created_at_str: u.created_at_str || "",
+    license: lic,
+  };
+}
+
+async function lookupLicenseForUser(env, uk, email) {
+  try {
+    const { data } = await fetchVault(env, false);
+    const recs = data.records || {};
+    let found = (uk && recs[uk]) || (email && recs[email]) || null;
+    if (!found) {
+      for (const rec of Object.values(recs)) {
+        if (recordMatchesUser(rec, uk, email)) {
+          found = rec;
+          break;
+        }
+      }
+    }
+    return found ? sanitizeRecord(found) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function findUsersMap(env) {
+  const usersPath = String(env.GITHUB_USERS_PATH || DEFAULT_USERS_PATH).trim();
+  const { data, sha } = await fetchRepoJson(env, usersPath);
+  const users = data && typeof data.users === "object" && data.users ? { ...data.users } : {};
+  return { usersPath, users, sha };
+}
+
+function nowVnStr() {
+  const d = new Date(Date.now() + 7 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} ${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`;
+}
+
+async function handleAppAuth(request, env, path) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResp({ ok: false, message: "Dữ liệu gửi lên không hợp lệ." }, 400);
+  }
+
+  if (path === "/auth/register") {
+    const username = String(body.username || "").trim();
+    const uk = normIdent(username);
+    const email = normIdent(body.email);
+    const password = String(body.password || "");
+    if (!/^[a-zA-Z0-9._@-]{3,40}$/.test(username)) {
+      return jsonResp({ ok: false, message: "Tên tài khoản phải từ 3–40 ký tự (chữ, số, ., _, -, @)." }, 400);
+    }
+    if (uk === "admin") {
+      return jsonResp({ ok: false, message: "Không thể đăng ký tên tài khoản admin." }, 400);
+    }
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return jsonResp({ ok: false, message: "Vui lòng nhập email khôi phục hợp lệ." }, 400);
+    }
+    if (password.length < 6 || password.length > 128) {
+      return jsonResp({ ok: false, message: "Mật khẩu phải từ 6 đến 128 ký tự." }, 400);
+    }
+    const salt = randomHex(16);
+    const hash = await pbkdf2Hash(password, salt);
+    const token = randomHex(24);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { usersPath, users, sha } = await findUsersMap(env);
+      if (users[uk]) {
+        return jsonResp({ ok: false, message: "Tên tài khoản đã tồn tại." }, 409);
+      }
+      const dupEmail = Object.values(users).find((x) => x && normIdent(x.email) === email);
+      if (dupEmail) {
+        return jsonResp({ ok: false, message: "Email này đã được đăng ký." }, 409);
+      }
+      const rec = {
+        username,
+        username_key: uk,
+        email,
+        role: "user",
+        provider: "password",
+        status: "active",
+        pw_salt: salt,
+        pw_hash: hash,
+        created_at: Date.now() / 1000,
+        created_at_str: nowVnStr(),
+        session_token_hash: await pbkdf2Hash(token, "sess-v1"),
+      };
+      users[uk] = rec;
+      const saved = await putRepoJson(
+        env,
+        usersPath,
+        { v: 1, updated_at: Date.now() / 1000, users },
+        sha,
+        `auth: register ${uk}`,
+      );
+      if (saved.ok) {
+        const licRec = await lookupLicenseForUser(env, uk, email);
+        return jsonResp({
+          ok: true,
+          token,
+          user: buildPublicUser(rec, licRec),
+          message: "Đăng ký tài khoản thành công!",
+        });
+      }
+      if (!saved.conflict) return jsonResp({ ok: false, message: `Lỗi lưu tài khoản (${saved.status}).` }, 502);
+    }
+    return jsonResp({ ok: false, message: "Hệ thống bận, vui lòng thử lại." }, 409);
+  }
+
+  if (path === "/auth/login") {
+    const rawUser = String(body.username || "").trim();
+    const uk = normIdent(rawUser);
+    const password = String(body.password || "");
+    if (!uk || !password) {
+      return jsonResp({ ok: false, message: "Vui lòng nhập tên tài khoản và mật khẩu." }, 400);
+    }
+    const { usersPath, users, sha } = await findUsersMap(env);
+    let rec = users[uk];
+    if (!rec) {
+      rec = Object.values(users).find((x) => x && (normIdent(x.email) === uk || normIdent(x.username) === uk));
+    }
+    if (!rec || !rec.pw_salt || !rec.pw_hash) {
+      return jsonResp({ ok: false, message: "Tài khoản không tồn tại hoặc đăng nhập bằng Google." }, 401);
+    }
+    if (rec.status === "locked" || rec.status === "revoked") {
+      return jsonResp({ ok: false, message: "Tài khoản đang bị khóa bởi Admin." }, 403);
+    }
+    const actual = await pbkdf2Hash(password, rec.pw_salt);
+    if (!timingSafeHexEqual(actual, rec.pw_hash)) {
+      return jsonResp({ ok: false, message: "Mật khẩu không chính xác." }, 401);
+    }
+    const token = randomHex(24);
+    rec.session_token_hash = await pbkdf2Hash(token, "sess-v1");
+    rec.last_login_at_str = nowVnStr();
+    users[rec.username_key] = rec;
+    await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: login ${rec.username_key}`).catch(() => {});
+    const licRec = await lookupLicenseForUser(env, rec.username_key, rec.email);
+    return jsonResp({
+      ok: true,
+      token,
+      user: buildPublicUser(rec, licRec),
+      message: "Đăng nhập thành công!",
+    });
+  }
+
+  if (path === "/auth/google") {
+    const idToken = String(body.id_token || "").trim();
+    if (!idToken) {
+      return jsonResp({ ok: false, message: "Thiếu Google id_token." }, 400);
+    }
+    const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+    if (!verifyRes.ok) {
+      return jsonResp({ ok: false, message: "Không xác minh được tài khoản Google." }, 401);
+    }
+    const info = await verifyRes.json().catch(() => null);
+    if (!info || !info.email || info.email_verified === "false") {
+      return jsonResp({ ok: false, message: "Email Google chưa được xác minh." }, 401);
+    }
+    const extraAud = String(env.ALLOWED_GOOGLE_CLIENT_IDS || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowed = new Set([...ALLOWED_GOOGLE_CLIENT_IDS, ...extraAud]);
+    if (info.aud && !allowed.has(String(info.aud))) {
+      return jsonResp({ ok: false, message: "Google Client ID không hợp lệ." }, 401);
+    }
+    const email = normIdent(info.email);
+    const localBase = emailLocal(email).replace(/[^a-z0-9._-]/g, "") || "googleuser";
+    const token = randomHex(24);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { usersPath, users, sha } = await findUsersMap(env);
+      let rec = Object.values(users).find(
+        (x) => x && ((x.google_sub && x.google_sub === String(info.sub || "")) || normIdent(x.email) === email),
+      );
+      if (!rec) {
+        let unameKey = localBase;
+        let idx = 1;
+        while (users[unameKey] && unameKey !== "admin") {
+          unameKey = `${localBase}${idx++}`;
+        }
+        rec = {
+          username: unameKey,
+          username_key: unameKey,
+          email,
+          google_sub: String(info.sub || ""),
+          display_name: String(info.name || unameKey).slice(0, 80),
+          role: "user",
+          provider: "google",
+          status: "active",
+          created_at: Date.now() / 1000,
+          created_at_str: nowVnStr(),
+        };
+      }
+      if (rec.status === "locked" || rec.status === "revoked") {
+        return jsonResp({ ok: false, message: "Tài khoản đang bị khóa bởi Admin." }, 403);
+      }
+      rec.google_sub = String(info.sub || rec.google_sub || "");
+      rec.session_token_hash = await pbkdf2Hash(token, "sess-v1");
+      rec.last_login_at_str = nowVnStr();
+      users[rec.username_key] = rec;
+      const saved = await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: google ${rec.username_key}`);
+      if (saved.ok) {
+        const licRec = await lookupLicenseForUser(env, rec.username_key, email);
+        return jsonResp({
+          ok: true,
+          token,
+          user: buildPublicUser(rec, licRec),
+          message: "Đăng nhập Google thành công!",
+        });
+      }
+      if (!saved.conflict) return jsonResp({ ok: false, message: `Lỗi lưu tài khoản Google (${saved.status}).` }, 502);
+    }
+    return jsonResp({ ok: false, message: "Hệ thống bận, vui lòng thử lại." }, 409);
+  }
+
+  if (path === "/auth/me") {
+    const token = String(body.token || "").trim();
+    const uk = normIdent(body.username_key);
+    if (!token || !uk) return jsonResp({ ok: false, authenticated: false }, 401);
+    const { users } = await findUsersMap(env);
+    const rec = users[uk];
+    if (!rec || !rec.session_token_hash) return jsonResp({ ok: false, authenticated: false }, 401);
+    const h = await pbkdf2Hash(token, "sess-v1");
+    if (!timingSafeHexEqual(h, rec.session_token_hash)) {
+      return jsonResp({ ok: false, authenticated: false }, 401);
+    }
+    const licRec = await lookupLicenseForUser(env, rec.username_key, rec.email);
+    return jsonResp({ ok: true, authenticated: true, user: buildPublicUser(rec, licRec) });
+  }
+
+  return jsonResp({ ok: false, message: "not_found" }, 404);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
@@ -359,7 +633,38 @@ async function putRepoJson(env, filePath, data, sha, message) {
   return { ok: true, conflict: false, status: res.status };
 }
 
-// Self-service single-user key push: lets APK/PC clients immediately sync newly activated
+function sanitizeKeyRequest(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim().toUpperCase().slice(0, 32);
+  const username = String(raw.username || "").trim().slice(0, 64);
+  const uk = String(raw.username_key || username).trim().toLowerCase().slice(0, 64);
+  if (!id || !username || !uk || uk === "admin") return null;
+  const dev = raw.device && typeof raw.device === "object" ? raw.device : {};
+  return {
+    id,
+    username,
+    username_key: uk,
+    email: String(raw.email || "").trim().toLowerCase().slice(0, 120),
+    suggested_key: String(raw.suggested_key || "").trim().slice(0, 120),
+    issued_key: String(raw.issued_key || "").trim().slice(0, 120),
+    hours: raw.hours === null || raw.hours === undefined ? null : Number(raw.hours),
+    status: ["pending", "created", "activated"].includes(String(raw.status || "")) ? String(raw.status) : "pending",
+    created_at: Number(raw.created_at || 0) || Date.now() / 1000,
+    created_at_str: String(raw.created_at_str || "").slice(0, 40),
+    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
+    device: {
+      hostname: String(dev.hostname || "?").slice(0, 80),
+      os: String(dev.os || "?").slice(0, 80),
+      device_id: String(dev.device_id || "").slice(0, 64),
+      summary: String(dev.summary || "").slice(0, 180),
+      is_mobile: Boolean(dev.is_mobile),
+    },
+    message_id: String(raw.message_id || "").slice(0, 40),
+  };
+}
+
+// Public key-request submit: lets any phone/PC client report a key request directly to
+// the private repo so the Admin PC Dashboard & Discord Bot receive it immediately.
     // VIP / dynamic / issued / admin-granted keys to the private GitHub vault without holding
     // VAULT_ADMIN_SECRET. Cannot delete, revoke, or overwrite admin-deleted records.
     if (request.method === "POST" && path === "/vault/push-user") {
@@ -509,6 +814,114 @@ async function putRepoJson(env, filePath, data, sha, message) {
           if (!res.conflict) {
             return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);
           }
+        } catch (err) {
+          return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+        }
+      }
+      return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
+    }
+
+    if (request.method === "POST" && (path === "/auth/register" || path === "/auth/login" || path === "/auth/google" || path === "/auth/me")) {
+      try {
+        return await handleAppAuth(request, env, path);
+      } catch (err) {
+        return jsonResp({ ok: false, message: String(err.message || err) }, 502);
+      }
+    }
+
+    // Public key-request submit (no admin secret required; validated & bounded)
+    if (request.method === "POST" && path === "/vault/key-requests/submit") {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, error: "invalid_json" }, 400);
+      }
+      const reqItem = sanitizeKeyRequest(body.request);
+      if (!reqItem) {
+        return jsonResp({ ok: false, error: "invalid_request" }, 400);
+      }
+      const krPath = String(env.GITHUB_KEY_REQUESTS_PATH || DEFAULT_KEY_REQUESTS_PATH).trim();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data: prev, sha } = await fetchRepoJson(env, krPath);
+          const list = Array.isArray(prev?.requests) ? [...prev.requests] : [];
+          const idx = list.findIndex((x) => x && x.id === reqItem.id);
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...reqItem, updated_at: Date.now() / 1000 };
+          } else {
+            list.unshift(reqItem);
+          }
+          const trimmed = list.slice(0, 100);
+          const res = await putRepoJson(
+            env,
+            krPath,
+            { v: 1, updated_at: Date.now() / 1000, requests: trimmed },
+            sha,
+            `sync: key request ${reqItem.username} (${reqItem.id})`,
+          );
+          if (res.ok) {
+            return jsonResp({ ok: true, id: reqItem.id });
+          }
+          if (!res.conflict) {
+            return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);
+          }
+        } catch (err) {
+          return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+        }
+      }
+      return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
+    }
+
+    // Admin-only pull of all key requests
+    if (request.method === "POST" && path === "/vault/key-requests/pull") {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      }
+      try {
+        const krPath = String(env.GITHUB_KEY_REQUESTS_PATH || DEFAULT_KEY_REQUESTS_PATH).trim();
+        const { data } = await fetchRepoJson(env, krPath);
+        return jsonResp({ ok: true, requests: Array.isArray(data?.requests) ? data.requests : [] });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+      }
+    }
+
+    // Admin-only status update for a key request (created / activated)
+    if (request.method === "POST" && path === "/vault/key-requests/update") {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      }
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, error: "invalid_json" }, 400);
+      }
+      const reqItem = sanitizeKeyRequest(body.request);
+      if (!reqItem) {
+        return jsonResp({ ok: false, error: "invalid_request" }, 400);
+      }
+      const krPath = String(env.GITHUB_KEY_REQUESTS_PATH || DEFAULT_KEY_REQUESTS_PATH).trim();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data: prev, sha } = await fetchRepoJson(env, krPath);
+          const list = Array.isArray(prev?.requests) ? [...prev.requests] : [];
+          const idx = list.findIndex((x) => x && x.id === reqItem.id);
+          if (idx >= 0) {
+            list[idx] = { ...list[idx], ...reqItem, updated_at: Date.now() / 1000 };
+          } else {
+            list.unshift(reqItem);
+          }
+          const res = await putRepoJson(
+            env,
+            krPath,
+            { v: 1, updated_at: Date.now() / 1000, requests: list.slice(0, 100) },
+            sha,
+            `sync: update key request ${reqItem.id} -> ${reqItem.status}`,
+          );
+          if (res.ok) return jsonResp({ ok: true, id: reqItem.id });
+          if (!res.conflict) return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);
         } catch (err) {
           return jsonResp({ ok: false, error: String(err.message || err) }, 502);
         }

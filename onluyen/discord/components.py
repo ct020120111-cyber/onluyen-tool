@@ -595,8 +595,11 @@ class DiscordActionExecutor:
         except OSError as exc:
             return False, f"Lỗi mạng khi kết nối Discord API ({type(exc).__name__}): {exc}"
         bot_name = str(me.get("username") or "bot")
-        guilds = self.client.guild_ids(tok)
+        guilds = self.client.guild_ids(tok, force_refresh=True)
         if not guilds:
+            err = getattr(self.client, "last_guilds_error", "")
+            if err:
+                return False, f"Bot @{bot_name} xác thực OK nhưng lỗi đọc danh sách server: {err}"
             from onluyen.discord.channels import bot_invite_url
 
             inv = bot_invite_url(tok)

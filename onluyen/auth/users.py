@@ -1050,8 +1050,10 @@ class AuthService:
             self.save_auth(data)
         self._trigger_sync(True, False)
         self._notify_discord("key_request", {"entry": entry})
+        if self._key_vault is not None and hasattr(self._key_vault, "submit_key_request_async"):
+            self._key_vault.submit_key_request_async(entry, is_admin_update=False)
         log_event("LICENSE", f"Key request submitted by user={user['username']} req_id={req_id}", paths=self.paths)
-        return True, "Đã gửi yêu cầu khóa qua Admin & đồng bộ đám mây!", entry
+        return True, "Đã gửi yêu cầu khóa tới Admin & Discord!", entry
 
     def create_key_for_request(
         self,
@@ -1137,6 +1139,8 @@ class AuthService:
         if u_push:
             self._push_key_vault(u_push[0], u_push[1])
         self._notify_discord("key_request", {"entry": saved_req})
+        if self._key_vault is not None and hasattr(self._key_vault, "submit_key_request_async"):
+            self._key_vault.submit_key_request_async(saved_req, is_admin_update=True)
         dur_label = "Vĩnh viễn [VIP]" if permanent else f"{hours_val:g} giờ"
         log_event("LICENSE", f"Created remote key for target={uname or '*'} dur={dur_label}", paths=self.paths)
         return True, f"Đã tạo key từ xa (dùng trên mọi IP) cho {uname or 'bất kỳ tài khoản'} ({dur_label}): {new_key}", saved_req

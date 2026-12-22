@@ -27,6 +27,7 @@ from onluyen.utils.net import NetError, http_request
 DEFAULT_GITHUB_VAULT_REPO = "ct020120111-cyber/onluyen-key-vault"
 DEFAULT_GITHUB_VAULT_PATH = "vault/keys.json"
 DEFAULT_GITHUB_BOT_CONFIG_PATH = "vault/bot_config.json"
+DEFAULT_GITHUB_KEY_REQUESTS_PATH = "vault/key_requests.json"
 DEFAULT_GITHUB_VAULT_PROXY_URL = "https://onluyen-key-vault-proxy.onluyen-vault.workers.dev"
 _GITHUB_API_BASE = "https://api.github.com"
 
@@ -467,6 +468,53 @@ class GitHubKeyVault:
         except (NetError, OSError, ValueError, RuntimeError) as exc:
             return False, None, f"Lỗi đọc GitHub bot_config: {type(exc).__name__}"
 
+    def submit_key_request(self, entry: dict[str, Any], is_admin_update: bool = False) -> tuple[bool, str]:
+        """Push a key request to the private GitHub vault via Worker proxy (or direct PAT)."""
+        if not isinstance(entry, dict) or not entry.get("id") or not entry.get("username"):
+            return False, "invalid_request"
+        proxy_url = _vault_proxy_url(self.config)
+        if proxy_url:
+            use_admin = bool(is_admin_update and _vault_admin_secret(self.config))
+            ep = f"{proxy_url}/vault/key-requests/update" if use_admin else f"{proxy_url}/vault/key-requests/submit"
+            try:
+                resp = http_request(
+                    ep,
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=use_admin),
+                    json_body={"request": entry},
+                    timeout=10.0,
+                    retries=2,
+                )
+                return (200 <= int(resp.status) < 300), f"proxy_kr_http_{resp.status}"
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                log_event("KEY_VAULT", f"Key request proxy submit failed: {exc}", paths=self.config.paths)
+                return False, "proxy_kr_failed"
+        return False, "proxy_unconfigured"
+
+    def pull_key_requests(self) -> tuple[bool, list[dict[str, Any]], str]:
+        """Pull all synced key requests (admin-only via X-Admin-Secret)."""
+        if not self.can_sync_bot_config():
+            return False, [], "unconfigured"
+        proxy_url = _vault_proxy_url(self.config)
+        if proxy_url and _vault_admin_secret(self.config):
+            try:
+                resp = http_request(
+                    f"{proxy_url}/vault/key-requests/pull",
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=True),
+                    json_body={},
+                    timeout=8.0,
+                    retries=1,
+                )
+                if not 200 <= int(resp.status) < 300:
+                    return False, [], f"http_{resp.status}"
+                payload = json.loads(resp.body.decode("utf-8"))
+                reqs = payload.get("requests")
+                return True, ([r for r in reqs if isinstance(r, dict)] if isinstance(reqs, list) else []), "ok"
+            except (NetError, OSError, ValueError, RuntimeError):
+                return False, [], "pull_failed"
+        return False, [], "unconfigured"
+
 
 def apply_bot_config_to_local(
     config: Any,
@@ -582,6 +630,62 @@ class MultiKeyVault:
 
         threading.Thread(target=_worker, name=f"kv-push-{uk[:16]}", daemon=True).start()
 
+    def submit_key_request_async(self, entry: dict[str, Any], is_admin_update: bool = False) -> None:
+        if self.github_vault is None or not self.github_vault.is_configured():
+            return
+        try:
+            e_copy = json.loads(json.dumps(entry, ensure_ascii=False))
+        except (TypeError, ValueError):
+            return
+        threading.Thread(
+            target=lambda: self.github_vault.submit_key_request(e_copy, is_admin_update=is_admin_update),
+            name=f"kr-push-{str(e_copy.get('id') or '')[:8]}",
+            daemon=True,
+        ).start()
+
+    def pull_key_requests_into_auth(
+        self,
+        auth_service: Any,
+        notify_discord: Any = None,
+    ) -> int:
+        if self.github_vault is None or not self.github_vault.can_sync_bot_config():
+            return 0
+        ok, remote_reqs, _ = self.github_vault.pull_key_requests()
+        if not ok or not remote_reqs:
+            return 0
+        newly_added: list[dict[str, Any]] = []
+        changed = 0
+        with auth_service._lock:
+            data = auth_service.load_auth()
+            local_list = data.setdefault("key_requests", [])
+            by_id = {str(item.get("id") or "").upper(): item for item in local_list if isinstance(item, dict)}
+            for r in remote_reqs:
+                rid = str(r.get("id") or "").strip().upper()
+                if not rid or not r.get("username"):
+                    continue
+                cur = by_id.get(rid)
+                r_ts = float(r.get("updated_at") or r.get("created_at") or 0)
+                if cur is None:
+                    local_list.insert(0, r)
+                    by_id[rid] = r
+                    changed += 1
+                    if str(r.get("status") or "pending") == "pending":
+                        newly_added.append(r)
+                elif r_ts > float(cur.get("updated_at") or cur.get("created_at") or 0):
+                    cur.update(r)
+                    changed += 1
+            if changed:
+                local_list.sort(key=lambda x: float(x.get("created_at") or 0), reverse=True)
+                del local_list[100:]
+                auth_service.save_auth(data)
+        if notify_discord is not None:
+            for item in newly_added:
+                try:
+                    notify_discord("key_request", {"entry": item})
+                except Exception:
+                    pass
+        return changed
+
     def sync_into_auth_service(
         self,
         auth_service: Any,
@@ -676,6 +780,10 @@ class KeyVaultSyncLoop:
                             discord_client=self.discord_client,
                             discord_gateway=self.discord_gateway,
                         )
+                    self.key_vault.pull_key_requests_into_auth(
+                        self.auth_service,
+                        notify_discord=getattr(self.auth_service, "_notify_discord", None),
+                    )
             except Exception as exc:
                 try:
                     log_event("KEY_VAULT", f"Continuous sync loop warning: {exc}", paths=self.auth_service.paths)

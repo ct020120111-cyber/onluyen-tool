@@ -293,6 +293,18 @@ def handle_api_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[st
     if path_only == "/api/admin/keys":
         if not require_admin(handler, ctx.auth_service, handler._json, qs=qs, message="Chỉ tài khoản admin mới được xem cấu hình khóa."):
             return True
+        kv_obj = getattr(ctx, "discord_key_vault", None)
+        if kv_obj is not None and hasattr(kv_obj, "pull_key_requests_into_auth"):
+            try:
+                now_kr = time.time()
+                if now_kr - float(getattr(ctx, "_last_kr_pull_at", 0.0)) >= 8.0:
+                    setattr(ctx, "_last_kr_pull_at", now_kr)
+                    kv_obj.pull_key_requests_into_auth(
+                        ctx.auth_service,
+                        notify_discord=getattr(ctx.auth_service, "_notify_discord", None),
+                    )
+            except Exception:
+                pass
         dyn = ctx.auth_service.get_dynamic_key()
         db = ctx.auth_service.load_auth()
         users_out = []

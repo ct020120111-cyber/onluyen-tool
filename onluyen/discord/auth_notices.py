@@ -67,7 +67,7 @@ class DiscordAuthNotifier:
         self._key_menu_callback = key_menu_callback
         self._lock = threading.Lock()
         self._threads: set[threading.Thread] = set()
-        self._auto_map_attempted = False
+        self._auto_map_last_at = 0.0
 
     def set_key_menu_callback(self, callback: Any) -> None:
         self._key_menu_callback = callback
@@ -112,13 +112,16 @@ class DiscordAuthNotifier:
         cfg = self.messenger.client.config
         if resolve_discord_channel(category, cfg):
             return
+        now = time.time()
         with self._lock:
-            if self._auto_map_attempted:
+            if now - self._auto_map_last_at < 30.0:
                 return
-            self._auto_map_attempted = True
+            self._auto_map_last_at = now
         tok = self.messenger.client.token()
         if tok:
-            auto_map_guild_channels(self.messenger.client, tok, force=False)
+            ok, msg, _ = auto_map_guild_channels(self.messenger.client, tok, force=False)
+            if not ok:
+                log_event("DISCORD", f"Auto-map channels skipped for {category}: {msg}", paths=cfg.paths)
 
     def _dispatch(self, event_type: str, data: dict[str, Any]) -> None:
         if event_type == "registration":
@@ -373,7 +376,7 @@ class DiscordAuthNotifier:
             "components": [{"type": 1, "components": btns}],
         }
         self._ensure_channel_ready("yeucaukey")
-        self.messenger.upsert_category_message(
+        ok_req, mode_req, _mid = self.messenger.upsert_category_message(
             "yeucaukey",
             f"kreq:{req_id.lower()}",
             payload,
@@ -381,6 +384,8 @@ class DiscordAuthNotifier:
             category_markers=("yêu cầu cấp khóa", "tạo key", "key yêu cầu"),
             dedupe=True,
         )
+        if not ok_req:
+            log_event("DISCORD", f"Key request notice failed user={uname} req={req_id} mode={mode_req}", paths=cfg.paths)
         # Also show/update the interactive key management menu card (ảnh 4) directly in `#key`.
         if self._key_menu_callback is not None:
             try:
