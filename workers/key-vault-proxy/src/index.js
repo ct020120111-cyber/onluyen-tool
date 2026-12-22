@@ -873,6 +873,43 @@ function sanitizeKeyRequest(raw) {
       return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
     }
 
+    // Public per-user key-request lookup: lets a phone/PC immediately discover keys
+    // that Admin issued for that specific user even before the full keys.json sync runs.
+    if (request.method === "POST" && path === "/vault/key-requests/pull-user") {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, error: "invalid_json" }, 400);
+      }
+      const uk = normIdent(body.username_key);
+      const email = normIdent(body.email);
+      if (!uk && !email) {
+        return jsonResp({ ok: false, error: "missing_identifier" }, 400);
+      }
+      try {
+        const krPath = String(env.GITHUB_KEY_REQUESTS_PATH || DEFAULT_KEY_REQUESTS_PATH).trim();
+        const { data } = await fetchRepoJson(env, krPath);
+        const list = Array.isArray(data?.requests) ? data.requests : [];
+        const matches = list.filter((r) => {
+          if (!r || typeof r !== "object") return false;
+          const rU = normIdent(r.username_key);
+          const rName = normIdent(r.username);
+          const rEmail = normIdent(r.email);
+          const targets = new Set([uk, email].filter(Boolean));
+          if (targets.has(rU) || targets.has(rName) || (rEmail && targets.has(rEmail))) return true;
+          const tLocals = new Set([...targets].map(emailLocal).filter(Boolean));
+          if (tLocals.size && (tLocals.has(rU) || tLocals.has(rName))) return true;
+          const rLoc = emailLocal(rEmail || (rU.includes("@") ? rU : "") || (rName.includes("@") ? rName : ""));
+          return Boolean(rLoc && targets.has(rLoc));
+        });
+        const best = matches.find((r) => r.status === "created" && r.issued_key) || matches[0] || null;
+        return jsonResp({ ok: true, request: best ? sanitizeKeyRequest(best) : null });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+      }
+    }
+
     // Admin-only pull of all key requests
     if (request.method === "POST" && path === "/vault/key-requests/pull") {
       if (!isAdminAuthorized(request, env)) {

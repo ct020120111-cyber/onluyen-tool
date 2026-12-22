@@ -178,37 +178,57 @@ class UpdateManager:
 
         cur_build_code = _android_version_code() if is_android else 0
         rem_build_code = int(manifest.apk_version_code or 0)
-        apk_newer = bool(is_android and rem_build_code > 0 and cur_build_code > 0 and rem_build_code > cur_build_code)
+        installed_ota_code = int(ver_state.get("installed_ota_build_code") or 0) if is_android else 0
+        effective_build_code = max(cur_build_code, installed_ota_code)
+        ota_hash_changed = bool(
+            is_android
+            and remote_bundle_sha
+            and local_bundle_sha
+            and local_bundle_sha != remote_bundle_sha
+        )
+        apk_newer = bool(
+            is_android
+            and rem_build_code > 0
+            and effective_build_code > 0
+            and rem_build_code > effective_build_code
+        )
 
         differs_hash = False
-        if not is_android and same_ver:
-            if local_bundle_sha and remote_bundle_sha and local_bundle_sha != remote_bundle_sha:
+        if same_ver:
+            if ota_hash_changed:
                 differs_hash = True
-            elif manifest.files and _detect_local_code_diff(manifest, self.paths):
+            elif not is_android and local_bundle_sha and remote_bundle_sha and local_bundle_sha != remote_bundle_sha:
+                differs_hash = True
+            elif not is_android and manifest.files and _detect_local_code_diff(manifest, self.paths):
                 differs_hash = True
 
         has_update = bool(newer_ver or apk_newer or differs_hash)
-        download_url = (manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL) if is_android else (manifest.bundle_url or manifest.notes_url)
-        if apk_newer and not newer_ver:
-            msg = f"Có bản APK mới v{manifest.version} (Build {cur_build_code} → Build {rem_build_code})!"
+        download_url = manifest.bundle_url or manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL
+        if (apk_newer or ota_hash_changed) and not newer_ver:
+            if is_android:
+                msg = f"Có bản cập nhật code OTA mới v{manifest.version} (Build {rem_build_code or effective_build_code}) — tải & thay code trực tiếp, không cần cài APK!"
+            else:
+                msg = f"Có bản cập nhật mới v{manifest.version}!"
         elif differs_hash and not newer_ver:
             msg = f"Có bản cập nhật mã nguồn mới trên GitHub cho v{manifest.version}!"
         elif newer_ver:
             msg = f"Có bản cập nhật mới v{manifest.version}!"
         else:
-            suffix = f" · Build {cur_build_code}" if (is_android and cur_build_code > 0) else ""
+            suffix = f" · Build {effective_build_code}" if (is_android and effective_build_code > 0) else ""
             msg = f"Đang ở phiên bản mới nhất (v{self.current_version}{suffix})."
         return {
             "ok": True,
             "current_version": self.current_version,
             "remote_version": manifest.version,
-            "current_build_code": cur_build_code,
+            "current_build_code": effective_build_code,
             "remote_build_code": rem_build_code,
             "differs_hash": differs_hash,
             "has_update": has_update,
+            "ota_supported": is_android,
             "channel": manifest.channel,
             "release_notes": manifest.release_notes,
             "is_android": is_android,
+            "bundle_sha256": remote_bundle_sha,
             "apk_url": manifest.apk_url,
             "download_url": download_url,
             "message": msg,
@@ -239,17 +259,4 @@ class UpdateManager:
             return False, str(ev.get("message") or "Không đủ điều kiện cập nhật."), {}
         if not force and not ev.get("has_update"):
             return False, str(ev.get("message") or "Không có bản cập nhật mới."), {}
-        if _is_android_apk_runtime():
-            dl_url = manifest.apk_url or manifest.notes_url or DEFAULT_RELEASES_URL
-            return (
-                True,
-                f"Đã mở link tải APK v{manifest.version} trên trình duyệt để cài đặt bản mới.",
-                {
-                    "mode": "android_apk",
-                    "version": manifest.version,
-                    "download_url": dl_url,
-                    "apk_url": manifest.apk_url,
-                    "has_update": bool(ev.get("has_update")),
-                },
-            )
         return stage_and_apply_bundle(manifest, self.current_version, paths=self.paths, timeout=timeout)

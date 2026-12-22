@@ -69,6 +69,106 @@ def _backup_existing_files(rel_paths: list[str], root_dir: Path, backup_dir: Pat
             shutil.copy2(src, dst)
 
 
+def stage_and_apply_android_ota(
+    manifest: UpdateManifest,
+    current_version: str,
+    paths: AppPaths | None = None,
+    raw_bundle_bytes: bytes | None = None,
+    timeout: float = 25.0,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Download/verify the code zip and swap ``onluyen/`` inside ``<ONLUYEN_HOME>/ota/current`` (no APK install)."""
+    p = paths or get_paths()
+    p.ensure_dirs()
+    ota_root = Path(os.environ.get("ONLUYEN_OTA_DIR") or (p.root / "ota" / "current")).parent
+    ota_current = ota_root / "current"
+    ota_prev = ota_root / "prev"
+    ota_root.mkdir(parents=True, exist_ok=True)
+    p.update_tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    stage_dir = p.update_tmp_dir / f"ota_{manifest.version}_{int(time.time())}"
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = stage_dir / "bundle.zip"
+    extract_dir = stage_dir / "extracted"
+
+    try:
+        if raw_bundle_bytes is None:
+            if not manifest.bundle_url:
+                return False, "Manifest không chứa bundle_url.", {}
+            resp = http_request(
+                manifest.bundle_url,
+                method="GET",
+                timeout=timeout,
+                headers={"User-Agent": f"OnLuyenOTA/{current_version}", "Cache-Control": "no-cache"},
+            )
+            if not 200 <= int(resp.status) < 300:
+                return False, f"Tải gói code OTA thất bại (HTTP {resp.status}).", {}
+            raw_bundle_bytes = resp.body
+
+        if not verify_sha256_bytes(raw_bundle_bytes, manifest.bundle_sha256):
+            return False, "Kiểm tra SHA-256 gói OTA THẤT BẠI — đã hủy cập nhật.", {}
+
+        zip_path.write_bytes(raw_bundle_bytes)
+        extracted_files = _safe_extract_zip(zip_path, extract_dir)
+        ota_pkg = extract_dir / "onluyen"
+        if not ota_pkg.is_dir():
+            return False, "Gói OTA thiếu thư mục onluyen/.", {}
+
+        applied_count = 0
+        for fpath in extracted_files:
+            rel = fpath.relative_to(extract_dir).as_posix()
+            if not rel.startswith("onluyen/"):
+                continue
+            if rel in manifest.files and not verify_sha256_bytes(fpath.read_bytes(), manifest.files[rel]):
+                return False, f"SHA-256 tệp `{rel}` không khớp manifest.", {}
+            if fpath.suffix.lower() == ".py":
+                compile(fpath.read_text(encoding="utf-8"), str(fpath), "exec")
+            applied_count += 1
+
+        if applied_count == 0:
+            return False, "Không có tệp code mới nào trong gói OTA.", {}
+
+        next_dir = ota_root / "next"
+        shutil.rmtree(next_dir, ignore_errors=True)
+        (next_dir / "onluyen").parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(ota_pkg, next_dir / "onluyen")
+
+        if ota_prev.exists():
+            shutil.rmtree(ota_prev, ignore_errors=True)
+        if ota_current.exists():
+            ota_current.replace(ota_prev)
+        next_dir.replace(ota_current)
+
+        state = read_version_state(p)
+        state.update(
+            {
+                "previous_version": current_version,
+                "current_version": manifest.version,
+                "pending_version": manifest.version,
+                "installed_bundle_sha256": str(manifest.bundle_sha256 or "").lower(),
+                "installed_ota_build_code": int(manifest.apk_version_code or 0),
+                "updated_at": time.time(),
+            }
+        )
+        write_version_state(state, paths=p)
+        log_event("SYSTEM", f"Applied Android OTA code bundle v{manifest.version} ({applied_count} files)", paths=p)
+        return (
+            True,
+            f"Đã cập nhật code OTA v{manifest.version} ({applied_count} tệp) — đang tự khởi động lại app…",
+            {
+                "mode": "android_ota",
+                "restart_required": True,
+                "version": manifest.version,
+                "files": applied_count,
+                "bundle_sha256": str(manifest.bundle_sha256 or "").lower(),
+            },
+        )
+    except (NetError, OSError, ValueError, SyntaxError, zipfile.BadZipFile) as exc:
+        log_event("SYSTEM", "Android OTA update failed cleanly", error=exc, paths=p)
+        return False, f"Cập nhật OTA thất bại: {type(exc).__name__}: {exc}", {}
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
 def stage_and_apply_bundle(
     manifest: UpdateManifest,
     current_version: str,
@@ -78,10 +178,12 @@ def stage_and_apply_bundle(
 ) -> tuple[bool, str, dict[str, Any]]:
     """Download/verify a bundle in ``.update/``, back up replaced files, and swap atomically."""
     if str(os.environ.get("ONLUYEN_ANDROID") or "").strip() == "1":
-        return (
-            False,
-            "Bản APK Android không thể tự ghi đè mã nguồn trong APK. Vui lòng tải file APK mới từ GitHub Releases.",
-            {"mode": "android_apk", "download_url": manifest.apk_url or manifest.notes_url},
+        return stage_and_apply_android_ota(
+            manifest,
+            current_version,
+            paths=paths,
+            raw_bundle_bytes=raw_bundle_bytes,
+            timeout=timeout,
         )
     p = paths or get_paths()
     p.ensure_dirs()

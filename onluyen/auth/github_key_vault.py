@@ -515,6 +515,32 @@ class GitHubKeyVault:
                 return False, [], "pull_failed"
         return False, [], "unconfigured"
 
+    def pull_user_key_request(self, username_key: str, email: str = "") -> tuple[bool, dict[str, Any] | None]:
+        """Public per-user lookup for an Admin-issued key request (no admin secret needed)."""
+        uk = str(username_key or "").strip().casefold()
+        em = str(email or "").strip().lower()
+        if not uk and not em:
+            return False, None
+        proxy_url = _vault_proxy_url(self.config)
+        if not proxy_url:
+            return False, None
+        try:
+            resp = http_request(
+                f"{proxy_url}/vault/key-requests/pull-user",
+                method="POST",
+                headers=self._proxy_headers(include_admin=False),
+                json_body={"username_key": uk, "email": em},
+                timeout=8.0,
+                retries=1,
+            )
+            if not 200 <= int(resp.status) < 300:
+                return False, None
+            payload = json.loads(resp.body.decode("utf-8"))
+            req_obj = payload.get("request")
+            return True, (req_obj if isinstance(req_obj, dict) else None)
+        except (NetError, OSError, ValueError, RuntimeError):
+            return False, None
+
 
 def apply_bot_config_to_local(
     config: Any,
@@ -685,6 +711,82 @@ class MultiKeyVault:
                 except Exception:
                     pass
         return changed
+
+    def pull_user_issued_key_into_auth(
+        self,
+        auth_service: Any,
+        uname_key: str,
+        target_email: str = "",
+    ) -> bool:
+        """Pull a user's own Admin-created key request from the Worker and attach pending_activation."""
+        if self.github_vault is None:
+            return False
+        ok, req_obj = self.github_vault.pull_user_key_request(uname_key, target_email)
+        if not ok or not isinstance(req_obj, dict):
+            return False
+        issued_key = str(req_obj.get("issued_key") or "").strip()
+        if req_obj.get("status") != "created" or not issued_key:
+            return False
+        now = time.time()
+        hrs = req_obj.get("hours")
+        permanent = hrs is not None and float(hrs) == 0.0
+        dur_sec = 0 if permanent else max(60, int(round(float(hrs or 24) * 3600)))
+        r_ts = float(req_obj.get("updated_at") or req_obj.get("created_at") or now)
+        with auth_service._lock:
+            data = auth_service.load_auth()
+            user = data.get("users", {}).get(uname_key)
+            if not user or user.get("role") == "admin":
+                return False
+            cur_lic = user.get("license") or {}
+            # Skip if already active with same key or deleted more recently by Admin.
+            if cur_lic.get("deleted_by_admin") and float(cur_lic.get("deleted_at") or 0) >= r_ts:
+                return False
+            if str(cur_lic.get("key") or "").upper() == issued_key.upper() and (
+                cur_lic.get("bound_device_id") or cur_lic.get("pending_activation")
+            ):
+                return False
+            data.setdefault("issued_keys", {}).setdefault(
+                issued_key.upper(),
+                {
+                    "key": issued_key,
+                    "key_type": "signed",
+                    "target_user": str(req_obj.get("username") or user.get("username") or uname_key),
+                    "hours": hrs,
+                    "duration_seconds": dur_sec,
+                    "permanent": permanent,
+                    "created_at": float(req_obj.get("created_at") or now),
+                    "status": "issued",
+                    "bound_device_id": "",
+                    "bound_device_summary": "",
+                    "activated_at": 0,
+                    "expires_at": 0,
+                    "paused_remaining_seconds": 0,
+                    "max_devices": 1,
+                    "revoked": False,
+                    "request_id": str(req_obj.get("id") or ""),
+                    "updated_at": r_ts,
+                },
+            )
+            user["license"] = {
+                "key": issued_key,
+                "key_type": "signed",
+                "pending_activation": True,
+                "permanent": permanent,
+                "duration_seconds": dur_sec,
+                "revoked": False,
+                "updated_at": r_ts,
+            }
+            user["updated_at"] = max(float(user.get("updated_at") or 0), r_ts)
+            # Also mirror into local key_requests list so latest_key_request updates cleanly.
+            reqs = data.setdefault("key_requests", [])
+            rid = str(req_obj.get("id") or "").upper()
+            existing = next((r for r in reqs if str(r.get("id") or "").upper() == rid), None)
+            if existing is not None:
+                existing.update(req_obj)
+            elif rid:
+                reqs.insert(0, req_obj)
+            auth_service.save_auth(data)
+            return True
 
     def sync_into_auth_service(
         self,

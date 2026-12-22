@@ -114,6 +114,10 @@ class GeminiLoginActivity : ComponentActivity() {
       settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
+        setSupportZoom(false)
+        builtInZoomControls = false
+        displayZoomControls = false
+        textZoom = 100
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         userAgentString = (userAgentString ?: "").replace("; wv)", ")").replace("Version/4.0 ", "")
       }

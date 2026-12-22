@@ -46,8 +46,19 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
         os.environ["ONLUYEN_NO_VENV"] = "1"
         os.environ["ONLUYEN_ANDROID"] = "1"
         os.environ.setdefault("ONLUYEN_LOCAL_AUTH_ONLY", "0")
+        ota_root = os.path.join(home_dir, "ota")
+        ota_current = os.path.join(ota_root, "current")
+        os.environ["ONLUYEN_OTA_DIR"] = ota_current
         _RUNNING_STATE["stage"] = "certifi"
         _append_boot_log(home_dir, f"start_server home={home_dir} port={preferred_port}")
+
+        import shutil
+        import sys
+
+        ota_active = os.path.isdir(os.path.join(ota_current, "onluyen"))
+        if ota_active and ota_current not in sys.path:
+            sys.path.insert(0, ota_current)
+            _append_boot_log(home_dir, f"OTA active: sys.path[0]={ota_current}")
 
         try:
             import certifi
@@ -61,10 +72,29 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
 
         try:
             _RUNNING_STATE["stage"] = "imports"
-            from onluyen.app import build_app_context
-            from onluyen.discord import SnapshotLoop, is_discord_disabled
-            from onluyen.utils.logging_setup import log_event
-            from onluyen.web.server import DashboardServer
+            try:
+                from onluyen.app import build_app_context
+                from onluyen.discord import SnapshotLoop, is_discord_disabled
+                from onluyen.utils.logging_setup import log_event
+                from onluyen.web.server import DashboardServer
+            except Exception as ota_exc:
+                if not ota_active:
+                    raise
+                _append_boot_log(home_dir, f"OTA import failed, rolling back: {type(ota_exc).__name__}: {ota_exc}")
+                if ota_current in sys.path:
+                    sys.path.remove(ota_current)
+                for mod_name in [k for k in list(sys.modules) if k == "onluyen" or k.startswith("onluyen.")]:
+                    sys.modules.pop(mod_name, None)
+                bad_dir = os.path.join(ota_root, "bad_last")
+                shutil.rmtree(bad_dir, ignore_errors=True)
+                try:
+                    os.replace(ota_current, bad_dir)
+                except OSError:
+                    shutil.rmtree(ota_current, ignore_errors=True)
+                from onluyen.app import build_app_context
+                from onluyen.discord import SnapshotLoop, is_discord_disabled
+                from onluyen.utils.logging_setup import log_event
+                from onluyen.web.server import DashboardServer
 
             _RUNNING_STATE["stage"] = "build_context"
             enable_discord = not is_discord_disabled()

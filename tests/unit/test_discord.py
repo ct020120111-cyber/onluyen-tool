@@ -400,6 +400,93 @@ class TestDiscordUnits(unittest.TestCase):
                 self.assertEqual(notified[0][0], "key_request")
                 self.assertEqual(notified[0][1]["entry"]["username"], "phone_user")
 
+    def test_mobile_issued_key_auto_activates_and_android_ota_bundle_swap(self) -> None:
+        import hashlib
+        import io
+        import json as _j
+        import zipfile
+        from types import SimpleNamespace
+        from onluyen.auth.github_key_vault import GitHubKeyVault, MultiKeyVault
+        from onluyen.auth.users import AuthService
+        from onluyen.update.installer import stage_and_apply_android_ota
+        from onluyen.update.manifest import UpdateManifest
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+            cfg.update({"github_key_vault_proxy_url": "https://proxy.example.workers.dev"})
+            gh = GitHubKeyVault(config=cfg)
+            mv = MultiKeyVault(discord_vault=None, github_vault=gh)
+            auth = AuthService(config=cfg, paths=paths)
+            auth.ensure_initialized()
+            auth.set_key_vault(mv)
+
+            ok_r, _msg, reg = auth.register_user("ct020120111", "pass1234", client_device_id="ANDROID-99", client_mobile=True)
+            self.assertTrue(ok_r and reg)
+            signed_key = auth.create_signed_key("ct020120111", 0, "REQAUTO1")
+
+            def _fake_http(url: str, method: str = "GET", headers=None, json_body=None, **_k):
+                if url.endswith("/vault/key-requests/pull-user"):
+                    return SimpleNamespace(
+                        status=200,
+                        body=_j.dumps({
+                            "ok": True,
+                            "request": {
+                                "id": "REQAUTO1",
+                                "username": "ct020120111",
+                                "username_key": "ct020120111",
+                                "status": "created",
+                                "issued_key": signed_key,
+                                "hours": 0,
+                                "created_at": 1800000000.0,
+                                "updated_at": 1800000010.0,
+                            },
+                        }).encode("utf-8"),
+                    )
+                if url.endswith("/vault/pull-user"):
+                    return SimpleNamespace(status=200, body=b'{"ok":true,"record":null}')
+                if url.endswith("/vault/push-user"):
+                    return SimpleNamespace(status=200, body=b'{"ok":true,"pushed":1}')
+                raise AssertionError(f"Unexpected url: {url}")
+
+            with patch("onluyen.auth.github_key_vault.http_request", side_effect=_fake_http):
+                info = auth.get_session_info(reg["token"], client_device_id="ANDROID-99", client_mobile=True)
+            self.assertIsNotNone(info)
+            assert info is not None
+            self.assertTrue(info["license"]["active"])
+            self.assertTrue(info["license"]["permanent"])
+            self.assertEqual(info["license"]["key"], signed_key)
+
+            # Verify Android OTA bundle swaps onluyen/ without touching data/
+            buf = io.BytesIO()
+            sample_py = b'MARKER = "ota-build-21"\n'
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr("onluyen/app.py", sample_py)
+                zf.writestr("data/secrets.json", b'{"evil":true}')
+            raw_zip = buf.getvalue()
+            sha = hashlib.sha256(raw_zip).hexdigest()
+            manifest = UpdateManifest(
+                version="3.0.0",
+                channel="beta",
+                min_python="3.10.0",
+                rollout_percent=100,
+                paused=False,
+                bundle_url="https://example.com/bundle.zip",
+                bundle_sha256=sha,
+                bundle_size=len(raw_zip),
+                apk_url="",
+                apk_version_code=21,
+                notes_url="",
+                release_notes="",
+                files={"onluyen/app.py": hashlib.sha256(sample_py).hexdigest()},
+            )
+            ok_ota, _omsg, meta = stage_and_apply_android_ota(manifest, "3.0.0", paths=paths, raw_bundle_bytes=raw_zip)
+            self.assertTrue(ok_ota)
+            self.assertEqual(meta["mode"], "android_ota")
+            self.assertTrue(meta["restart_required"])
+            self.assertTrue((paths.root / "ota" / "current" / "onluyen" / "app.py").is_file())
+            self.assertFalse((paths.root / "ota" / "current" / "data" / "secrets.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

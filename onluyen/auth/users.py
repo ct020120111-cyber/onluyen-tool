@@ -602,7 +602,12 @@ class AuthService:
 
         if not is_admin:
             # Live pull outside self._lock so polling never stalls other auth requests.
-            self._pull_key_vault(uname_key, min_interval_sec=12.0, target_email=t_email)
+            self._pull_key_vault(uname_key, min_interval_sec=4.0, target_email=t_email)
+            if self._key_vault is not None and hasattr(self._key_vault, "pull_user_issued_key_into_auth"):
+                try:
+                    self._key_vault.pull_user_issued_key_into_auth(self, uname_key, target_email=t_email)
+                except Exception:
+                    pass
 
         push_copy: dict[str, Any] | None = None
         with self._lock:
@@ -1123,17 +1128,30 @@ class AuthService:
                     "updated_at": now, "device": get_device_info(paths=self.paths), "message_id": "",
                 }
                 data["key_requests"].insert(0, saved_req)
-            # Attach pending key onto the user record so their device updates automatically.
+            # Attach pending key onto the user record AND always push to vault (even if user registered on another device).
             u_push: tuple[dict[str, Any], str] | None = None
             uk_match = resolve_user_key(data, uname) if uname else ""
+            pend_lic = {
+                "key": new_key, "key_type": "signed", "pending_activation": True,
+                "permanent": permanent, "duration_seconds": dur_sec, "revoked": False, "updated_at": now,
+            }
             if uk_match and uk_match != DEFAULT_ADMIN_USERNAME.casefold():
                 u_obj = data["users"][uk_match]
-                u_obj["license"] = {
-                    "key": new_key, "key_type": "signed", "pending_activation": True,
-                    "permanent": permanent, "duration_seconds": dur_sec, "revoked": False, "updated_at": now,
-                }
+                u_obj["license"] = pend_lic
                 u_obj["updated_at"] = now
                 u_push = (copy.deepcopy(u_obj), uk_match)
+            elif uname and uname.casefold() != DEFAULT_ADMIN_USERNAME.casefold():
+                u_push = (
+                    {
+                        "username": uname,
+                        "email": str(saved_req.get("email") or ""),
+                        "role": "user",
+                        "status": "active",
+                        "license": pend_lic,
+                        "updated_at": now,
+                    },
+                    uname.casefold(),
+                )
             self.save_auth(data)
         self._trigger_sync(True, False)
         if u_push:

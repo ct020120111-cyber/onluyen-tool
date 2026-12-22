@@ -589,7 +589,7 @@ class MainActivity : ComponentActivity() {
             Text(
               appUpdateStatus.ifBlank {
                 if (appUpdateError.isNotBlank()) appUpdateError
-                else "Cập nhật trực tiếp trên app, không cần gỡ cài đặt."
+                else "Cập nhật code OTA trực tiếp bên trong app — không cần cài APK."
               },
               color = if (appUpdateError.isNotBlank()) Color(0xFFFF8A9B) else Color(0xFF94A3B8),
               fontSize = 11.5.sp,
@@ -630,8 +630,7 @@ class MainActivity : ComponentActivity() {
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6857F5)),
           ) {
             Text(
-              if (downloadedUpdateApk != null) "Cài đặt Build ${upd.versionCode} ngay"
-              else "Cập nhật ngay (giữ dữ liệu)",
+              "Cập nhật code ngay (không cài APK)",
               color = Color.White,
               fontSize = 12.5.sp,
               fontWeight = FontWeight.Bold,
@@ -655,19 +654,14 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun startInPlaceAppUpdate(upd: AppUpdateInfo) {
-    val existing = downloadedUpdateApk
-    if (existing != null && existing.isFile && existing.length() > 200_000L) {
-      openUpdateInstaller(existing, upd.versionCode)
-      return
-    }
     if (isDownloadingAppUpdate || isInstallingAppUpdate) return
     isDownloadingAppUpdate = true
     appUpdateError = ""
     appUpdateProgress = null
-    appUpdateStatus = "Đang tải v${upd.version} · Build ${upd.versionCode}…"
+    appUpdateStatus = "Đang tải code OTA v${upd.version} · Build ${upd.versionCode}…"
     bgExecutor.execute {
       try {
-        val apk = AppAutoUpdater.downloadUpdateApk(applicationContext, upd) { p ->
+        AppAutoUpdater.downloadAndApplyOtaBundle(applicationContext, upd) { p ->
           runOnUiThread {
             appUpdateProgress = p.fraction
             appUpdateStatus = p.statusText
@@ -675,9 +669,14 @@ class MainActivity : ComponentActivity() {
         }
         runOnUiThread {
           isDownloadingAppUpdate = false
+          isInstallingAppUpdate = true
           appUpdateProgress = 1f
-          downloadedUpdateApk = apk
-          openUpdateInstaller(apk, upd.versionCode)
+          appUpdateStatus = "Cập nhật xong! Đang tự khởi động lại app…"
+        }
+        Thread.sleep(650L)
+        runOnUiThread {
+          try { webViewRef?.clearCache(true) } catch (_: Throwable) {}
+          AppAutoUpdater.restartAppProcess(this@MainActivity)
         }
       } catch (t: Throwable) {
         runOnUiThread {
@@ -685,7 +684,7 @@ class MainActivity : ComponentActivity() {
           isInstallingAppUpdate = false
           appUpdateProgress = null
           appUpdateStatus = ""
-          appUpdateError = t.message ?: "Không tải được bản cập nhật từ GitHub."
+          appUpdateError = t.message ?: "Không tải được gói cập nhật code OTA từ GitHub."
         }
       }
     }
@@ -1085,6 +1084,10 @@ class MainActivity : ComponentActivity() {
         domStorageEnabled = true
         allowFileAccess = true
         allowContentAccess = true
+        setSupportZoom(false)
+        builtInZoomControls = false
+        displayZoomControls = false
+        textZoom = 100
         cacheMode = WebSettings.LOAD_NO_CACHE
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
       }
@@ -1139,6 +1142,15 @@ class MainActivity : ComponentActivity() {
     @JavascriptInterface
     fun openExternalAuth(url: String, @Suppress("UNUSED_PARAMETER") ticket: String) {
       openExternalUrl(url)
+    }
+
+    @JavascriptInterface
+    fun restartAfterOtaUpdate(): Boolean {
+      runOnUiThread {
+        try { webViewRef?.clearCache(true) } catch (_: Throwable) {}
+        AppAutoUpdater.restartAppProcess(this@MainActivity)
+      }
+      return true
     }
 
     @JavascriptInterface
