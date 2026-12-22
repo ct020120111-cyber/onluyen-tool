@@ -701,6 +701,7 @@ class ChannelMessenger:
         match_terms: tuple[str, ...] = (),
         category_markers: tuple[str, ...] = (),
         dedupe: bool = True,
+        repost_bottom: bool = False,
     ) -> tuple[bool, str, str]:
         token = self.client.token()
         channel_id = resolve_discord_channel(category, self.client.config)
@@ -736,6 +737,11 @@ class ChannelMessenger:
                 return False, f"Bot {type(exc).__name__}", msg_id
 
         editable_id, dup_ids = self._scan_duplicates(channel_id, s_key, bot_uid, token, match_terms, category_markers, dedupe)
+        if repost_bottom:
+            old_to_drop = [x for x in [editable_id, msg_id, *dup_ids] if x]
+            editable_id = ""
+            msg_id = ""
+            dup_ids = list(dict.fromkeys(old_to_drop))
         target_id = editable_id or msg_id
         resp: Any = None
         mode = "bot_sent"

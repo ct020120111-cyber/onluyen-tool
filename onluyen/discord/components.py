@@ -239,6 +239,9 @@ class DiscordActionExecutor:
         email_val = str((snap or {}).get("user", {}).get("email") or "").strip()
         match_terms = tuple(t for t in (f"`{uk_canon}`", f"— {uk_canon}", f"`{email_val}`" if email_val else "") if t)
         cat = "key" if key_ch else "dangnhap"
+        if event == "request":
+            mention = str(self.config.get("discord_admin_mention") or "@rukya_ria").strip() or "@rukya_ria"
+            payload.setdefault("content", f"📩 {mention} **`{uk_canon}`** vừa gửi yêu cầu cấp key — chọn thao tác bên dưới:")
         ok, _, new_id = self.messenger.upsert_category_message(
             cat,
             f"uacct:{uk_canon}",
@@ -246,6 +249,7 @@ class DiscordActionExecutor:
             match_terms=match_terms,
             category_markers=("tài khoản đăng nhập",),
             dedupe=True,
+            repost_bottom=(event == "request"),
         )
         if ok and new_id:
             st = self.state_store.load()

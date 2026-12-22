@@ -352,7 +352,8 @@ class DiscordAuthNotifier:
             create_url = f"{base}/discord/create-key?req={urllib.parse.quote(req_id)}"
             btns.append({"type": 2, "style": 5, "label": "🔑 Tạo Key (Nhập giờ)", "url": create_url})
         btns.append({"type": 2, "style": 5, "label": "💬 Discord Hỗ trợ", "url": DISCORD_SUPPORT_INVITE_URL})
-        payload = {
+        mention = str(cfg.get("discord_admin_mention") or "@rukya_ria").strip() or "@rukya_ria"
+        payload: dict[str, Any] = {
             "embeds": [
                 {
                     "title": title,
@@ -375,18 +376,23 @@ class DiscordAuthNotifier:
             ],
             "components": [{"type": 1, "components": btns}],
         }
+        if status == "pending":
+            payload["content"] = f"📩 {mention} Có yêu cầu cấp khóa mới từ **`{uname[:120]}`** (mã `{req_id}`)"
         self._ensure_channel_ready("yeucaukey")
+        # Match strictly by req_id so a new request from the same user ALWAYS posts a fresh
+        # message & notification at the bottom of #yêu-cầu-key instead of silently editing an old card.
         ok_req, mode_req, _mid = self.messenger.upsert_category_message(
             "yeucaukey",
             f"kreq:{req_id.lower()}",
             payload,
-            match_terms=(req_id, f"`{uname}`"),
+            match_terms=(req_id,),
             category_markers=("yêu cầu cấp khóa", "tạo key", "key yêu cầu"),
             dedupe=True,
         )
         if not ok_req:
             log_event("DISCORD", f"Key request notice failed user={uname} req={req_id} mode={mode_req}", paths=cfg.paths)
-        # Also show/update the interactive key management menu card (ảnh 4) directly in `#key`.
+        # Also show/refresh the interactive key management menu card directly at the bottom of `#key`.
+        self._ensure_channel_ready("key")
         if self._key_menu_callback is not None:
             try:
                 self._key_menu_callback(str(req_entry.get("username_key") or uname).casefold(), "request")
