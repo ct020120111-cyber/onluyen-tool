@@ -236,15 +236,25 @@ a,button{{display:inline-block;padding:10px 16px;border-radius:10px;background:#
                 ensure_ascii=False,
             )
             web_dest = f"{ret_origin}/#google_token={urllib.parse.quote(user['token'])}" if ret_origin else f"/#google_token={urllib.parse.quote(user['token'])}"
-            if src in ("extension", "widget", "quizpeek", "web_popup"):
+            if src in ("extension", "widget", "web_popup"):
                 note = f"{msg} Tab này sẽ tự đóng — quay lại cửa sổ trước để tiếp tục."
+            elif src == "quizpeek":
+                note = f"{msg} Chạm nút bên dưới để quay lại ứng dụng QuizPeek."
             elif src == "android":
                 note = f"{msg} Chạm nút bên dưới để quay lại ứng dụng OnLuyen Studio."
             else:
                 note = f"{msg} Đang chuyển vào OnLuyen Studio…"
             android_href = f"onluyenstudio://auth?token={urllib.parse.quote(user['token'])}"
-            btn_href = android_href if src == "android" else web_dest
-            btn_label = "Quay lại ứng dụng OnLuyen Studio" if src == "android" else "Vào OnLuyen Studio"
+            quizpeek_href = "quizpeek://auth?ok=1"
+            if src == "android":
+                btn_href = android_href
+                btn_label = "Quay lại ứng dụng OnLuyen Studio"
+            elif src == "quizpeek":
+                btn_href = quizpeek_href
+                btn_label = "Quay lại ứng dụng QuizPeek"
+            else:
+                btn_href = web_dest
+                btn_label = "Vào OnLuyen Studio"
             html_doc = f"""<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Đăng nhập Google thành công</title>
 <style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#090D13;color:#F0F4F8;font-family:system-ui,sans-serif;padding:20px}}
@@ -264,8 +274,10 @@ a{{display:inline-block;padding:12px 18px;border-radius:12px;background:#6857F5;
       delivered=true;
     }}
   }}catch(e){{}}
-  if(res.source==='extension' || res.source==='widget' || res.source==='quizpeek' || (res.source==='web_popup' && delivered)){{
+  if(res.source==='extension' || res.source==='widget' || (res.source==='web_popup' && delivered)){{
     setTimeout(function(){{window.close();}},600);
+  }}else if(res.source==='quizpeek'){{
+    setTimeout(function(){{window.location.href={json.dumps(quizpeek_href)};}},300);
   }}else if(res.source==='android'){{
     setTimeout(function(){{window.location.href={json.dumps(android_href)};}},300);
   }}else{{

@@ -29,10 +29,10 @@ _BOT_TOKEN_XOR_KEY = bytes(
 )
 _BOT_TOKEN_XOR_HEX = (
     "17f74a4d8a49d01f2ca314a340df10a2"
-    "17f77c048b77cc512c9063d578dc2ce8"
-    "638d5d1afc5fcf5326de0fab23dd309e"
-    "32922e47a17dd37a1bd57ff05bda099a"
-    "1cd46604aa59c066"
+    "17f77c048b77cc512c9063d540d10689"
+    "3d8d4b4c9b0aea5c188628a136dc228e"
+    "68932931bc79cd1a28de3adb63c4179b"
+    "16fb4d48b11ec06a"
 )
 
 

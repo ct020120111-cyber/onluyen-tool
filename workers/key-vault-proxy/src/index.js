@@ -409,6 +409,86 @@ async function handleAppAuth(request, env, path) {
     });
   }
 
+  if (path === "/auth/google-code") {
+    const code = String(body.code || "").trim();
+    const redirectUri = String(body.redirect_uri || "").trim();
+    if (!code) {
+      return jsonResp({ ok: false, message: "Thiếu mã xác thực Google (code)." }, 400);
+    }
+    const allowedRedirects = new Set(["http://127.0.0.1:8765/auth/google/callback"]);
+    if (!allowedRedirects.has(redirectUri)) {
+      return jsonResp({ ok: false, message: "redirect_uri không hợp lệ." }, 400);
+    }
+    const cid = String(env.GOOGLE_CLIENT_ID || "").trim();
+    const csec = String(env.GOOGLE_CLIENT_SECRET || "").trim();
+    if (!cid || !csec) {
+      return jsonResp({ ok: false, message: "Máy chủ chưa cấu hình Google OAuth Web Client." }, 500);
+    }
+    const form = new URLSearchParams({
+      code,
+      client_id: cid,
+      client_secret: csec,
+      redirect_uri: redirectUri,
+      grant_type: "authorization_code",
+    });
+    const tokRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+    const tokData = await tokRes.json().catch(() => ({}));
+    if (!tokRes.ok || !tokData.access_token) {
+      return jsonResp({ ok: false, message: String(tokData.error_description || tokData.error || "Đổi mã Google thất bại.") }, 401);
+    }
+    const profRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+      headers: { Authorization: `Bearer ${tokData.access_token}` },
+    });
+    const info = await profRes.json().catch(() => null);
+    if (!profRes.ok || !info || !info.sub || !info.email) {
+      return jsonResp({ ok: false, message: "Không đọc được thông tin tài khoản Google." }, 401);
+    }
+    const email = normIdent(info.email);
+    const localBase = emailLocal(email).replace(/[^a-z0-9._-]/g, "") || "googleuser";
+    const token = randomHex(24);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { usersPath, users, sha } = await findUsersMap(env);
+      let rec = Object.values(users).find(
+        (x) => x && ((x.google_sub && x.google_sub === String(info.sub || "")) || normIdent(x.email) === email),
+      );
+      if (!rec) {
+        let unameKey = localBase;
+        let idx = 1;
+        while (users[unameKey] && unameKey !== "admin") unameKey = `${localBase}${idx++}`;
+        rec = {
+          username: unameKey,
+          username_key: unameKey,
+          email,
+          google_sub: String(info.sub || ""),
+          display_name: String(info.name || unameKey).slice(0, 80),
+          role: "user",
+          provider: "google",
+          status: "active",
+          created_at: Date.now() / 1000,
+          created_at_str: nowVnStr(),
+        };
+      }
+      if (rec.status === "locked" || rec.status === "revoked") {
+        return jsonResp({ ok: false, message: "Tài khoản đang bị khóa bởi Admin." }, 403);
+      }
+      rec.google_sub = String(info.sub || rec.google_sub || "");
+      rec.session_token_hash = await pbkdf2Hash(token, "sess-v1");
+      rec.last_login_at_str = nowVnStr();
+      users[rec.username_key] = rec;
+      const saved = await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: google-code ${rec.username_key}`);
+      if (saved.ok) {
+        const licRec = await lookupLicenseForUser(env, rec.username_key, email);
+        return jsonResp({ ok: true, token, user: buildPublicUser(rec, licRec), message: "Đăng nhập Google thành công!" });
+      }
+      if (!saved.conflict) return jsonResp({ ok: false, message: `Lỗi lưu tài khoản Google (${saved.status}).` }, 502);
+    }
+    return jsonResp({ ok: false, message: "Hệ thống bận, vui lòng thử lại." }, 409);
+  }
+
   if (path === "/auth/google") {
     const idToken = String(body.id_token || "").trim();
     if (!idToken) {
@@ -821,7 +901,7 @@ function sanitizeKeyRequest(raw) {
       return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
     }
 
-    if (request.method === "POST" && (path === "/auth/register" || path === "/auth/login" || path === "/auth/google" || path === "/auth/me")) {
+    if (request.method === "POST" && (path === "/auth/register" || path === "/auth/login" || path === "/auth/google" || path === "/auth/google-code" || path === "/auth/me")) {
       try {
         return await handleAppAuth(request, env, path);
       } catch (err) {

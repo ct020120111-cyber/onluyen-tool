@@ -1,16 +1,26 @@
 package com.onluyen.quizpeek
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,15 +64,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.onluyen.quizpeek.auth.AuthUser
 import com.onluyen.quizpeek.auth.QuizPeekAuthManager
 import com.onluyen.quizpeek.data.QuizPeekPrefs
 import com.onluyen.quizpeek.service.QuizPeekOverlayService
 import com.onluyen.quizpeek.ui.GeminiLoginActivity
-import com.onluyen.quizpeek.ui.QuizPeekAuthScreen
 import com.onluyen.quizpeek.update.QuizPeekAutoUpdater
 import com.onluyen.quizpeek.update.QuizPeekUpdateInfo
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -94,9 +105,10 @@ class MainActivity : ComponentActivity() {
   private var accountRole by mutableStateOf("user")
   private var accountLicenseStatus by mutableStateOf("Chưa có key")
   private var authBusy by mutableStateOf(false)
-  private var authError by mutableStateOf("")
-  private var authSuccess by mutableStateOf("")
+  private var authWebViewRef: WebView? = null
+  private val mainHandler = Handler(Looper.getMainLooper())
   private val updateExecutor = Executors.newSingleThreadExecutor()
+  private val oauthExecutor = Executors.newSingleThreadExecutor()
 
   private val notifPermLauncher = registerForActivityResult(
     ActivityResultContracts.RequestPermission(),
@@ -165,17 +177,7 @@ class MainActivity : ComponentActivity() {
         color = Color(0xFF090D13),
       ) {
         if (!accountLoggedIn) {
-          QuizPeekAuthScreen(
-            savedUsername = prefs.rememberedUsername,
-            isBusy = authBusy,
-            errorText = authError,
-            successText = authSuccess,
-            onLogin = { u, p, rem -> performPasswordLogin(u, p, rem) },
-            onRegister = { u, e, p -> performRegister(u, e, p) },
-            onGoogleLogin = { startGoogleSignIn() },
-            onOpenDiscord = { openExternalUrl(QuizPeekAuthManager.DISCORD_INVITE_URL) },
-            onClearFeedback = { authError = ""; authSuccess = "" },
-          )
+          AuthWebScreen()
         } else {
           MainControlScreen()
         }
@@ -207,20 +209,100 @@ class MainActivity : ComponentActivity() {
     accountLicenseStatus = user.licenseStatus
   }
 
+  private fun pushAuthJsResult(kind: String, ok: Boolean, message: String) {
+    val wv = authWebViewRef ?: return
+    val payload = JSONObject()
+      .put("kind", kind)
+      .put("ok", ok)
+      .put("message", message)
+      .toString()
+    wv.post {
+      wv.evaluateJavascript("if(window.onQuizPeekAuthResult){window.onQuizPeekAuthResult($payload);}", null)
+    }
+  }
+
+  @SuppressLint("SetJavaScriptEnabled")
+  @Composable
+  private fun AuthWebScreen() {
+    AndroidView(
+      modifier = Modifier.fillMaxSize(),
+      factory = { ctx ->
+        WebView(ctx).apply {
+          layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+          )
+          setBackgroundColor(AndroidColor.parseColor("#07080D"))
+          settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = true
+            allowContentAccess = true
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            textZoom = 100
+            cacheMode = WebSettings.LOAD_NO_CACHE
+          }
+          addJavascriptInterface(QuizPeekAuthBridge(), "QuizPeekAuthBridge")
+          webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+              val u = request?.url ?: return false
+              val scheme = (u.scheme ?: "").lowercase()
+              if (scheme == "file") return false
+              if (scheme == "http" || scheme == "https") {
+                openExternalUrl(u.toString())
+                return true
+              }
+              return true
+            }
+          }
+          loadUrl("file:///android_asset/auth/auth.html")
+          authWebViewRef = this
+        }
+      },
+      onRelease = { wv ->
+        if (authWebViewRef === wv) authWebViewRef = null
+        try { wv.destroy() } catch (_: Throwable) {}
+      },
+    )
+  }
+
+  private inner class QuizPeekAuthBridge {
+    @JavascriptInterface
+    fun getSavedUsername(): String = prefs.rememberedUsername
+
+    @JavascriptInterface
+    fun login(username: String, password: String, remember: Boolean) {
+      runOnUiThread { performPasswordLogin(username, password, remember) }
+    }
+
+    @JavascriptInterface
+    fun register(username: String, email: String, password: String) {
+      runOnUiThread { performRegister(username, email, password) }
+    }
+
+    @JavascriptInterface
+    fun googleLogin() {
+      runOnUiThread { startGoogleSignIn() }
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+      runOnUiThread { this@MainActivity.openExternalUrl(url) }
+    }
+  }
+
   private fun performPasswordLogin(username: String, password: String, remember: Boolean) {
     if (authBusy) return
     authBusy = true
-    authError = ""
-    authSuccess = ""
     updateExecutor.execute {
       val res = QuizPeekAuthManager.login(username, password)
       runOnUiThread {
         authBusy = false
+        pushAuthJsResult("login", res.ok, res.message)
         if (res.ok && res.user != null) {
-          applyAuthenticatedUser(res.user, remember = remember)
-          authSuccess = res.message
-        } else {
-          authError = res.message
+          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = remember) }, 380L)
         }
       }
     }
@@ -229,50 +311,38 @@ class MainActivity : ComponentActivity() {
   private fun performRegister(username: String, email: String, password: String) {
     if (authBusy) return
     authBusy = true
-    authError = ""
-    authSuccess = ""
     updateExecutor.execute {
       val res = QuizPeekAuthManager.register(username, email, password)
       runOnUiThread {
         authBusy = false
+        pushAuthJsResult("register", res.ok, res.message)
         if (res.ok && res.user != null) {
-          applyAuthenticatedUser(res.user, remember = true)
-          authSuccess = res.message
-        } else {
-          authError = res.message
+          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 560L)
         }
       }
     }
   }
 
   private fun startGoogleSignIn() {
-    authError = ""
-    authSuccess = ""
-    try {
-      QuizPeekAuthManager.startGoogleOAuthInBrowser(this)
-    } catch (t: Throwable) {
-      authError = "Không mở được trình duyệt đăng nhập Google: ${t.message ?: t.javaClass.simpleName}"
+    authBusy = true
+    oauthExecutor.execute {
+      QuizPeekAuthManager.startGoogleLoopbackOAuth(applicationContext) { res ->
+        runOnUiThread {
+          authBusy = false
+          pushAuthJsResult("google", res.ok, res.message)
+          if (res.ok && res.user != null) {
+            mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 420L)
+          }
+        }
+      }
     }
   }
 
   private fun handleOAuthRedirectIntent(intent: Intent?) {
     val data = intent?.data ?: return
-    if (data.scheme != QuizPeekAuthManager.GOOGLE_REDIRECT_SCHEME) return
-    authBusy = true
-    authError = ""
-    authSuccess = "Đang xác minh tài khoản Google…"
-    updateExecutor.execute {
-      val res = QuizPeekAuthManager.exchangeGoogleRedirect(applicationContext, data)
-      runOnUiThread {
-        authBusy = false
-        if (res.ok && res.user != null) {
-          applyAuthenticatedUser(res.user, remember = true)
-          authSuccess = res.message
-        } else {
-          authSuccess = ""
-          authError = res.message
-        }
-      }
+    if (data.scheme == "quizpeek" && data.host == "auth") {
+      // Loopback ServerSocket / local poll completes the exchange and updates UI automatically.
+      return
     }
   }
 
@@ -291,6 +361,7 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun logoutAccount() {
+    QuizPeekAuthManager.cancelGoogleOAuth()
     stopBubble()
     prefs.clearAccountSession()
     accountLoggedIn = false
@@ -298,8 +369,6 @@ class MainActivity : ComponentActivity() {
     accountEmail = ""
     accountRole = "user"
     accountLicenseStatus = "Chưa có key"
-    authError = ""
-    authSuccess = ""
   }
 
   private fun openExternalUrl(url: String) {
@@ -318,8 +387,11 @@ class MainActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    QuizPeekAuthManager.cancelGoogleOAuth()
     QuizPeekOverlayService.onStateChanged = null
+    authWebViewRef = null
     updateExecutor.shutdownNow()
+    oauthExecutor.shutdownNow()
     super.onDestroy()
   }
 
