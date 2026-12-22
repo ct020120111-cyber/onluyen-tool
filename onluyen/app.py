@@ -102,7 +102,13 @@ def build_app_context(
         if enable_discord and not is_discord_disabled()
         else None
     )
-    key_vault_sync_loop = KeyVaultSyncLoop(key_vault=multi_key_vault, auth_service=auth_service, interval_seconds=45.0)
+    key_vault_sync_loop = KeyVaultSyncLoop(
+        key_vault=multi_key_vault,
+        auth_service=auth_service,
+        interval_seconds=45.0,
+        discord_client=discord_client,
+        discord_gateway=discord_gateway,
+    )
     snapshot_loop = SnapshotLoop(registry=registry, auth_service=auth_service, client=discord_client, config=config)
     updater = update_manager if update_manager is not None else UpdateManager(config=config, paths=resolved_paths, current_version=APP_VERSION)
     updater.confirm_boot_healthy()

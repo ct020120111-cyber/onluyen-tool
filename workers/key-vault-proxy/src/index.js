@@ -10,6 +10,7 @@
 
 const DEFAULT_REPO = "ct020120111-cyber/onluyen-key-vault";
 const DEFAULT_PATH = "vault/keys.json";
+const DEFAULT_BOT_CONFIG_PATH = "vault/bot_config.json";
 const GITHUB_API = "https://api.github.com";
 
 let cachedVault = null;
@@ -287,7 +288,78 @@ export default {
       }
     }
 
-    // Self-service single-user key push: lets APK/PC clients immediately sync newly activated
+    function sanitizeBotConfig(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const tok = String(raw.bot_token || "").trim().replace(/^bot\s+/i, "");
+  if (tok && (tok.length > 200 || /[\r\n]/.test(tok) || tok.split(".").length !== 3)) {
+    return null;
+  }
+  const chs = {};
+  if (raw.channels && typeof raw.channels === "object") {
+    for (const [k, v] of Object.entries(raw.channels)) {
+      const ck = String(k || "").trim().slice(0, 32);
+      const cv = String(v || "").trim();
+      if (ck && (!cv || /^\d{15,25}$/.test(cv))) {
+        chs[ck] = cv;
+      }
+    }
+  }
+  const chId = String(raw.channel_id || "").trim();
+  if (chId && !/^\d{15,25}$/.test(chId)) return null;
+  return {
+    v: 1,
+    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
+    updated_by: String(raw.updated_by || "admin").slice(0, 64),
+    bot_token: tok,
+    channel_id: chId,
+    channels: chs,
+    admin_mention: String(raw.admin_mention || "@rukya_ria").slice(0, 80),
+    notify_enabled: Boolean(raw.notify_enabled !== false),
+  };
+}
+
+async function fetchRepoJson(env, filePath) {
+  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
+  const path = String(filePath || "").trim().replace(/^\/+/, "");
+  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
+    method: "GET",
+    headers: ghHeaders(env.GITHUB_TOKEN),
+  });
+  if (res.status === 404) {
+    return { data: null, sha: "" };
+  }
+  if (!res.ok) {
+    throw new Error(`GitHub GET failed (${res.status})`);
+  }
+  const meta = await res.json();
+  const sha = String(meta.sha || "");
+  if (!meta.content) return { data: null, sha };
+  return { data: JSON.parse(decodeBase64Utf8(meta.content)), sha };
+}
+
+async function putRepoJson(env, filePath, data, sha, message) {
+  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
+  const path = String(filePath || "").trim().replace(/^\/+/, "");
+  const body = {
+    message: String(message || "sync: update").slice(0, 120),
+    content: encodeBase64Utf8(JSON.stringify(data)),
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
+    method: "PUT",
+    headers: { ...ghHeaders(env.GITHUB_TOKEN), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 409 || res.status === 422) {
+    return { ok: false, conflict: true, status: res.status };
+  }
+  if (!res.ok) {
+    return { ok: false, conflict: false, status: res.status };
+  }
+  return { ok: true, conflict: false, status: res.status };
+}
+
+// Self-service single-user key push: lets APK/PC clients immediately sync newly activated
     // VIP / dynamic / issued / admin-granted keys to the private GitHub vault without holding
     // VAULT_ADMIN_SECRET. Cannot delete, revoke, or overwrite admin-deleted records.
     if (request.method === "POST" && path === "/vault/push-user") {
@@ -383,6 +455,56 @@ export default {
           const res = await putVault(env, next, sha, `sync: proxy upsert ${updated} record(s)`);
           if (res.ok) {
             return jsonResp({ ok: true, pushed: updated });
+          }
+          if (!res.conflict) {
+            return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);
+          }
+        } catch (err) {
+          return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+        }
+      }
+      return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
+    }
+
+    // Admin-only Discord Bot config sync (stored strictly in private GitHub repo vault/bot_config.json).
+    if (request.method === "POST" && path === "/vault/bot-config/pull") {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      }
+      try {
+        const cfgPath = String(env.GITHUB_BOT_CONFIG_PATH || DEFAULT_BOT_CONFIG_PATH).trim();
+        const { data } = await fetchRepoJson(env, cfgPath);
+        return jsonResp({ ok: true, config: data ? sanitizeBotConfig(data) : null });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+      }
+    }
+
+    if (request.method === "POST" && path === "/vault/bot-config/push") {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      }
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, error: "invalid_json" }, 400);
+      }
+      const nextCfg = sanitizeBotConfig(body.config);
+      if (!nextCfg) {
+        return jsonResp({ ok: false, error: "invalid_bot_config" }, 400);
+      }
+      nextCfg.updated_at = Date.now() / 1000;
+      const cfgPath = String(env.GITHUB_BOT_CONFIG_PATH || DEFAULT_BOT_CONFIG_PATH).trim();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data: prev, sha } = await fetchRepoJson(env, cfgPath);
+          if (!nextCfg.bot_token && prev && prev.bot_token) {
+            nextCfg.bot_token = String(prev.bot_token);
+          }
+          const res = await putRepoJson(env, cfgPath, nextCfg, sha, "sync: update discord bot config");
+          if (res.ok) {
+            return jsonResp({ ok: true, updated_at: nextCfg.updated_at, has_bot_token: Boolean(nextCfg.bot_token) });
           }
           if (!res.conflict) {
             return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);

@@ -274,6 +274,67 @@ class TestDiscordUnits(unittest.TestCase):
                 self.assertEqual(calls[1][0], "https://proxy.example.workers.dev/vault/push-user")
                 self.assertEqual(calls[1][1]["record"]["license"]["key"], "VIP-TEST-2026")
 
+    def test_bot_config_sync_push_pull_and_reconnect(self) -> None:
+        from types import SimpleNamespace
+        from onluyen.auth.github_key_vault import GitHubKeyVault, apply_bot_config_to_local
+        from onluyen.config import SECRET_SETTINGS_KEYS
+
+        self.assertIn("github_key_vault_admin_secret", SECRET_SETTINGS_KEYS)
+        self.assertIn("github_key_vault_token", SECRET_SETTINGS_KEYS)
+
+        store: dict[str, object] = {}
+
+        def _fake_http(url: str, method: str = "GET", headers=None, json_body=None, **_k):
+            if headers.get("X-Admin-Secret") != "adm-sec-123":
+                return SimpleNamespace(status=401, body=b'{"ok":false,"error":"unauthorized"}')
+            if url.endswith("/vault/bot-config/push"):
+                store["cfg"] = json_body["config"]
+                return SimpleNamespace(status=200, body=b'{"ok":true}')
+            if url.endswith("/vault/bot-config/pull"):
+                import json as _j
+                return SimpleNamespace(status=200, body=_j.dumps({"ok": True, "config": store.get("cfg")}).encode("utf-8"))
+            raise AssertionError(f"Unexpected url {url}")
+
+        with tempfile.TemporaryDirectory() as tmp1, tempfile.TemporaryDirectory() as tmp2:
+            cfg_adm = ConfigStore(paths=build_paths(Path(tmp1)))
+            cfg_adm.update({"github_key_vault_proxy_url": "https://proxy.example.workers.dev"})
+            cfg_adm.set_secret("github_key_vault_admin_secret", "adm-sec-123")
+            gh_adm = GitHubKeyVault(config=cfg_adm)
+
+            cfg_cli = ConfigStore(paths=build_paths(Path(tmp2)))
+            cfg_cli.update({"github_key_vault_proxy_url": "https://proxy.example.workers.dev"})
+            cfg_cli.set_secret("github_key_vault_admin_secret", "adm-sec-123")
+            gh_cli = GitHubKeyVault(config=cfg_cli)
+
+            with patch("onluyen.auth.github_key_vault.http_request", side_effect=_fake_http):
+                ok_p, _ = gh_adm.push_bot_config(
+                    {
+                        "updated_at": 1800000000.0,
+                        "bot_token": "tok1.tok2.tok3",
+                        "channel_id": "123456789012345678",
+                        "channels": {"tiendo": "123456789012345678"},
+                        "admin_mention": "@admin_test",
+                        "notify_enabled": True,
+                    }
+                )
+                self.assertTrue(ok_p)
+                ok_g, rem, _ = gh_cli.pull_bot_config()
+                self.assertTrue(ok_g)
+                self.assertIsNotNone(rem)
+
+                cleared = []
+                reconn = []
+                fake_client = SimpleNamespace(clear_token_cache=lambda: cleared.append(True))
+                fake_gw = SimpleNamespace(request_reconnect=lambda: reconn.append(True))
+                applied = apply_bot_config_to_local(cfg_cli, rem, discord_client=fake_client, discord_gateway=fake_gw)
+                self.assertTrue(applied)
+                self.assertEqual(cfg_cli.get_secret("discord_bot_token"), "tok1.tok2.tok3")
+                self.assertEqual(cfg_cli.get("discord_channel_id"), "123456789012345678")
+                self.assertTrue(cleared and reconn)
+                # Ensure token never leaked into dashboard_settings.json
+                self.assertNotIn("tok1.tok2.tok3", cfg_cli.paths.dashboard_settings_file.read_text(encoding="utf-8"))
+                self.assertNotIn("adm-sec-123", cfg_cli.paths.dashboard_settings_file.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

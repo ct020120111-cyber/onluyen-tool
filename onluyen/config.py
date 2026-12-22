@@ -54,6 +54,8 @@ SECRET_SETTINGS_KEYS = frozenset(
         "widget_pairing_key",
         "google_oauth_client_id",
         "google_oauth_client_secret",
+        "github_key_vault_token",
+        "github_key_vault_admin_secret",
     )
 )
 
@@ -336,7 +338,7 @@ class ConfigStore:
 
             # Never duplicate new secret writes into non-secret dashboard_settings.json
             sanitized_settings = copy.deepcopy(next_settings)
-            for sk in ("discord_bot_token", "lan_access_pin", "key_sign_secret"):
+            for sk in ("discord_bot_token", "lan_access_pin", "key_sign_secret", "github_key_vault_token", "github_key_vault_admin_secret"):
                 sanitized_settings.pop(sk, None)
             if settings_dirty or not self.paths.dashboard_settings_file.exists():
                 atomic_write_json(self.paths.dashboard_settings_file, sanitized_settings, indent=2)

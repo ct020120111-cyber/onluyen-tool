@@ -395,6 +395,7 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         "/api/discord/lambai",
         "/api/discord/confirm",
         "/api/discord/sync-keys",
+        "/api/discord/sync-bot-config",
         "/api/discord/reconnect",
         "/api/discord-test",
     )
@@ -451,6 +452,93 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
             confirmed_by=str(payload.get("confirmed_by") or "@rukya_ria"),
         )
         handler._json(200 if ok else 400, {"ok": ok, "message": msg, "updated": updated})
+        return True
+
+    if path_only == "/api/discord/sync-bot-config":
+        import re as _re
+        from onluyen.auth.github_key_vault import apply_bot_config_to_local
+        from onluyen.discord.channels import CHANNEL_CATEGORIES, normalize_bot_token
+
+        gh = getattr(ctx, "github_key_vault", None)
+        if gh is None:
+            handler._json(503, {"ok": False, "message": "Kho đồng bộ GitHub chưa sẵn sàng."})
+            return True
+
+        mode = str(payload.get("mode") or "push").strip().lower()
+        gw = getattr(ctx, "discord_gateway", None)
+        if mode == "pull":
+            ok_p, rem_cfg, p_msg = gh.pull_bot_config()
+            if not ok_p:
+                handler._json(400, {"ok": False, "message": p_msg})
+                return True
+            if not rem_cfg:
+                handler._json(200, {"ok": True, "applied": False, "message": "Chưa có cấu hình Bot trên kho riêng tư."})
+                return True
+            applied = apply_bot_config_to_local(
+                ctx.config, rem_cfg, discord_client=ctx.discord_client, discord_gateway=gw, force=True
+            )
+            st = gw.status_snapshot() if gw is not None and hasattr(gw, "status_snapshot") else {}
+            handler._json(200, {"ok": True, "applied": applied, "message": "Đã kéo cấu hình Bot Discord mới nhất từ kho riêng tư!", "bot_status": st})
+            return True
+
+        raw_bt = payload.get("discord_bot_token")
+        changes: dict[str, Any] = {}
+        token_changed = False
+        if raw_bt is not None and str(raw_bt).strip():
+            bt = normalize_bot_token(raw_bt)
+            if len(bt) > 200 or "\n" in bt or "\r" in bt or bt.count(".") != 2:
+                handler._json(400, {"ok": False, "message": "Discord Bot Token không đúng định dạng (gồm 3 phần ngăn cách bởi dấu '.')."})
+                return True
+            changes["discord_bot_token"] = bt
+            token_changed = True
+        if "discord_channel_id" in payload:
+            cid = str(payload.get("discord_channel_id") or "").strip()
+            if cid and not _re.fullmatch(r"\d{15,25}", cid):
+                handler._json(400, {"ok": False, "message": "Discord Channel ID không hợp lệ."})
+                return True
+            changes["discord_channel_id"] = cid
+        if isinstance(payload.get("discord_channels"), dict):
+            cur_dc = dict(ctx.config.get("discord_channels") or {})
+            for k_cat in CHANNEL_CATEGORIES:
+                if k_cat in payload["discord_channels"]:
+                    v_cid = str(payload["discord_channels"].get(k_cat) or "").strip()
+                    if v_cid and not _re.fullmatch(r"\d{15,25}", v_cid):
+                        handler._json(400, {"ok": False, "message": f"Channel ID mục {k_cat} không hợp lệ."})
+                        return True
+                    cur_dc[k_cat] = v_cid
+            changes["discord_channels"] = cur_dc
+        if "discord_admin_mention" in payload:
+            changes["discord_admin_mention"] = (str(payload.get("discord_admin_mention") or "").strip() or "@rukya_ria")[:80]
+        if "discord_notify_enabled" in payload:
+            changes["discord_notify_enabled"] = bool(payload["discord_notify_enabled"])
+        if "github_vault_admin_secret" in payload and str(payload.get("github_vault_admin_secret") or "").strip():
+            changes["github_key_vault_admin_secret"] = str(payload["github_vault_admin_secret"]).strip()
+        if "github_vault_proxy_url" in payload and str(payload.get("github_vault_proxy_url") or "").strip():
+            changes["github_key_vault_proxy_url"] = str(payload["github_vault_proxy_url"]).strip().rstrip("/")
+
+        now_ts = time.time()
+        changes["discord_bot_config_updated_at"] = now_ts
+        ctx.config.update(changes)
+        if token_changed:
+            if getattr(ctx, "discord_client", None) is not None and hasattr(ctx.discord_client, "clear_token_cache"):
+                ctx.discord_client.clear_token_cache()
+            if gw is not None and hasattr(gw, "request_reconnect"):
+                gw.request_reconnect()
+
+        active_tok = normalize_bot_token(ctx.config.get_secret("discord_bot_token") or "")
+        ok_push, push_msg = gh.push_bot_config(
+            {
+                "updated_at": now_ts,
+                "updated_by": "admin",
+                "bot_token": active_tok if active_tok.count(".") == 2 else "",
+                "channel_id": str(ctx.config.get("discord_channel_id") or ""),
+                "channels": dict(ctx.config.get("discord_channels") or {}),
+                "admin_mention": str(ctx.config.get("discord_admin_mention") or "@rukya_ria"),
+                "notify_enabled": bool(ctx.config.get("discord_notify_enabled", True)),
+            }
+        )
+        st = gw.status_snapshot() if gw is not None and hasattr(gw, "status_snapshot") else {}
+        handler._json(200 if ok_push else 400, {"ok": ok_push, "message": push_msg, "bot_status": st})
         return True
 
     if path_only == "/api/discord/sync-keys":

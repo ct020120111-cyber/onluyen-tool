@@ -26,6 +26,7 @@ from onluyen.utils.net import NetError, http_request
 
 DEFAULT_GITHUB_VAULT_REPO = "ct020120111-cyber/onluyen-key-vault"
 DEFAULT_GITHUB_VAULT_PATH = "vault/keys.json"
+DEFAULT_GITHUB_BOT_CONFIG_PATH = "vault/bot_config.json"
 DEFAULT_GITHUB_VAULT_PROXY_URL = "https://onluyen-key-vault-proxy.onluyen-vault.workers.dev"
 _GITHUB_API_BASE = "https://api.github.com"
 
@@ -353,6 +354,163 @@ class GitHubKeyVault:
         lbl = "Proxy" if proxy_url else "GitHub riêng tư"
         return True, applied, f"Đã đồng bộ kho key {lbl} (cập nhật {applied}, đẩy lên {pushed})."
 
+    def can_sync_bot_config(self) -> bool:
+        return bool(_vault_token(self.config) or (_vault_proxy_url(self.config) and _vault_admin_secret(self.config)))
+
+    def _fetch_bot_config_direct(self, timeout: float = 8.0) -> tuple[dict[str, Any] | None, str]:
+        tok = _vault_token(self.config)
+        if not tok:
+            return None, ""
+        repo = _vault_repo(self.config)
+        url = f"{_GITHUB_API_BASE}/repos/{repo}/contents/{DEFAULT_GITHUB_BOT_CONFIG_PATH}"
+        resp = http_request(url, method="GET", headers=self._headers(tok), timeout=timeout, retries=1)
+        if int(resp.status) == 404:
+            return None, ""
+        if not 200 <= int(resp.status) < 300:
+            raise RuntimeError(f"GitHub bot_config HTTP {resp.status}")
+        meta = json.loads(resp.body.decode("utf-8"))
+        sha = str(meta.get("sha") or "")
+        raw_b64 = str(meta.get("content") or "").replace("\n", "")
+        if not raw_b64:
+            return None, sha
+        decoded = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
+        return (decoded if isinstance(decoded, dict) else None), sha
+
+    def push_bot_config(self, bot_cfg: dict[str, Any]) -> tuple[bool, str]:
+        """Push Discord Bot Token & channel config into the private GitHub vault repo."""
+        proxy_url = _vault_proxy_url(self.config)
+        if not self.can_sync_bot_config():
+            return (
+                False,
+                "Chưa cấu hình Admin Secret của Proxy Kho Key (hoặc Fine-grained GitHub Token). "
+                "Vào Cài đặt → Admin Secret của Proxy Kho Key rồi bấm Lưu trước khi đồng bộ.",
+            )
+        payload = {
+            "v": 1,
+            "updated_at": float(bot_cfg.get("updated_at") or time.time()),
+            "updated_by": str(bot_cfg.get("updated_by") or "admin")[:64],
+            "bot_token": str(bot_cfg.get("bot_token") or "").strip(),
+            "channel_id": str(bot_cfg.get("channel_id") or "").strip(),
+            "channels": dict(bot_cfg.get("channels") or {}),
+            "admin_mention": str(bot_cfg.get("admin_mention") or "@rukya_ria").strip()[:80],
+            "notify_enabled": bool(bot_cfg.get("notify_enabled", True)),
+        }
+        if proxy_url and _vault_admin_secret(self.config):
+            try:
+                resp = http_request(
+                    f"{proxy_url}/vault/bot-config/push",
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=True),
+                    json_body={"config": payload},
+                    timeout=10.0,
+                    retries=2,
+                )
+                if 200 <= int(resp.status) < 300:
+                    return True, "Đã đồng bộ Bot Discord lên kho GitHub riêng tư (các máy khác sẽ tự cập nhật)."
+                if int(resp.status) == 401:
+                    return False, "Admin Secret của Proxy Kho Key không khớp trên Cloudflare Worker (HTTP 401)."
+                return False, f"Lỗi đẩy cấu hình Bot qua Proxy (HTTP {resp.status})."
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                return False, f"Lỗi kết nối Proxy khi đồng bộ Bot: {type(exc).__name__}"
+        tok = _vault_token(self.config)
+        if not tok:
+            return False, "Thiếu token kho key GitHub riêng tư."
+        with self._lock:
+            for _ in range(2):
+                try:
+                    prev, sha = self._fetch_bot_config_direct()
+                    if not payload["bot_token"] and isinstance(prev, dict) and prev.get("bot_token"):
+                        payload["bot_token"] = str(prev["bot_token"])
+                    repo = _vault_repo(self.config)
+                    url = f"{_GITHUB_API_BASE}/repos/{repo}/contents/{DEFAULT_GITHUB_BOT_CONFIG_PATH}"
+                    blob = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                    body: dict[str, Any] = {
+                        "message": "sync: update discord bot config",
+                        "content": base64.b64encode(blob).decode("ascii"),
+                    }
+                    if sha:
+                        body["sha"] = sha
+                    resp = http_request(url, method="PUT", headers=self._headers(tok), json_body=body, timeout=10.0, retries=1)
+                    if 200 <= int(resp.status) < 300:
+                        return True, "Đã đồng bộ Bot Discord trực tiếp lên kho GitHub riêng tư."
+                except (NetError, OSError, ValueError, RuntimeError):
+                    continue
+        return False, "Không đẩy được cấu hình Bot lên GitHub riêng tư."
+
+    def pull_bot_config(self) -> tuple[bool, dict[str, Any] | None, str]:
+        """Pull Discord Bot Token & channel config from the private GitHub vault repo."""
+        if not self.can_sync_bot_config():
+            return False, None, "Chưa cấu hình Admin Secret của Proxy (hoặc GitHub Token) trên máy này."
+        proxy_url = _vault_proxy_url(self.config)
+        if proxy_url and _vault_admin_secret(self.config):
+            try:
+                resp = http_request(
+                    f"{proxy_url}/vault/bot-config/pull",
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=True),
+                    json_body={},
+                    timeout=8.0,
+                    retries=1,
+                )
+                if int(resp.status) == 401:
+                    return False, None, "Admin Secret của Proxy Kho Key không khớp (HTTP 401)."
+                if not 200 <= int(resp.status) < 300:
+                    return False, None, f"Lỗi đọc cấu hình Bot từ Proxy (HTTP {resp.status})."
+                data = json.loads(resp.body.decode("utf-8"))
+                cfg_obj = data.get("config")
+                return True, (cfg_obj if isinstance(cfg_obj, dict) else None), "ok"
+            except (NetError, OSError, ValueError, RuntimeError) as exc:
+                return False, None, f"Lỗi kết nối Proxy: {type(exc).__name__}"
+        try:
+            cfg_obj, _ = self._fetch_bot_config_direct()
+            return True, cfg_obj, "ok"
+        except (NetError, OSError, ValueError, RuntimeError) as exc:
+            return False, None, f"Lỗi đọc GitHub bot_config: {type(exc).__name__}"
+
+
+def apply_bot_config_to_local(
+    config: Any,
+    remote_cfg: dict[str, Any] | None,
+    discord_client: Any = None,
+    discord_gateway: Any = None,
+    force: bool = False,
+) -> bool:
+    """Apply a newer synced Discord Bot config locally and reconnect Gateway if token changed."""
+    if not isinstance(remote_cfg, dict):
+        return False
+    remote_ts = float(remote_cfg.get("updated_at") or 0.0)
+    local_ts = float(config.get("discord_bot_config_updated_at") or 0.0)
+    remote_tok = str(remote_cfg.get("bot_token") or "").strip()
+    local_tok = str(config.get_secret("discord_bot_token") or "").strip()
+    token_diff = bool(remote_tok and remote_tok.count(".") == 2 and remote_tok != local_tok)
+    if not force and remote_ts <= local_ts and not token_diff:
+        return False
+
+    changes: dict[str, Any] = {}
+    if remote_tok and remote_tok.count(".") == 2:
+        changes["discord_bot_token"] = remote_tok
+    if remote_cfg.get("channel_id"):
+        changes["discord_channel_id"] = str(remote_cfg["channel_id"]).strip()
+    if isinstance(remote_cfg.get("channels"), dict) and remote_cfg["channels"]:
+        cur_dc = dict(config.get("discord_channels") or {})
+        for k, v in remote_cfg["channels"].items():
+            if str(v or "").strip():
+                cur_dc[str(k)] = str(v).strip()
+        changes["discord_channels"] = cur_dc
+    if remote_cfg.get("admin_mention"):
+        changes["discord_admin_mention"] = str(remote_cfg["admin_mention"]).strip()[:80]
+    if "notify_enabled" in remote_cfg:
+        changes["discord_notify_enabled"] = bool(remote_cfg["notify_enabled"])
+    changes["discord_bot_config_updated_at"] = max(remote_ts, local_ts)
+    config.update(changes)
+    if token_diff:
+        if discord_client is not None and hasattr(discord_client, "clear_token_cache"):
+            discord_client.clear_token_cache()
+        if discord_gateway is not None and hasattr(discord_gateway, "request_reconnect"):
+            discord_gateway.request_reconnect()
+        log_event("DISCORD", "Synced updated Discord Bot Token from private GitHub vault; reconnecting", paths=config.paths)
+    return True
+
 
 class MultiKeyVault:
     """Fan-out coordinator pairing Discord `#kho-key` and the private GitHub Key Vault."""
@@ -465,10 +623,19 @@ class MultiKeyVault:
 class KeyVaultSyncLoop:
     """Continuous background sync loop pushing/pulling license state across GitHub & Discord vaults."""
 
-    def __init__(self, key_vault: MultiKeyVault, auth_service: Any, interval_seconds: float = 45.0) -> None:
+    def __init__(
+        self,
+        key_vault: MultiKeyVault,
+        auth_service: Any,
+        interval_seconds: float = 45.0,
+        discord_client: Any = None,
+        discord_gateway: Any = None,
+    ) -> None:
         self.key_vault = key_vault
         self.auth_service = auth_service
         self.interval_seconds = max(15.0, float(interval_seconds))
+        self.discord_client = discord_client
+        self.discord_gateway = discord_gateway
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -500,6 +667,15 @@ class KeyVaultSyncLoop:
                     push_all_local=can_push_all,
                     min_interval_sec=0.0,
                 )
+                if gh is not None and gh.can_sync_bot_config():
+                    ok_bc, rem_cfg, _ = gh.pull_bot_config()
+                    if ok_bc and rem_cfg:
+                        apply_bot_config_to_local(
+                            gh.config,
+                            rem_cfg,
+                            discord_client=self.discord_client,
+                            discord_gateway=self.discord_gateway,
+                        )
             except Exception as exc:
                 try:
                     log_event("KEY_VAULT", f"Continuous sync loop warning: {exc}", paths=self.auth_service.paths)
