@@ -38,7 +38,7 @@ data class AuthResult(
 
 object QuizPeekAuthManager {
   const val AUTH_BASE_URL = "https://onluyen-key-vault-proxy.onluyen-vault.workers.dev"
-  const val GOOGLE_CLIENT_ID = "379835639374-1710l0ar95lv2hk4od094ihsr63t1vmt.apps.googleusercontent.com"
+  const val GOOGLE_CLIENT_ID = "744765279798-nnn42i96iebcgjr30ne8di4l0j56inct.apps.googleusercontent.com"
   const val GOOGLE_REDIRECT_HOST = "127.0.0.1"
   const val GOOGLE_REDIRECT_PORT = 8765
   const val GOOGLE_REDIRECT_PATH = "/auth/google/callback"
@@ -46,7 +46,7 @@ object QuizPeekAuthManager {
   const val QUIZPEEK_RETURN_DEEP_LINK = "quizpeek://auth?ok=1"
   const val DISCORD_INVITE_URL = "https://discord.gg/QnC3xJ8UHM"
 
-  private const val USER_AGENT = "QuizPeek-tool/1.1.7"
+  private const val USER_AGENT = "QuizPeek-tool/1.1.8"
   private const val OAUTH_TIMEOUT_MS = 180_000
 
   fun deviceLabel(): String =

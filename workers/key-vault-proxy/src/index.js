@@ -16,6 +16,7 @@ const DEFAULT_USERS_PATH = "vault/users.json";
 const GITHUB_API = "https://api.github.com";
 const ALLOWED_GOOGLE_CLIENT_IDS = new Set([
   "379835639374-83m2u1e4drdenc5tmobjkuiha7ljmlfj.apps.googleusercontent.com",
+  "744765279798-nnn42i96iebcgjr30ne8di4l0j56inct.apps.googleusercontent.com",
 ]);
 
 let cachedVault = null;
