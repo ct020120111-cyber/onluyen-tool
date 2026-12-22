@@ -93,6 +93,62 @@ class GitHubKeyVault:
     def is_configured(self) -> bool:
         return bool(_vault_proxy_url(self.config) or _vault_token(self.config))
 
+    def pull_quizpeek_users(self, timeout: float = 8.0) -> dict[str, dict[str, Any]]:
+        """Pull sanitized QuizPeek tool cloud users from private vault/users.json for shared Excel export."""
+        proxy_url = _vault_proxy_url(self.config)
+        has_admin = bool(_vault_admin_secret(self.config))
+        if proxy_url and has_admin:
+            try:
+                resp = http_request(
+                    f"{proxy_url}/vault/users/pull",
+                    method="POST",
+                    headers=self._proxy_headers(include_admin=True),
+                    json_body={},
+                    timeout=timeout,
+                    retries=1,
+                )
+                if 200 <= int(resp.status) < 300:
+                    data = resp.json() or {}
+                    users = data.get("users")
+                    if isinstance(users, dict):
+                        return users
+            except (NetError, OSError, ValueError, RuntimeError):
+                return {}
+        tok = _vault_token(self.config)
+        if tok:
+            try:
+                repo = _vault_repo(self.config)
+                resp = http_request(
+                    f"{GITHUB_API_BASE}/repos/{repo}/contents/vault/users.json",
+                    method="GET",
+                    headers=self._headers(tok),
+                    timeout=timeout,
+                    retries=1,
+                )
+                if 200 <= int(resp.status) < 300:
+                    meta = resp.json() or {}
+                    import base64
+                    raw = json.loads(base64.b64decode(str(meta.get("content") or "")).decode("utf-8"))
+                    users = raw.get("users") if isinstance(raw, dict) else None
+                    if isinstance(users, dict):
+                        return {
+                            str(k): {
+                                "username": str(u.get("username") or k),
+                                "username_key": str(u.get("username_key") or k),
+                                "email": str(u.get("email") or ""),
+                                "role": str(u.get("role") or "user"),
+                                "provider": str(u.get("provider") or "password"),
+                                "status": str(u.get("status") or "active"),
+                                "created_at_str": str(u.get("created_at_str") or ""),
+                                "last_login_at_str": str(u.get("last_login_at_str") or ""),
+                            }
+                            for k, u in users.items()
+                            if isinstance(u, dict)
+                        }
+            except (NetError, OSError, ValueError, RuntimeError):
+                return {}
+        return {}
+
     def using_proxy(self) -> bool:
         return bool(_vault_proxy_url(self.config))
 

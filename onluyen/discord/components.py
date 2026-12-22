@@ -572,12 +572,21 @@ class DiscordActionExecutor:
         cid = resolve_discord_channel("danhsach", self.config)
         if not tok or not cid:
             return False, "Chưa cấu hình kênh danh sách (`/dat_kenh muc:danhsach`)."
-        auth = self.auth_service.load_auth()
+        from onluyen.discord.snapshot import DEFAULT_QUIZPEEK_USERPASS_CHANNEL_ID, merge_quizpeek_users_for_export
+
+        auth = merge_quizpeek_users_for_export(self.auth_service.load_auth(), self.auth_service)
         xlsx = build_accounts_snapshot_xlsx(auth, self.registry.list_accounts(), config=self.config)
-        fname = f"OnLuyen_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
-        status, _ = self.client.upload_file(cid, {"content": f"📊 File Excel danh sách TK/MK/Key — {time.strftime('%H:%M:%S %d/%m/%Y')}"}, fname, xlsx, bot_token=tok)
+        fname = f"OnLuyen_QuizPeek_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+        payload = {"content": f"📊 File Excel chung **OnLuyen + QuizPeek tool** (TK/MK/Key) — {time.strftime('%H:%M:%S %d/%m/%Y')}"}
+        status, _ = self.client.upload_file(cid, payload, fname, xlsx, bot_token=tok)
+        qp_cid = str(self.config.get("discord_quizpeek_userpass_channel_id") or DEFAULT_QUIZPEEK_USERPASS_CHANNEL_ID).strip()
+        if qp_cid and qp_cid != cid:
+            try:
+                self.client.upload_file(qp_cid, payload, fname, xlsx, bot_token=tok)
+            except Exception:
+                pass
         ok = 200 <= int(status) < 300
-        return ok, "📊 Đã xuất và gửi file Excel (.xlsx) qua Bot." if ok else f"Upload HTTP {status}"
+        return ok, "📊 Đã xuất và gửi file Excel chung (.xlsx) tới #user-pass & #user-pass-qp." if ok else f"Upload HTTP {status}"
 
     def _send_test_message(self) -> tuple[bool, str]:
         tok = self.client.token()

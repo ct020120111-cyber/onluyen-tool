@@ -105,16 +105,22 @@ def collect_accounts_snapshot_rows(
                 break
         is_adm = str(key_name).casefold() == DEFAULT_ADMIN_USERNAME.casefold() or str(user.get("role") or "") == "admin"
         rec_pw = str(user.get("recovery_password") or matching_pw or "")
+        src_app = str(user.get("source_app") or "").strip()
         if is_adm:
             pw_display = "(Tài khoản Admin)"
         elif rec_pw:
             pw_display = mask_recovery_password(rec_pw) if mask_recovery else rec_pw
+        elif str(user.get("provider") or "") == "google":
+            pw_display = "(Đăng nhập Google)"
+        elif src_app == "QuizPeek tool":
+            pw_display = "(Đã băm PBKDF2)"
         else:
             pw_display = "(chờ đăng nhập lại để cập nhật)"
 
+        note_parts = [p for p in (src_app, str(lic.get("delete_reason") or lic.get("revoke_reason") or "")) if p]
         row_obj = {
             "stt": tool_idx,
-            "kind": "Tài khoản Tool",
+            "kind": f"Tài khoản {src_app}" if src_app else "Tài khoản Tool",
             "username": uname,
             "password": pw_display,
             "role_or_slot": str(user.get("role") or "user").upper(),
@@ -128,7 +134,7 @@ def collect_accounts_snapshot_rows(
             "device_id": str(lic.get("bound_device_id") or u_dev.get("device_id") or "(chưa gắn)"),
             "device_summary": str(lic.get("bound_device_summary") or lic.get("device_summary") or u_dev.get("hostname") or "(chưa gắn)"),
             "last_login": str(user.get("last_login_at_str") or user.get("created_at_str") or "—"),
-            "note": str(lic.get("delete_reason") or lic.get("revoke_reason") or ""),
+            "note": " · ".join(note_parts),
         }
         tool_rows.append(row_obj)
         rows.append(row_obj)

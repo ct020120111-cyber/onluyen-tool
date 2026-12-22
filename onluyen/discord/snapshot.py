@@ -14,6 +14,48 @@ from onluyen.export.xlsx import build_accounts_snapshot_xlsx
 from onluyen.utils.logging_setup import log_event
 
 
+DEFAULT_QUIZPEEK_USERPASS_CHANNEL_ID = "1584928401859551323"
+
+
+def merge_quizpeek_users_for_export(auth_data: dict[str, Any], auth_service: Any) -> dict[str, Any]:
+    """Return a shallow copy of ``auth_data`` with QuizPeek tool cloud users merged into ``users``."""
+    merged = dict(auth_data or {})
+    users_copy = {k: dict(v) for k, v in (merged.get("users") or {}).items() if isinstance(v, dict)}
+    kv = getattr(auth_service, "key_vault", None)
+    gh = getattr(kv, "github_vault", None) if kv is not None else None
+    if gh is not None and hasattr(gh, "pull_quizpeek_users"):
+        try:
+            qp_users = gh.pull_quizpeek_users()
+        except Exception:
+            qp_users = {}
+        for uk, rec in (qp_users or {}).items():
+            if not isinstance(rec, dict):
+                continue
+            key_low = str(uk or rec.get("username_key") or "").strip().casefold()
+            if not key_low:
+                continue
+            if key_low in users_copy:
+                cur = users_copy[key_low]
+                if not cur.get("source_app"):
+                    cur["source_app"] = "OnLuyen + QuizPeek"
+                if not cur.get("email") and rec.get("email"):
+                    cur["email"] = rec["email"]
+                continue
+            users_copy[key_low] = {
+                "username": str(rec.get("username") or key_low),
+                "email": str(rec.get("email") or ""),
+                "role": str(rec.get("role") or "user"),
+                "provider": str(rec.get("provider") or "password"),
+                "status": str(rec.get("status") or "active"),
+                "created_at_str": str(rec.get("created_at_str") or ""),
+                "last_login_at_str": str(rec.get("last_login_at_str") or ""),
+                "source_app": "QuizPeek tool",
+                "license": {},
+            }
+    merged["users"] = users_copy
+    return merged
+
+
 def accounts_snapshot_fingerprint(config: ConfigStore, auth_data: dict[str, Any]) -> str:
     """Compute a stable SHA-256 fingerprint of users, keys, and slot credentials/names."""
     creds = config.get("account_credentials") or {}
@@ -65,11 +107,18 @@ class SnapshotLoop:
         if not force and not self.config.get("discord_accounts_snapshot_enabled"):
             return False, "disabled"
         auth = self.auth_service.load_auth()
-        xlsx = build_accounts_snapshot_xlsx(auth, self.registry.list_accounts(), config=self.config)
-        filename = f"OnLuyen_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
-        payload = {"content": f"📊 File Excel **Danh sách tài khoản / Mật khẩu / Key / Thiết bị** — {time.strftime('%H:%M:%S %d/%m/%Y')}"}
+        merged_auth = merge_quizpeek_users_for_export(auth, self.auth_service)
+        xlsx = build_accounts_snapshot_xlsx(merged_auth, self.registry.list_accounts(), config=self.config)
+        filename = f"OnLuyen_QuizPeek_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+        payload = {"content": f"📊 File Excel chung **OnLuyen + QuizPeek tool** (TK / MK / Key / Thiết bị) — {time.strftime('%H:%M:%S %d/%m/%Y')}"}
         try:
             status, _ = self.client.upload_file(cid, payload, filename, xlsx, bot_token=tok)
+            qp_cid = str(self.config.get("discord_quizpeek_userpass_channel_id") or DEFAULT_QUIZPEEK_USERPASS_CHANNEL_ID).strip()
+            if qp_cid and qp_cid != cid:
+                try:
+                    self.client.upload_file(qp_cid, payload, filename, xlsx, bot_token=tok)
+                except Exception:
+                    pass
         except Exception as exc:
             log_event("DISCORD", "Excel snapshot upload failed", error=exc, paths=self.config.paths)
             return False, f"{type(exc).__name__}: {str(exc)[:160]}"

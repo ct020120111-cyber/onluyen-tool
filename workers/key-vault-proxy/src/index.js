@@ -354,6 +354,7 @@ function quizPeekChannelId(env, category) {
     keydakichhoat: env.DISCORD_QP_CH_KEYDAKICHHOAT,
     tiendo: env.DISCORD_QP_CH_TIENDO,
     hotro: env.DISCORD_QP_CH_HOTRO,
+    userpass: env.DISCORD_QP_CH_USERPASS,
   };
   const cid = String(map[category] || env.DISCORD_QP_CH_TIENDO || "").trim();
   return /^\d{15,25}$/.test(cid) ? cid : "";
@@ -511,14 +512,26 @@ async function handleAppAuth(request, env, path) {
       );
       if (saved.ok) {
         const licRec = await lookupLicenseForUser(env, uk, email);
+        const devLabel = String(body.device || "QuizPeek Android").slice(0, 120);
         await notifyQuizPeekDiscord(
           env,
           "dangky",
           buildQpEmbed("Tài khoản mới đăng ký", 0x7B61FF, [
             { name: "👤 Tên tài khoản", value: `\`${username}\``, inline: true },
             { name: "📧 Email", value: `\`${email}\``, inline: true },
-            { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+            { name: "📱 Thiết bị", value: devLabel, inline: true },
             { name: "🔑 Phương thức", value: "Tài khoản / Mật khẩu", inline: true },
+          ]),
+        );
+        await notifyQuizPeekDiscord(
+          env,
+          "userpass",
+          buildQpEmbed("Lưu tài khoản mới (User/Pass)", 0x10B981, [
+            { name: "👤 Tài khoản", value: `\`${username}\``, inline: true },
+            { name: "📧 Email", value: `\`${email}\``, inline: true },
+            { name: "🔒 Mật khẩu", value: "`Đã băm PBKDF2 (lưu an toàn)`", inline: true },
+            { name: "📱 Thiết bị", value: devLabel, inline: true },
+            { name: "📊 Excel chung", value: "Đã đồng bộ vào `vault/users.json` (xuất chung với Excel OnLuyen)", inline: false },
           ]),
         );
         return jsonResp({
@@ -652,6 +665,7 @@ async function handleAppAuth(request, env, path) {
       let rec = Object.values(users).find(
         (x) => x && ((x.google_sub && x.google_sub === String(info.sub || "")) || normIdent(x.email) === email),
       );
+      const isNewGoogle = !rec;
       if (!rec) {
         let unameKey = localBase;
         let idx = 1;
@@ -679,6 +693,19 @@ async function handleAppAuth(request, env, path) {
       const saved = await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: google-code ${rec.username_key}`);
       if (saved.ok) {
         const licRec = await lookupLicenseForUser(env, rec.username_key, email);
+        const devLabel = String(body.device || "QuizPeek Android").slice(0, 120);
+        if (isNewGoogle) {
+          await notifyQuizPeekDiscord(
+            env,
+            "userpass",
+            buildQpEmbed("Lưu tài khoản Google mới", 0x3D8BFF, [
+              { name: "👤 Tài khoản", value: `\`${rec.username}\``, inline: true },
+              { name: "📧 Email Google", value: `\`${email}\``, inline: true },
+              { name: "🔑 Phương thức", value: "Google OAuth 2.0", inline: true },
+              { name: "📱 Thiết bị", value: devLabel, inline: true },
+            ]),
+          );
+        }
         await notifyQuizPeekDiscord(
           env,
           "dangnhap",
@@ -686,7 +713,7 @@ async function handleAppAuth(request, env, path) {
             { name: "👤 Tên tài khoản", value: `\`${rec.username}\``, inline: true },
             { name: "📧 Email Google", value: `\`${email}\``, inline: true },
             { name: "🛡️ Vai trò", value: String(rec.role || "user"), inline: true },
-            { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+            { name: "📱 Thiết bị", value: devLabel, inline: true },
             { name: "🔑 Phương thức", value: "Google OAuth 2.0", inline: true },
           ]),
         );
@@ -726,6 +753,7 @@ async function handleAppAuth(request, env, path) {
       let rec = Object.values(users).find(
         (x) => x && ((x.google_sub && x.google_sub === String(info.sub || "")) || normIdent(x.email) === email),
       );
+      const isNewGoogle = !rec;
       if (!rec) {
         let unameKey = localBase;
         let idx = 1;
@@ -843,6 +871,34 @@ export default {
           }
         }
         return jsonResp({ ok: true, record: found ? sanitizeRecord(found) : null });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+      }
+    }
+
+    // Admin-only full read of QuizPeek/cloud users (never exposes password/session hashes)
+    if (request.method === "POST" && path === "/vault/users/pull") {
+      if (!isAdminAuthorized(request, env)) {
+        return jsonResp({ ok: false, error: "unauthorized" }, 401);
+      }
+      try {
+        const { users } = await findUsersMap(env);
+        const safeUsers = {};
+        for (const [k, u] of Object.entries(users || {})) {
+          if (!u || typeof u !== "object") continue;
+          safeUsers[k] = {
+            username: String(u.username || k),
+            username_key: String(u.username_key || k),
+            email: String(u.email || ""),
+            role: String(u.role || "user"),
+            provider: String(u.provider || "password"),
+            status: String(u.status || "active"),
+            created_at_str: String(u.created_at_str || ""),
+            last_login_at_str: String(u.last_login_at_str || ""),
+            display_name: String(u.display_name || ""),
+          };
+        }
+        return jsonResp({ ok: true, users: safeUsers });
       } catch (err) {
         return jsonResp({ ok: false, error: String(err.message || err) }, 502);
       }

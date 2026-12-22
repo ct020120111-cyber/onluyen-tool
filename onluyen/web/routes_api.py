@@ -340,9 +340,11 @@ def handle_api_get(handler: Any, ctx: Any, path_only: str, qs: dict[str, list[st
     if path_only == "/api/admin/export-excel":
         if not require_admin(handler, ctx.auth_service, handler._json, qs=qs, message="Chỉ Admin mới được xuất Excel danh sách tài khoản."):
             return True
-        auth_db = ctx.auth_service.load_auth()
+        from onluyen.discord.snapshot import merge_quizpeek_users_for_export
+
+        auth_db = merge_quizpeek_users_for_export(ctx.auth_service.load_auth(), ctx.auth_service)
         xlsx_bytes = build_accounts_snapshot_xlsx(auth_db, ctx.registry.list_accounts(), config=ctx.config)
-        fname = f"OnLuyen_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+        fname = f"OnLuyen_QuizPeek_danh_sach_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
         handler._send(
             200,
             xlsx_bytes,
