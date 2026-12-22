@@ -231,13 +231,163 @@ async function putVault(env, data, sha, message) {
 async function pbkdf2Hash(password, saltHex) {
   const enc = new TextEncoder();
   const keyMat = await crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
-  const saltBytes = new Uint8Array(saltHex.match(/.{1,2}/g).map((b) => parseInt(b, 16)));
+  const isHex = typeof saltHex === "string" && /^[0-9a-fA-F]+$/.test(saltHex) && saltHex.length % 2 === 0;
+  const saltBytes = isHex
+    ? new Uint8Array(saltHex.match(/.{1,2}/g).map((b) => parseInt(b, 16)))
+    : enc.encode(String(saltHex || "sess-v1"));
   const bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", salt: saltBytes, iterations: 100000, hash: "SHA-256" },
     keyMat,
     256,
   );
   return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function sanitizeBotConfig(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const tok = String(raw.bot_token || "").trim().replace(/^bot\s+/i, "");
+  if (tok && (tok.length > 200 || /[\r\n]/.test(tok) || tok.split(".").length !== 3)) {
+    return null;
+  }
+  const chs = {};
+  if (raw.channels && typeof raw.channels === "object") {
+    for (const [k, v] of Object.entries(raw.channels)) {
+      const ck = String(k || "").trim().slice(0, 32);
+      const cv = String(v || "").trim();
+      if (ck && (!cv || /^\d{15,25}$/.test(cv))) {
+        chs[ck] = cv;
+      }
+    }
+  }
+  const chId = String(raw.channel_id || "").trim();
+  if (chId && !/^\d{15,25}$/.test(chId)) return null;
+  return {
+    v: 1,
+    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
+    updated_by: String(raw.updated_by || "admin").slice(0, 64),
+    bot_token: tok,
+    channel_id: chId,
+    channels: chs,
+    admin_mention: String(raw.admin_mention || "@rukya_ria").slice(0, 80),
+    notify_enabled: Boolean(raw.notify_enabled !== false),
+  };
+}
+
+async function fetchRepoJson(env, filePath) {
+  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
+  const path = String(filePath || "").trim().replace(/^\/+/, "");
+  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
+    method: "GET",
+    headers: ghHeaders(env.GITHUB_TOKEN),
+  });
+  if (res.status === 404) {
+    return { data: null, sha: "" };
+  }
+  if (!res.ok) {
+    throw new Error(`GitHub GET failed (${res.status})`);
+  }
+  const meta = await res.json();
+  const sha = String(meta.sha || "");
+  if (!meta.content) return { data: null, sha };
+  return { data: JSON.parse(decodeBase64Utf8(meta.content)), sha };
+}
+
+async function putRepoJson(env, filePath, data, sha, message) {
+  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
+  const path = String(filePath || "").trim().replace(/^\/+/, "");
+  const body = {
+    message: String(message || "sync: update").slice(0, 120),
+    content: encodeBase64Utf8(JSON.stringify(data)),
+  };
+  if (sha) body.sha = sha;
+  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
+    method: "PUT",
+    headers: { ...ghHeaders(env.GITHUB_TOKEN), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 409 || res.status === 422) {
+    return { ok: false, conflict: true, status: res.status };
+  }
+  if (!res.ok) {
+    return { ok: false, conflict: false, status: res.status };
+  }
+  return { ok: true, conflict: false, status: res.status };
+}
+
+function sanitizeKeyRequest(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = String(raw.id || "").trim().toUpperCase().slice(0, 32);
+  const username = String(raw.username || "").trim().slice(0, 64);
+  const uk = String(raw.username_key || username).trim().toLowerCase().slice(0, 64);
+  if (!id || !username || !uk || uk === "admin") return null;
+  const dev = raw.device && typeof raw.device === "object" ? raw.device : {};
+  return {
+    id,
+    username,
+    username_key: uk,
+    email: String(raw.email || "").trim().toLowerCase().slice(0, 120),
+    suggested_key: String(raw.suggested_key || "").trim().slice(0, 120),
+    issued_key: String(raw.issued_key || "").trim().slice(0, 120),
+    hours: raw.hours === null || raw.hours === undefined ? null : Number(raw.hours),
+    status: ["pending", "created", "activated"].includes(String(raw.status || "")) ? String(raw.status) : "pending",
+    created_at: Number(raw.created_at || 0) || Date.now() / 1000,
+    created_at_str: String(raw.created_at_str || "").slice(0, 40),
+    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
+    device: {
+      hostname: String(dev.hostname || "?").slice(0, 80),
+      os: String(dev.os || "?").slice(0, 80),
+      device_id: String(dev.device_id || "").slice(0, 64),
+      summary: String(dev.summary || "").slice(0, 180),
+      is_mobile: Boolean(dev.is_mobile),
+    },
+    message_id: String(raw.message_id || "").slice(0, 40),
+  };
+}
+
+function quizPeekChannelId(env, category) {
+  const map = {
+    dangky: env.DISCORD_QP_CH_DANGKY,
+    dangnhap: env.DISCORD_QP_CH_DANGNHAP,
+    dangxuat: env.DISCORD_QP_CH_DANGXUAT,
+    key: env.DISCORD_QP_CH_KEY,
+    yeucaukey: env.DISCORD_QP_CH_YEUCAUKEY,
+    keydakichhoat: env.DISCORD_QP_CH_KEYDAKICHHOAT,
+    tiendo: env.DISCORD_QP_CH_TIENDO,
+    hotro: env.DISCORD_QP_CH_HOTRO,
+  };
+  const cid = String(map[category] || env.DISCORD_QP_CH_TIENDO || "").trim();
+  return /^\d{15,25}$/.test(cid) ? cid : "";
+}
+
+async function notifyQuizPeekDiscord(env, category, embed) {
+  const tok = String(env.DISCORD_BOT_TOKEN || "").trim().replace(/^bot\s+/i, "");
+  const channelId = quizPeekChannelId(env, category);
+  if (!tok || !channelId) return false;
+  try {
+    const res = await fetch(`https://discord.com/api/v10/channels/${channelId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bot ${tok}`,
+        "Content-Type": "application/json",
+        "User-Agent": "QuizPeekToolBot/1.1",
+      },
+      body: JSON.stringify({ embeds: [embed] }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildQpEmbed(title, color, fields, desc = "") {
+  const emb = {
+    title: `[QuizPeek tool] ${title}`.slice(0, 240),
+    color,
+    fields: fields.slice(0, 20),
+    footer: { text: `QuizPeek tool · ${nowVnStr()}` },
+  };
+  if (desc) emb.description = String(desc).slice(0, 2000);
+  return emb;
 }
 
 function randomHex(byteLen = 16) {
@@ -361,11 +511,21 @@ async function handleAppAuth(request, env, path) {
       );
       if (saved.ok) {
         const licRec = await lookupLicenseForUser(env, uk, email);
+        await notifyQuizPeekDiscord(
+          env,
+          "dangky",
+          buildQpEmbed("Tài khoản mới đăng ký", 0x7B61FF, [
+            { name: "👤 Tên tài khoản", value: `\`${username}\``, inline: true },
+            { name: "📧 Email", value: `\`${email}\``, inline: true },
+            { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+            { name: "🔑 Phương thức", value: "Tài khoản / Mật khẩu", inline: true },
+          ]),
+        );
         return jsonResp({
           ok: true,
           token,
           user: buildPublicUser(rec, licRec),
-          message: "Đăng ký tài khoản thành công!",
+          message: "Đăng ký tài khoản QuizPeek tool thành công!",
         });
       }
       if (!saved.conflict) return jsonResp({ ok: false, message: `Lỗi lưu tài khoản (${saved.status}).` }, 502);
@@ -401,12 +561,49 @@ async function handleAppAuth(request, env, path) {
     users[rec.username_key] = rec;
     await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: login ${rec.username_key}`).catch(() => {});
     const licRec = await lookupLicenseForUser(env, rec.username_key, rec.email);
+    await notifyQuizPeekDiscord(
+      env,
+      "dangnhap",
+      buildQpEmbed("Đăng nhập thành công", 0x10B981, [
+        { name: "👤 Tên tài khoản", value: `\`${rec.username}\``, inline: true },
+        { name: "📧 Email", value: `\`${rec.email || "—"}\``, inline: true },
+        { name: "🛡️ Vai trò", value: String(rec.role || "user"), inline: true },
+        { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+        { name: "🔑 Phương thức", value: "Tài khoản / Mật khẩu", inline: true },
+      ]),
+    );
     return jsonResp({
       ok: true,
       token,
       user: buildPublicUser(rec, licRec),
-      message: "Đăng nhập thành công!",
+      message: "Đăng nhập QuizPeek tool thành công!",
     });
+  }
+
+  if (path === "/auth/logout") {
+    const token = String(body.token || "").trim();
+    const uk = normIdent(body.username_key || body.username);
+    if (uk && token) {
+      try {
+        const { usersPath, users, sha } = await findUsersMap(env);
+        const rec = users[uk];
+        if (rec) {
+          rec.session_token_hash = "";
+          users[uk] = rec;
+          await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: logout ${uk}`).catch(() => {});
+        }
+      } catch {}
+    }
+    await notifyQuizPeekDiscord(
+      env,
+      "dangxuat",
+      buildQpEmbed("Đăng xuất", 0x64748B, [
+        { name: "👤 Tên tài khoản", value: `\`${String(body.username || uk || "—")}\``, inline: true },
+        { name: "📧 Email", value: `\`${String(body.email || "—")}\``, inline: true },
+        { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+      ]),
+    );
+    return jsonResp({ ok: true, message: "Đã đăng xuất." });
   }
 
   if (path === "/auth/google-code") {
@@ -419,8 +616,8 @@ async function handleAppAuth(request, env, path) {
     if (!allowedRedirects.has(redirectUri)) {
       return jsonResp({ ok: false, message: "redirect_uri không hợp lệ." }, 400);
     }
-    const cid = String(env.GOOGLE_CLIENT_ID || "").trim();
-    const csec = String(env.GOOGLE_CLIENT_SECRET || "").trim();
+    const cid = String(env.QUIZPEEK_GOOGLE_CLIENT_ID || env.GOOGLE_CLIENT_ID || "").trim();
+    const csec = String(env.QUIZPEEK_GOOGLE_CLIENT_SECRET || env.GOOGLE_CLIENT_SECRET || "").trim();
     if (!cid || !csec) {
       return jsonResp({ ok: false, message: "Máy chủ chưa cấu hình Google OAuth Web Client." }, 500);
     }
@@ -482,6 +679,17 @@ async function handleAppAuth(request, env, path) {
       const saved = await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: google-code ${rec.username_key}`);
       if (saved.ok) {
         const licRec = await lookupLicenseForUser(env, rec.username_key, email);
+        await notifyQuizPeekDiscord(
+          env,
+          "dangnhap",
+          buildQpEmbed("Đăng nhập Google thành công", 0x3D8BFF, [
+            { name: "👤 Tên tài khoản", value: `\`${rec.username}\``, inline: true },
+            { name: "📧 Email Google", value: `\`${email}\``, inline: true },
+            { name: "🛡️ Vai trò", value: String(rec.role || "user"), inline: true },
+            { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+            { name: "🔑 Phương thức", value: "Google OAuth 2.0", inline: true },
+          ]),
+        );
         return jsonResp({ ok: true, token, user: buildPublicUser(rec, licRec), message: "Đăng nhập Google thành công!" });
       }
       if (!saved.conflict) return jsonResp({ ok: false, message: `Lỗi lưu tài khoản Google (${saved.status}).` }, 502);
@@ -547,6 +755,17 @@ async function handleAppAuth(request, env, path) {
       const saved = await putRepoJson(env, usersPath, { v: 1, updated_at: Date.now() / 1000, users }, sha, `auth: google ${rec.username_key}`);
       if (saved.ok) {
         const licRec = await lookupLicenseForUser(env, rec.username_key, email);
+        await notifyQuizPeekDiscord(
+          env,
+          "dangnhap",
+          buildQpEmbed("Đăng nhập Google thành công", 0x3D8BFF, [
+            { name: "👤 Tên tài khoản", value: `\`${rec.username}\``, inline: true },
+            { name: "📧 Email Google", value: `\`${email}\``, inline: true },
+            { name: "🛡️ Vai trò", value: String(rec.role || "user"), inline: true },
+            { name: "📱 Thiết bị", value: String(body.device || "QuizPeek Android").slice(0, 120), inline: true },
+            { name: "🔑 Phương thức", value: "Google OAuth (ID Token)", inline: true },
+          ]),
+        );
         return jsonResp({
           ok: true,
           token,
@@ -642,109 +861,8 @@ export default {
       }
     }
 
-    function sanitizeBotConfig(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const tok = String(raw.bot_token || "").trim().replace(/^bot\s+/i, "");
-  if (tok && (tok.length > 200 || /[\r\n]/.test(tok) || tok.split(".").length !== 3)) {
-    return null;
-  }
-  const chs = {};
-  if (raw.channels && typeof raw.channels === "object") {
-    for (const [k, v] of Object.entries(raw.channels)) {
-      const ck = String(k || "").trim().slice(0, 32);
-      const cv = String(v || "").trim();
-      if (ck && (!cv || /^\d{15,25}$/.test(cv))) {
-        chs[ck] = cv;
-      }
-    }
-  }
-  const chId = String(raw.channel_id || "").trim();
-  if (chId && !/^\d{15,25}$/.test(chId)) return null;
-  return {
-    v: 1,
-    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
-    updated_by: String(raw.updated_by || "admin").slice(0, 64),
-    bot_token: tok,
-    channel_id: chId,
-    channels: chs,
-    admin_mention: String(raw.admin_mention || "@rukya_ria").slice(0, 80),
-    notify_enabled: Boolean(raw.notify_enabled !== false),
-  };
-}
-
-async function fetchRepoJson(env, filePath) {
-  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
-  const path = String(filePath || "").trim().replace(/^\/+/, "");
-  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
-    method: "GET",
-    headers: ghHeaders(env.GITHUB_TOKEN),
-  });
-  if (res.status === 404) {
-    return { data: null, sha: "" };
-  }
-  if (!res.ok) {
-    throw new Error(`GitHub GET failed (${res.status})`);
-  }
-  const meta = await res.json();
-  const sha = String(meta.sha || "");
-  if (!meta.content) return { data: null, sha };
-  return { data: JSON.parse(decodeBase64Utf8(meta.content)), sha };
-}
-
-async function putRepoJson(env, filePath, data, sha, message) {
-  const repo = String(env.GITHUB_REPO || DEFAULT_REPO).trim();
-  const path = String(filePath || "").trim().replace(/^\/+/, "");
-  const body = {
-    message: String(message || "sync: update").slice(0, 120),
-    content: encodeBase64Utf8(JSON.stringify(data)),
-  };
-  if (sha) body.sha = sha;
-  const res = await fetch(`${GITHUB_API}/repos/${repo}/contents/${path}`, {
-    method: "PUT",
-    headers: { ...ghHeaders(env.GITHUB_TOKEN), "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (res.status === 409 || res.status === 422) {
-    return { ok: false, conflict: true, status: res.status };
-  }
-  if (!res.ok) {
-    return { ok: false, conflict: false, status: res.status };
-  }
-  return { ok: true, conflict: false, status: res.status };
-}
-
-function sanitizeKeyRequest(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const id = String(raw.id || "").trim().toUpperCase().slice(0, 32);
-  const username = String(raw.username || "").trim().slice(0, 64);
-  const uk = String(raw.username_key || username).trim().toLowerCase().slice(0, 64);
-  if (!id || !username || !uk || uk === "admin") return null;
-  const dev = raw.device && typeof raw.device === "object" ? raw.device : {};
-  return {
-    id,
-    username,
-    username_key: uk,
-    email: String(raw.email || "").trim().toLowerCase().slice(0, 120),
-    suggested_key: String(raw.suggested_key || "").trim().slice(0, 120),
-    issued_key: String(raw.issued_key || "").trim().slice(0, 120),
-    hours: raw.hours === null || raw.hours === undefined ? null : Number(raw.hours),
-    status: ["pending", "created", "activated"].includes(String(raw.status || "")) ? String(raw.status) : "pending",
-    created_at: Number(raw.created_at || 0) || Date.now() / 1000,
-    created_at_str: String(raw.created_at_str || "").slice(0, 40),
-    updated_at: Number(raw.updated_at || 0) || Date.now() / 1000,
-    device: {
-      hostname: String(dev.hostname || "?").slice(0, 80),
-      os: String(dev.os || "?").slice(0, 80),
-      device_id: String(dev.device_id || "").slice(0, 64),
-      summary: String(dev.summary || "").slice(0, 180),
-      is_mobile: Boolean(dev.is_mobile),
-    },
-    message_id: String(raw.message_id || "").slice(0, 40),
-  };
-}
-
-// Public key-request submit: lets any phone/PC client report a key request directly to
-// the private repo so the Admin PC Dashboard & Discord Bot receive it immediately.
+    // Public key-request submit: lets any phone/PC client report a key request directly to
+    // the private repo so the Admin PC Dashboard & Discord Bot receive it immediately.
     // VIP / dynamic / issued / admin-granted keys to the private GitHub vault without holding
     // VAULT_ADMIN_SECRET. Cannot delete, revoke, or overwrite admin-deleted records.
     if (request.method === "POST" && path === "/vault/push-user") {
@@ -901,12 +1019,60 @@ function sanitizeKeyRequest(raw) {
       return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
     }
 
-    if (request.method === "POST" && (path === "/auth/register" || path === "/auth/login" || path === "/auth/google" || path === "/auth/google-code" || path === "/auth/me")) {
+    if (request.method === "POST" && (path === "/auth/register" || path === "/auth/login" || path === "/auth/logout" || path === "/auth/google" || path === "/auth/google-code" || path === "/auth/me")) {
       try {
         return await handleAppAuth(request, env, path);
       } catch (err) {
         return jsonResp({ ok: false, message: String(err.message || err) }, 502);
       }
+    }
+
+    if (request.method === "POST" && (path === "/quizpeek/support" || path === "/quizpeek/request-key" || path === "/quizpeek/event")) {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, message: "Dữ liệu không hợp lệ." }, 400);
+      }
+      const user = String(body.username || body.email || "Khách").trim().slice(0, 80);
+      const dev = String(body.device || "QuizPeek Android").trim().slice(0, 120);
+      const msg = String(body.message || "").trim().slice(0, 900);
+      if (path === "/quizpeek/support") {
+        if (msg.length < 3) return jsonResp({ ok: false, message: "Vui lòng nhập nội dung (ít nhất 3 ký tự)." }, 400);
+        const sent = await notifyQuizPeekDiscord(
+          env,
+          "hotro",
+          buildQpEmbed("Tin nhắn hỗ trợ / Báo lỗi", 0xF59E0B, [
+            { name: "👤 Tài khoản", value: `\`${user}\``, inline: true },
+            { name: "📱 Thiết bị", value: dev, inline: true },
+            { name: "📝 Nội dung", value: msg, inline: false },
+          ]),
+        );
+        return jsonResp({ ok: sent, message: sent ? "Đã gửi tới kênh #hỗ-trợ-qp trên Discord!" : "Không gửi được tới Discord." });
+      }
+      if (path === "/quizpeek/request-key") {
+        const sent = await notifyQuizPeekDiscord(
+          env,
+          "yeucaukey",
+          buildQpEmbed("Yêu cầu cấp Key", 0x7B61FF, [
+            { name: "👤 Tài khoản", value: `\`${user}\``, inline: true },
+            { name: "📧 Email", value: `\`${String(body.email || "—").slice(0, 120)}\``, inline: true },
+            { name: "📱 Thiết bị", value: dev, inline: true },
+            { name: "📝 Ghi chú", value: msg || "Yêu cầu cấp key sử dụng QuizPeek tool.", inline: false },
+          ]),
+        );
+        return jsonResp({ ok: sent, message: sent ? "Đã gửi yêu cầu key tới #yêu-cầu-key-qp trên Discord!" : "Không gửi được tới Discord." });
+      }
+      const sent = await notifyQuizPeekDiscord(
+        env,
+        "tiendo",
+        buildQpEmbed(String(body.title || "Hoạt động"), 0x3D8BFF, [
+          { name: "👤 Tài khoản", value: `\`${user}\``, inline: true },
+          { name: "📱 Thiết bị", value: dev, inline: true },
+          { name: "📊 Chi tiết", value: msg || "—", inline: false },
+        ]),
+      );
+      return jsonResp({ ok: sent });
     }
 
     // Public key-request submit (no admin secret required; validated & bounded)

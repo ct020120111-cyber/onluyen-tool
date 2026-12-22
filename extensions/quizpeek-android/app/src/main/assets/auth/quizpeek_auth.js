@@ -1,4 +1,4 @@
-/* QuizPeek Auth Gate — Exact port of OnLuyen Astra x Lucian UI (#062, #063, #036, #216, #219, #401) */
+/* QuizPeek tool Auth Gate — Exact port of Astra x Lucian UI (#062, #063, #036, #216, #219, #401) */
 (function () {
   const escapeHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const bridge = window.QuizPeekAuthBridge || null;
@@ -23,22 +23,24 @@
   const authWrap = document.getElementById('authCard');
   const themeBtn = document.getElementById('authThemeToggle');
   const successNote = document.getElementById('authSuccessNote');
+  const gCancelL = document.getElementById('googleCancelLoginBtn');
+  const gCancelR = document.getElementById('googleCancelRegBtn');
 
   const I18N = {
     vi: {
       eyebrow: 'GIẢI BÀI NHANH BẰNG AI',
       heroTitle: 'Chào mừng đến với <span>QuizPeek.</span>',
-      heroDesc: 'Chụp màn hình & giải bài nhanh ngay trên điện thoại với bong bóng nổi Gemini AI — hỗ trợ Trắc nghiệm, Đúng/Sai, Điền & Tự luận, đồng bộ tài khoản OnLuyen.',
+      heroDesc: 'Chụp màn hình & giải bài nhanh ngay trên điện thoại với bong bóng nổi Gemini AI — hỗ trợ Trắc nghiệm, Đúng/Sai, Điền & Tự luận, báo cáo trực tiếp qua Discord QuizPeek tool.',
       p1: '⚡ Bong bóng chụp & giải nhanh',
       p2: '🎯 Trắc nghiệm, Đúng/Sai & Tự luận',
-      p3: '🔐 Đồng bộ tài khoản OnLuyen',
+      p3: '💬 Báo cáo trực tiếp qua Discord',
       status: 'Sẵn sàng xác thực',
       login: 'Đăng nhập',
       register: 'Đăng ký',
       hLogin: 'Chào mừng trở lại!',
       hReg: 'Tạo tài khoản mới',
-      iLogin: 'Đăng nhập để dùng bong bóng giải bài & đồng bộ tài khoản OnLuyen.',
-      iReg: 'Tạo tài khoản QuizPeek để đồng bộ bản quyền và sử dụng ngay.',
+      iLogin: 'Đăng nhập QuizPeek tool để dùng bong bóng giải bài nhanh bằng Gemini AI.',
+      iReg: 'Tạo tài khoản QuizPeek tool để sử dụng và báo cáo qua Discord.',
       uLbl: 'Tên tài khoản hoặc Email',
       pLbl: 'Mật khẩu',
       rem: 'Ghi nhớ tài khoản',
@@ -58,7 +60,7 @@
       eLbl: 'Email khôi phục',
       cLbl: 'Xác nhận mật khẩu',
       div: 'HỖ TRỢ',
-      spPrompt: 'Bạn cần trợ giúp hoặc cấp khóa?',
+      spPrompt: 'Bạn cần trợ giúp hoặc cấp khóa QuizPeek tool?',
       spDc: 'Tham gia Discord Admin',
       spMsg: 'Gửi tin nhắn hỗ trợ',
       pwStr: 'Độ mạnh mật khẩu',
@@ -66,7 +68,7 @@
       mismatch: 'Mật khẩu xác nhận không khớp.',
       badEmail: 'Địa chỉ email không hợp lệ.',
       emptyReg: 'Vui lòng nhập đầy đủ tên tài khoản và mật khẩu.',
-      shortPw: 'Mật khẩu cần tối thiểu 4 ký tự.',
+      shortPw: 'Mật khẩu cần tối thiểu 6 ký tự.',
       rLen: '8+ ký tự',
       rUp: 'Chữ viết hoa',
       rNum: 'Có chữ số',
@@ -79,17 +81,17 @@
     en: {
       eyebrow: 'FAST AI STUDY HELPER',
       heroTitle: 'Welcome to <span>QuizPeek.</span>',
-      heroDesc: 'Capture and solve questions right on your phone with the floating Gemini AI bubble — supporting MCQ, True/False, Fill-in & Essay, synced with your OnLuyen account.',
+      heroDesc: 'Capture and solve questions right on your phone with the floating Gemini AI bubble — supporting MCQ, True/False, Fill-in & Essay, with live Discord reporting.',
       p1: '⚡ Floating capture & solve bubble',
       p2: '🎯 MCQ, True/False & Essay',
-      p3: '🔐 Synced with OnLuyen account',
+      p3: '💬 Live Discord reporting',
       status: 'Auth gateway ready',
       login: 'Sign in',
       register: 'Create account',
       hLogin: 'Welcome back!',
       hReg: 'Create your account',
-      iLogin: 'Sign in to use the QuizPeek bubble and sync your OnLuyen license.',
-      iReg: 'Create a QuizPeek account to sync your license and start solving.',
+      iLogin: 'Sign in to QuizPeek tool to use the floating Gemini AI solver.',
+      iReg: 'Create your QuizPeek tool account to start solving.',
       uLbl: 'Username or Email',
       pLbl: 'Password',
       rem: 'Remember username',
@@ -109,15 +111,15 @@
       eLbl: 'Recovery email',
       cLbl: 'Confirm password',
       div: 'SUPPORT',
-      spPrompt: 'Need help or a license key?',
+      spPrompt: 'Need help or a QuizPeek tool key?',
       spDc: 'Join Admin Discord',
-      spMsg: 'Support center',
+      spMsg: 'Send support message',
       pwStr: 'Password strength',
       lv: ['Not entered', 'Weak', 'Fair', 'Good', 'Strong'],
       mismatch: 'Confirmation password does not match.',
       badEmail: 'Please enter a valid email address.',
       emptyReg: 'Please fill in username and password.',
-      shortPw: 'Password must be at least 4 characters.',
+      shortPw: 'Password must be at least 6 characters.',
       rLen: '8+ characters',
       rUp: 'Uppercase letter',
       rNum: 'Number',
@@ -134,6 +136,7 @@
     document.documentElement.setAttribute('data-theme', theme);
     if (themeBtn) themeBtn.classList.toggle('is-dark', theme === 'dark');
     try { localStorage.setItem('quizpeek.auth.theme', theme); } catch (_) {}
+    try { if (bridge?.setTheme) bridge.setTheme(theme); } catch (_) {}
   }
   applyTheme(theme);
   themeBtn?.addEventListener('click', () => applyTheme(theme === 'dark' ? 'light' : 'dark'));
@@ -389,7 +392,6 @@
     document.getElementById('registerError').textContent = '';
   });
 
-  /* Forgot & support modal -> external Discord */
   function openExternal(url) {
     if (bridge?.openExternalUrl) bridge.openExternalUrl(url);
     else window.open(url, '_blank', 'noopener');
@@ -415,18 +417,46 @@
     if (fb) fb.hidden = true;
   });
   document.getElementById('authForgotSendBtn')?.addEventListener('click', () => {
-    openExternal('https://discord.gg/QnC3xJ8UHM');
-  });
-  const supModal = document.getElementById('qpSupportModal');
-  document.getElementById('authOpenSupportBtn')?.addEventListener('click', () => supModal?.classList.add('open'));
-  document.getElementById('qpSupportCloseBtn')?.addEventListener('click', () => supModal?.classList.remove('open'));
-  supModal?.addEventListener('click', e => { if (e.target === supModal) supModal.classList.remove('open'); });
-  document.getElementById('qpSupportDiscordBtn')?.addEventListener('click', () => {
-    openExternal('https://discord.gg/QnC3xJ8UHM');
-    supModal?.classList.remove('open');
+    const who = (document.getElementById('authForgotInput')?.value || '').trim();
+    const msgEl = document.getElementById('authForgotMsg');
+    if (!who) {
+      if (msgEl) { msgEl.style.color = 'var(--ux-danger)'; msgEl.textContent = 'Vui lòng nhập tên tài khoản hoặc email.'; }
+      return;
+    }
+    if (bridge?.sendSupport) {
+      if (msgEl) { msgEl.style.color = 'var(--ux-ink-2)'; msgEl.textContent = 'Đang gửi tới #hỗ-trợ-qp trên Discord…'; }
+      bridge.sendSupport(who, `[Quên mật khẩu] Yêu cầu khôi phục tài khoản: ${who}`);
+    } else {
+      openExternal('https://discord.gg/QnC3xJ8UHM');
+    }
   });
 
-  /* #401 Animated Google Button */
+  const supModal = document.getElementById('qpSupportModal');
+  document.getElementById('authOpenSupportBtn')?.addEventListener('click', () => {
+    const su = document.getElementById('qpSupportUser');
+    if (su && !su.value) su.value = document.getElementById('authUsername')?.value.trim() || '';
+    const sm = document.getElementById('qpSupportMsg');
+    if (sm) sm.textContent = '';
+    supModal?.classList.add('open');
+  });
+  document.getElementById('qpSupportCloseBtn')?.addEventListener('click', () => supModal?.classList.remove('open'));
+  supModal?.addEventListener('click', e => { if (e.target === supModal) supModal.classList.remove('open'); });
+  document.getElementById('qpSupportDiscordBtn')?.addEventListener('click', () => openExternal('https://discord.gg/QnC3xJ8UHM'));
+  document.getElementById('qpSupportSendBtn')?.addEventListener('click', () => {
+    const who = (document.getElementById('qpSupportUser')?.value || '').trim() || 'Khách';
+    const text = (document.getElementById('qpSupportText')?.value || '').trim();
+    const msgEl = document.getElementById('qpSupportMsg');
+    if (text.length < 3) {
+      if (msgEl) { msgEl.style.color = 'var(--ux-danger)'; msgEl.textContent = 'Vui lòng nhập nội dung (ít nhất 3 ký tự).'; }
+      return;
+    }
+    if (bridge?.sendSupport) {
+      if (msgEl) { msgEl.style.color = 'var(--ux-ink-2)'; msgEl.textContent = 'Đang gửi tới #hỗ-trợ-qp trên Discord…'; }
+      bridge.sendSupport(who, text);
+    }
+  });
+
+  /* #401 Animated Google Button with cancel support */
   function setGoogleBtnState(btn, state) {
     if (!btn) return;
     const lb = btn.querySelector('.u401-lb');
@@ -447,10 +477,24 @@
       fit(0);
       setTimeout(() => { if (!btn.classList.contains('is-busy') && lb) lb.style.width = ''; }, 380);
     }
+    if (gCancelL) gCancelL.hidden = state !== 'busy';
+    if (gCancelR) gCancelR.hidden = state !== 'busy';
   }
 
+  function cancelGooglePending() {
+    setGoogleBtnState(document.getElementById('googleAuthLoginBtn'), 'idle');
+    setGoogleBtnState(document.getElementById('googleAuthRegBtn'), 'idle');
+    try { if (bridge?.cancelGoogle) bridge.cancelGoogle(); } catch (_) {}
+  }
+  gCancelL?.addEventListener('click', cancelGooglePending);
+  gCancelR?.addEventListener('click', cancelGooglePending);
+
   function triggerGoogleLogin(btn, errEl) {
-    if (btn && (btn.classList.contains('is-busy') || btn.classList.contains('is-ok'))) return;
+    if (btn && btn.classList.contains('is-ok')) return;
+    if (btn && btn.classList.contains('is-busy')) {
+      cancelGooglePending();
+      return;
+    }
     if (errEl) errEl.textContent = '';
     showSuccess('');
     setGoogleBtnState(document.getElementById('googleAuthLoginBtn'), 'busy');
@@ -458,8 +502,7 @@
     if (bridge?.googleLogin) {
       bridge.googleLogin();
     } else {
-      setGoogleBtnState(document.getElementById('googleAuthLoginBtn'), 'idle');
-      setGoogleBtnState(document.getElementById('googleAuthRegBtn'), 'idle');
+      cancelGooglePending();
       if (errEl) errEl.textContent = 'Bridge Android chưa sẵn sàng.';
     }
   }
@@ -468,7 +511,7 @@
   document.getElementById('googleAuthRegBtn')?.addEventListener('click', () =>
     triggerGoogleLogin(document.getElementById('googleAuthRegBtn'), document.getElementById('registerError')));
 
-  /* Login Form */
+  /* Login Form — NEVER blocked by pending Google OAuth */
   loginForm?.addEventListener('submit', e => {
     e.preventDefault();
     const btn = document.getElementById('authSubmitBtn');
@@ -489,6 +532,7 @@
       shakeAuthCard();
       return;
     }
+    cancelGooglePending();
     try {
       if (rem) localStorage.setItem('quizpeek.auth.remember_user', u);
       else localStorage.removeItem('quizpeek.auth.remember_user');
@@ -587,7 +631,7 @@
       const q = u063Qs[1], m = q?.querySelector('.u063-msg');
       const eInp = document.getElementById('regEmail');
       const em = eInp?.value.trim() || '';
-      if (em && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+      if (!em || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
         q?.classList.add('bad');
         if (m) m.textContent = t.badEmail;
         eInp?.focus();
@@ -604,8 +648,9 @@
     const p = document.getElementById('regPassword').value;
     const cf = document.getElementById('regConfirmPassword').value;
     if (!u || !p) { err.textContent = t.emptyReg; u063Qs[2]?.classList.add('bad'); shakeAuthCard(); return; }
-    if (p.length < 4) { err.textContent = t.shortPw; document.getElementById('regPwBox')?.classList.add('bad'); shakeAuthCard(); return; }
+    if (p.length < 6) { err.textContent = t.shortPw; document.getElementById('regPwBox')?.classList.add('bad'); shakeAuthCard(); return; }
     if (p !== cf) { err.textContent = t.mismatch; document.getElementById('regConfirmBox')?.classList.add('bad'); shakeAuthCard(); return; }
+    cancelGooglePending();
     u063Vals.pw = p;
     btn.disabled = true;
     btn.classList.add('ux-btn-spin');
@@ -636,7 +681,7 @@
       loginBtn.disabled = false;
       if (ok) {
         loginBtn.classList.add('ok');
-        showSuccess(msg || 'Đăng nhập thành công!');
+        showSuccess(msg || 'Đăng nhập QuizPeek tool thành công!');
       } else {
         loginErr.textContent = msg || 'Đăng nhập thất bại.';
         pwBox?.classList.add('bad');
@@ -655,9 +700,9 @@
         u063RenderChips();
         u063Card?.classList.add('is-done');
         u063Done?.setAttribute('aria-hidden', 'false');
-        if (u063Who) u063Who.textContent = `Chào mừng ${u}! Đang vào QuizPeek…`;
+        if (u063Who) u063Who.textContent = `Chào mừng ${u}! Đang vào QuizPeek tool…`;
         regBtn.hidden = true;
-        showSuccess(msg || 'Tạo tài khoản thành công!');
+        showSuccess(msg || 'Tạo tài khoản QuizPeek tool thành công!');
       } else {
         regErr.textContent = msg || 'Đăng ký thất bại.';
         shakeAuthCard();
@@ -674,8 +719,21 @@
         setGoogleBtnState(gL, 'idle');
         setGoogleBtnState(gR, 'idle');
         const targetErr = authMode === 'register' ? regErr : loginErr;
-        if (targetErr) targetErr.textContent = msg || 'Đăng nhập Google thất bại.';
+        if (targetErr && msg) targetErr.textContent = msg;
         if (msg) shakeAuthCard();
+      }
+      return;
+    }
+
+    if (kind === 'support') {
+      const color = ok ? 'var(--ux-mint)' : 'var(--ux-danger)';
+      ['qpSupportMsg', 'authForgotMsg'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) { el.style.color = color; el.textContent = msg || (ok ? 'Đã gửi hỗ trợ tới Discord!' : 'Không gửi được hỗ trợ.'); }
+      });
+      if (ok) {
+        const tx = document.getElementById('qpSupportText');
+        if (tx) tx.value = '';
       }
     }
   };

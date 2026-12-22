@@ -46,8 +46,11 @@ object QuizPeekAuthManager {
   const val QUIZPEEK_RETURN_DEEP_LINK = "quizpeek://auth?ok=1"
   const val DISCORD_INVITE_URL = "https://discord.gg/QnC3xJ8UHM"
 
-  private const val USER_AGENT = "QuizPeek-Android/1.1.6"
+  private const val USER_AGENT = "QuizPeek-tool/1.1.7"
   private const val OAUTH_TIMEOUT_MS = 180_000
+
+  fun deviceLabel(): String =
+    "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})".trim()
 
   private val activeServerSocket = AtomicReference<ServerSocket?>(null)
   private val cancelFlag = AtomicBoolean(false)
@@ -203,6 +206,7 @@ object QuizPeekAuthManager {
     val body = JSONObject()
       .put("code", code)
       .put("redirect_uri", GOOGLE_REDIRECT_URI)
+      .put("device", deviceLabel())
     onResult(postAuthJson("/auth/google-code", body))
   }
 
@@ -286,6 +290,7 @@ a{display:inline-block;padding:12px 18px;border-radius:12px;background:#6857F5;c
       .put("username", username.trim())
       .put("email", email.trim())
       .put("password", password)
+      .put("device", deviceLabel())
     return postAuthJson("/auth/register", body)
   }
 
@@ -293,7 +298,53 @@ a{display:inline-block;padding:12px 18px;border-radius:12px;background:#6857F5;c
     val body = JSONObject()
       .put("username", username.trim())
       .put("password", password)
+      .put("device", deviceLabel())
     return postAuthJson("/auth/login", body)
+  }
+
+  fun logout(username: String, usernameKey: String, email: String, token: String) {
+    try {
+      val body = JSONObject()
+        .put("username", username)
+        .put("username_key", usernameKey)
+        .put("email", email)
+        .put("token", token)
+        .put("device", deviceLabel())
+      httpPostJson("$AUTH_BASE_URL/auth/logout", body.toString())
+    } catch (_: Throwable) {}
+  }
+
+  fun sendSupport(username: String, message: String): Pair<Boolean, String> {
+    return try {
+      val body = JSONObject()
+        .put("username", username.ifBlank { "Khách" })
+        .put("message", message.trim())
+        .put("device", deviceLabel())
+      val (code, resp) = httpPostJson("$AUTH_BASE_URL/quizpeek/support", body.toString())
+      val obj = try { JSONObject(resp) } catch (_: Throwable) { JSONObject() }
+      val ok = code in 200..299 && obj.optBoolean("ok", false)
+      val msg = obj.optString("message", if (ok) "Đã gửi hỗ trợ tới Discord!" else "Không gửi được hỗ trợ.")
+      ok to msg
+    } catch (t: Throwable) {
+      false to "Lỗi kết nối: ${t.message ?: t.javaClass.simpleName}"
+    }
+  }
+
+  fun requestKey(username: String, email: String, note: String = ""): Pair<Boolean, String> {
+    return try {
+      val body = JSONObject()
+        .put("username", username.ifBlank { email.ifBlank { "Khách" } })
+        .put("email", email)
+        .put("message", note.ifBlank { "Yêu cầu cấp key sử dụng QuizPeek tool." })
+        .put("device", deviceLabel())
+      val (code, resp) = httpPostJson("$AUTH_BASE_URL/quizpeek/request-key", body.toString())
+      val obj = try { JSONObject(resp) } catch (_: Throwable) { JSONObject() }
+      val ok = code in 200..299 && obj.optBoolean("ok", false)
+      val msg = obj.optString("message", if (ok) "Đã gửi yêu cầu key tới Discord!" else "Không gửi được yêu cầu key.")
+      ok to msg
+    } catch (t: Throwable) {
+      false to "Lỗi kết nối: ${t.message ?: t.javaClass.simpleName}"
+    }
   }
 
   fun refreshMe(usernameKey: String, token: String): AuthResult {

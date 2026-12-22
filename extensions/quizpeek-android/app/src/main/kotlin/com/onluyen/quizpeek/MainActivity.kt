@@ -104,7 +104,8 @@ class MainActivity : ComponentActivity() {
   private var accountEmail by mutableStateOf("")
   private var accountRole by mutableStateOf("user")
   private var accountLicenseStatus by mutableStateOf("Chưa có key")
-  private var authBusy by mutableStateOf(false)
+  private var passwordBusy by mutableStateOf(false)
+  private var googleBusy by mutableStateOf(false)
   private var authWebViewRef: WebView? = null
   private val mainHandler = Handler(Looper.getMainLooper())
   private val updateExecutor = Executors.newSingleThreadExecutor()
@@ -288,50 +289,83 @@ class MainActivity : ComponentActivity() {
     }
 
     @JavascriptInterface
+    fun cancelGoogle() {
+      runOnUiThread {
+        googleBusy = false
+        QuizPeekAuthManager.cancelGoogleOAuth()
+      }
+    }
+
+    @JavascriptInterface
+    fun sendSupport(username: String, message: String) {
+      updateExecutor.execute {
+        val (ok, msg) = QuizPeekAuthManager.sendSupport(username, message)
+        runOnUiThread { pushAuthJsResult("support", ok, msg) }
+      }
+    }
+
+    @JavascriptInterface
+    fun setTheme(theme: String) {
+      runOnUiThread {
+        val bg = if (theme == "light") AndroidColor.parseColor("#FFFFFF") else AndroidColor.parseColor("#07080D")
+        authWebViewRef?.setBackgroundColor(bg)
+      }
+    }
+
+    @JavascriptInterface
     fun openExternalUrl(url: String) {
       runOnUiThread { this@MainActivity.openExternalUrl(url) }
     }
   }
 
   private fun performPasswordLogin(username: String, password: String, remember: Boolean) {
-    if (authBusy) return
-    authBusy = true
+    if (passwordBusy) return
+    // Always cancel any stale Google OAuth listener so password login is never blocked.
+    if (googleBusy) {
+      googleBusy = false
+      QuizPeekAuthManager.cancelGoogleOAuth()
+    }
+    passwordBusy = true
     updateExecutor.execute {
       val res = QuizPeekAuthManager.login(username, password)
       runOnUiThread {
-        authBusy = false
+        passwordBusy = false
         pushAuthJsResult("login", res.ok, res.message)
         if (res.ok && res.user != null) {
-          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = remember) }, 380L)
+          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = remember) }, 360L)
         }
       }
     }
   }
 
   private fun performRegister(username: String, email: String, password: String) {
-    if (authBusy) return
-    authBusy = true
+    if (passwordBusy) return
+    if (googleBusy) {
+      googleBusy = false
+      QuizPeekAuthManager.cancelGoogleOAuth()
+    }
+    passwordBusy = true
     updateExecutor.execute {
       val res = QuizPeekAuthManager.register(username, email, password)
       runOnUiThread {
-        authBusy = false
+        passwordBusy = false
         pushAuthJsResult("register", res.ok, res.message)
         if (res.ok && res.user != null) {
-          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 560L)
+          mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 520L)
         }
       }
     }
   }
 
   private fun startGoogleSignIn() {
-    authBusy = true
+    googleBusy = true
     oauthExecutor.execute {
       QuizPeekAuthManager.startGoogleLoopbackOAuth(applicationContext) { res ->
         runOnUiThread {
-          authBusy = false
+          googleBusy = false
           pushAuthJsResult("google", res.ok, res.message)
           if (res.ok && res.user != null) {
-            mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 420L)
+            mainHandler.postDelayed({ applyAuthenticatedUser(res.user, remember = true) }, 400L)
           }
         }
       }
@@ -361,6 +395,15 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun logoutAccount() {
+    val u = prefs.accountUsername
+    val uk = prefs.accountUsernameKey
+    val em = prefs.accountEmail
+    val tok = prefs.accountToken
+    if (u.isNotBlank() || uk.isNotBlank()) {
+      updateExecutor.execute { QuizPeekAuthManager.logout(u, uk, em, tok) }
+    }
+    googleBusy = false
+    passwordBusy = false
     QuizPeekAuthManager.cancelGoogleOAuth()
     stopBubble()
     prefs.clearAccountSession()
@@ -369,6 +412,16 @@ class MainActivity : ComponentActivity() {
     accountEmail = ""
     accountRole = "user"
     accountLicenseStatus = "Chưa có key"
+  }
+
+  private fun requestQuizPeekKey() {
+    statusMsg = "Đang gửi yêu cầu key tới Discord (#yêu-cầu-key-qp)…"
+    val u = prefs.accountUsername
+    val em = prefs.accountEmail
+    updateExecutor.execute {
+      val (_, msg) = QuizPeekAuthManager.requestKey(u, em)
+      runOnUiThread { statusMsg = msg }
+    }
   }
 
   private fun openExternalUrl(url: String) {
@@ -706,11 +759,19 @@ class MainActivity : ComponentActivity() {
               )
             }
           }
-          OutlinedButton(
-            onClick = { logoutAccount() },
-            shape = RoundedCornerShape(9.dp),
-          ) {
-            Text("Đăng xuất", color = Color(0xFFFF8A9B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedButton(
+              onClick = { requestQuizPeekKey() },
+              shape = RoundedCornerShape(9.dp),
+            ) {
+              Text("Xin key", color = Color(0xFFC4B5FD), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            OutlinedButton(
+              onClick = { logoutAccount() },
+              shape = RoundedCornerShape(9.dp),
+            ) {
+              Text("Đăng xuất", color = Color(0xFFFF8A9B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
           }
         }
       }

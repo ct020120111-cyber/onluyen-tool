@@ -269,6 +269,18 @@ class DiscordGatewayService:
                         self._set_status(bot_username=str(me.get("username") or ""), bot_id=str(me.get("id") or ""))
                 except NetError as exc:
                     if exc.status == 401:
+                        from .channels import mark_bot_token_dead
+
+                        if mark_bot_token_dead(token, self.config):
+                            self.client.clear_token_cache(token)
+                            self._log_rate_limited(
+                                "auth401_fallback",
+                                "Token Bot Discord cũ bị 401 — tự động chuyển sang token mặc định mới nhất.",
+                                cooldown=30.0,
+                            )
+                            if self._wait_or_reconnect(1.0):
+                                break
+                            continue
                         err_msg = (
                             "Token Bot Discord không hợp lệ hoặc đã bị thu hồi (HTTP 401). "
                             "Hãy tạo token mới trong Discord Developer Portal và dán vào Cài đặt → Discord Bot Token."

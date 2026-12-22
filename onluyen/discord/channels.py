@@ -188,19 +188,50 @@ def normalize_bot_token(raw: Any) -> str:
     return tok
 
 
+_DEAD_TOKENS_LOCK = threading.Lock()
+_DEAD_TOKENS: set[str] = set()
+
+
+def mark_bot_token_dead(token: str, config: ConfigStore | None = None) -> bool:
+    """Blacklist a token that returned HTTP 401 so callers fall back to the built-in verified token."""
+    tok = normalize_bot_token(token)
+    if not tok:
+        return False
+    builtin = _default_encrypted_bot_token()
+    if builtin and tok == builtin:
+        return False
+    with _DEAD_TOKENS_LOCK:
+        _DEAD_TOKENS.add(tok)
+    if config is not None:
+        try:
+            sec_tok = normalize_bot_token(config.get_secret("discord_bot_token", ""))
+            if sec_tok == tok:
+                config.set_secret("discord_bot_token", "")
+        except Exception:
+            pass
+    return True
+
+
+def _is_dead_token(token: str) -> bool:
+    if not token:
+        return False
+    with _DEAD_TOKENS_LOCK:
+        return token in _DEAD_TOKENS
+
+
 def get_bot_token_source(config: ConfigStore | None = None) -> str:
     """Return where the active Discord bot token is resolved from."""
     if is_discord_disabled():
         return "disabled"
     env_tok = normalize_bot_token(os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", ""))
-    if env_tok and env_tok.count(".") == 2:
+    if env_tok and env_tok.count(".") == 2 and not _is_dead_token(env_tok):
         return "env"
     cfg = config or get_config()
     sec_tok = normalize_bot_token(cfg.get_secret("discord_bot_token", ""))
-    if sec_tok and sec_tok.count(".") == 2:
+    if sec_tok and sec_tok.count(".") == 2 and not _is_dead_token(sec_tok):
         return "secret"
     cfg_tok = normalize_bot_token(cfg.get("discord_bot_token", ""))
-    if cfg_tok and cfg_tok.count(".") == 2:
+    if cfg_tok and cfg_tok.count(".") == 2 and not _is_dead_token(cfg_tok):
         return "config"
     if _default_encrypted_bot_token():
         return "default"
@@ -212,18 +243,18 @@ def get_bot_token(config: ConfigStore | None = None) -> str:
     if is_discord_disabled():
         return ""
     env_tok = normalize_bot_token(os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", ""))
-    if env_tok:
+    if env_tok and not _is_dead_token(env_tok):
         register_secret(env_tok)
         return env_tok
     cfg = config or get_config()
     raw_sec = cfg.get_secret("discord_bot_token", "")
     sec_tok = normalize_bot_token(raw_sec) if isinstance(raw_sec, str) else ""
-    if sec_tok and sec_tok.count(".") == 2:
+    if sec_tok and sec_tok.count(".") == 2 and not _is_dead_token(sec_tok):
         register_secret(sec_tok)
         return sec_tok
     raw_cfg = cfg.get("discord_bot_token", "")
     cfg_tok = normalize_bot_token(raw_cfg) if isinstance(raw_cfg, str) else ""
-    if cfg_tok and cfg_tok.count(".") == 2:
+    if cfg_tok and cfg_tok.count(".") == 2 and not _is_dead_token(cfg_tok):
         register_secret(cfg_tok)
         return cfg_tok
     return _default_encrypted_bot_token()
@@ -558,12 +589,23 @@ def auto_map_guild_channels(
             continue
         if not isinstance(g_chans, list):
             continue
+        excluded_parents = {
+            str(ch.get("id") or "")
+            for ch in g_chans
+            if isinstance(ch, dict)
+            and int(ch.get("type") or 0) == 4
+            and "quizpeek" in strip_accents(str(ch.get("name") or "")).lower()
+        }
         for ch in g_chans:
             if not isinstance(ch, dict) or int(ch.get("type") or 0) not in (0, 5):
+                continue
+            if str(ch.get("parent_id") or "") in excluded_parents:
                 continue
             cid = str(ch.get("id") or "").strip()
             raw_name = str(ch.get("name") or "").strip()
             norm_name = re.sub(r"[\s_]+", "-", strip_accents(raw_name).lower()).strip("-")
+            if norm_name.endswith("-qp"):
+                continue
             if cid and norm_name:
                 all_channels.append((cid, raw_name, norm_name))
 

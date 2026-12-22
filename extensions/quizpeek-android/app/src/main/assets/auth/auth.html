@@ -4,26 +4,34 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#6A57F2">
-  <title>QuizPeek · Đăng nhập &amp; Đăng ký</title>
+  <title>QuizPeek tool · Đăng nhập &amp; Đăng ký</title>
   <link rel="stylesheet" href="./tokens.css">
   <link rel="stylesheet" href="./base.css">
   <link rel="stylesheet" href="./auth.css">
   <style>
-    html,body{margin:0;padding:0;min-height:100vh;touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-adjust:100%}
-    #authGate.modalGate{display:block!important;position:relative;min-height:100vh;height:auto;overflow:visible}
+    html,body{margin:0;padding:0;min-height:100vh;touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-adjust:100%;background:var(--ux-surface)}
+    #authGate.modalGate{display:block!important;position:relative;min-height:100vh;height:auto;overflow:visible;background:var(--ux-surface)}
     .qp-support-modal{display:none;position:fixed;inset:0;z-index:260000;background:rgba(7,8,13,.66);padding:20px 16px;align-items:center;justify-content:center}
     .qp-support-modal.open{display:flex}
     .qp-support-card{width:100%;max-width:400px;background:var(--ux-surface);border:1px solid var(--ux-line-2);border-radius:18px;padding:18px;color:var(--ux-ink);box-shadow:var(--shadow)}
     .qp-support-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
     .qp-support-head strong{font-size:14.5px;display:inline-flex;align-items:center;gap:8px}
-    .qp-support-card textarea{width:100%;min-height:86px;border-radius:12px;border:1px solid var(--ux-line-2);background:var(--ux-surface-2);color:var(--ux-ink);padding:10px 12px;font-family:inherit;font-size:14px;resize:vertical;margin:8px 0 10px}
-    .qp-status-note{margin:8px 0 0;font-size:12px;font-weight:600;color:var(--ux-mint)}
+    .qp-support-card input,.qp-support-card textarea{width:100%;border-radius:12px;border:1px solid var(--ux-line-2);background:var(--ux-surface-2);color:var(--ux-ink);padding:10px 12px;font-family:inherit;font-size:14px;margin:6px 0}
+    .qp-support-card textarea{min-height:84px;resize:vertical}
+    .qp-status-note{margin:10px 0 0;font-size:12px;font-weight:650;color:var(--ux-mint);text-align:center}
+    .qp-google-cancel{display:block;margin:6px auto 0;background:none;border:0;color:var(--ux-ink-3);font-size:11.5px;font-weight:650;text-decoration:underline;cursor:pointer;padding:4px 8px}
+    .qp-google-cancel[hidden]{display:none!important}
     .u062-logo.qp-logo{background:linear-gradient(135deg,#7B61FF,#3D8BFF);display:grid;place-items:center;color:#fff;font-size:14px;font-weight:900;box-shadow:0 6px 16px -6px rgba(123,97,255,.7)}
     .u062-logo.qp-logo::before{content:"✦"}
     @media (max-width:768px){
-      .astraHero{padding:14px 16px 12px}
-      .astraFormSide{padding:10px 16px 24px}
-      .astraTopbar{margin-bottom:4px}
+      .astraHero{min-height:112px!important;padding:14px 16px!important;justify-content:center!important}
+      .astraHeroBg{display:block!important;opacity:.88!important}
+      .astraHeroBgReg{opacity:0!important}
+      .astraHero.register-mode .astraHeroBgLogin{opacity:0!important}
+      .astraHero.register-mode .astraHeroBgReg{opacity:.9!important}
+      .astraHeroCopy,.astraHeroFoot{display:none!important}
+      .astraFormSide{padding:12px 16px 26px;background:var(--ux-surface)}
+      .astraTopbar{margin-bottom:6px}
       .astraBottom{text-align:center;font-size:11px;color:var(--ux-ink-3);margin-top:12px}
     }
   </style>
@@ -31,7 +39,7 @@
 <body class="auth-locked">
 <div class="modalGate open" id="authGate">
   <div class="astraShell">
-    <section class="astraHero u216-in" id="astraHero" aria-label="Giới thiệu QuizPeek">
+    <section class="astraHero u216-in" id="astraHero" aria-label="Giới thiệu QuizPeek tool">
       <div class="astraHeroBg astraHeroBgLogin" aria-hidden="true"><img src="./astra-hero-login.jpg" alt="" decoding="async"></div>
       <div class="astraHeroBg astraHeroBgReg" aria-hidden="true"><img src="./astra-hero-register.jpg" alt="" decoding="async"></div>
       <div class="astraBrand" data-s style="--d:0">
@@ -39,22 +47,22 @@
           <svg viewBox="0 0 24 24" fill="none"><path d="M12 3l2.1 5.9L20 11l-5.9 2.1L12 19l-2.1-5.9L4 11l5.9-2.1L12 3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
         </div>
         <div>
-          <div class="astraBrandName">QuizPeek · v1.1.6</div>
+          <div class="astraBrandName">QuizPeek tool · v1.1.7</div>
           <div class="astraBrandSub">AI Study Assistant</div>
         </div>
       </div>
       <div class="astraHeroCopy">
         <div class="astraEyebrow" id="astraEyebrow" data-s style="--d:120"><i></i> <span id="astraEyebrowTxt">GIẢI BÀI NHANH BẰNG AI</span></div>
         <h1 id="astraHeroTitle" data-s style="--d:220">Chào mừng đến với <span class="astraGrad">QuizPeek.</span></h1>
-        <p class="astraHeroDesc" id="astraHeroDesc" data-s style="--d:340">Chụp màn hình &amp; giải bài nhanh ngay trên điện thoại với bong bóng nổi Gemini AI — hỗ trợ Trắc nghiệm, Đúng/Sai, Điền &amp; Tự luận, đồng bộ tài khoản OnLuyen.</p>
+        <p class="astraHeroDesc" id="astraHeroDesc" data-s style="--d:340">Chụp màn hình &amp; giải bài nhanh ngay trên điện thoại với bong bóng nổi Gemini AI — hỗ trợ Trắc nghiệm, Đúng/Sai, Điền &amp; Tự luận, báo cáo trực tiếp qua Discord QuizPeek tool.</p>
         <div class="astraPerks" data-s style="--d:460">
           <span class="astraPerk" id="astraPerk1">⚡ Bong bóng chụp &amp; giải nhanh</span>
           <span class="astraPerk" id="astraPerk2">🎯 Trắc nghiệm, Đúng/Sai &amp; Tự luận</span>
-          <span class="astraPerk" id="astraPerk3">🔐 Đồng bộ tài khoản OnLuyen</span>
+          <span class="astraPerk" id="astraPerk3">💬 Báo cáo trực tiếp qua Discord</span>
         </div>
       </div>
       <div class="astraHeroFoot" data-s style="--d:560">
-        <span>© 2026 QuizPeek · Astra × Lucian Edition</span>
+        <span>© 2026 QuizPeek tool · Astra × Lucian Edition</span>
         <span class="status" id="astraHeroStatus">Sẵn sàng xác thực</span>
       </div>
     </section>
@@ -74,10 +82,10 @@
       <div class="astraFormWrap u062-wrap" id="authCard">
         <div class="u062-brand-row">
           <span class="u062-logo qp-logo" aria-hidden="true"></span>
-          <div class="astraKicker" style="margin-bottom:0">QUIZPEEK · GEMINI AI</div>
+          <div class="astraKicker" style="margin-bottom:0">QUIZPEEK TOOL · GEMINI AI</div>
         </div>
         <h2 id="authHeadingText">Chào mừng trở lại!</h2>
-        <p class="astraIntro" id="authSubtitle">Đăng nhập để dùng bong bóng giải bài &amp; đồng bộ tài khoản OnLuyen.</p>
+        <p class="astraIntro" id="authSubtitle">Đăng nhập QuizPeek tool để dùng bong bóng giải bài nhanh bằng Gemini AI.</p>
 
         <div class="astraTabs" id="authTabsNav" role="tablist" aria-label="Chọn hình thức tài khoản">
           <span class="ux-pill" id="authTabsPill" aria-hidden="true"></span>
@@ -132,13 +140,14 @@
                 <span class="s2" aria-hidden="true">Đã đăng nhập</span>
               </span>
             </button>
+            <button type="button" id="googleCancelLoginBtn" class="qp-google-cancel" hidden>Hủy chờ Google</button>
 
             <div class="astraForgotBox" id="authForgotBox" hidden>
-              <strong style="display:block;font-size:13px;margin-bottom:4px" id="forgotBoxTitle">Khôi phục tài khoản qua Admin Discord</strong>
-              <p class="small" style="margin:0 0 8px" id="forgotBoxDesc">Nhập tên tài khoản hoặc Gmail của bạn rồi vào nhóm Discord Admin để được hỗ trợ đặt lại mật khẩu:</p>
+              <strong style="display:block;font-size:13px;margin-bottom:4px" id="forgotBoxTitle">Khôi phục tài khoản QuizPeek tool</strong>
+              <p class="small" style="margin:0 0 8px" id="forgotBoxDesc">Nhập tên tài khoản hoặc Gmail để gửi yêu cầu hỗ trợ thẳng tới Admin Discord (#hỗ-trợ-qp):</p>
               <input id="authForgotInput" placeholder="Tên tài khoản hoặc Email đã đăng ký" style="margin-bottom:8px">
               <div class="actionRow">
-                <button type="button" id="authForgotSendBtn" class="primary" style="flex:1">💬 Mở Discord hỗ trợ</button>
+                <button type="button" id="authForgotSendBtn" class="primary" style="flex:1">📩 Gửi yêu cầu khôi phục</button>
                 <button type="button" id="authForgotCloseBtn" class="soft">Đóng</button>
               </div>
               <p id="authForgotMsg" class="small" style="margin:6px 0 0" aria-live="polite"></p>
@@ -156,7 +165,7 @@
                   <div class="u063-in" id="regUserBox">
                     <input id="regUsername" autocomplete="username" placeholder="Tên tài khoản (3–40 ký tự, không dấu cách)" data-k="name">
                   </div>
-                  <div class="u063-msg" aria-live="polite">Tài khoản này đồng bộ trực tiếp với OnLuyen Studio</div>
+                  <div class="u063-msg" aria-live="polite">Tên tài khoản đăng nhập trên QuizPeek tool</div>
                 </div>
                 <div class="u063-q wait" data-step="1">
                   <small>2 / 3</small>
@@ -164,13 +173,13 @@
                   <div class="u063-in" id="regEmailBox">
                     <input id="regEmail" type="email" autocomplete="email" placeholder="ten@gmail.com" data-k="mail">
                   </div>
-                  <div class="u063-msg" aria-live="polite">Dùng để liên kết với Google OAuth và hỗ trợ khôi phục</div>
+                  <div class="u063-msg" aria-live="polite">Dùng để liên kết Google OAuth và hỗ trợ khôi phục</div>
                 </div>
                 <div class="u063-q wait" data-step="2">
                   <small>3 / 3</small>
                   <label for="regPassword" id="lblRegPass">Chọn mật khẩu cho tài khoản</label>
                   <div class="u063-in" id="regPwBox">
-                    <input id="regPassword" type="password" autocomplete="new-password" placeholder="Tối thiểu 4 ký tự" data-k="pw">
+                    <input id="regPassword" type="password" autocomplete="new-password" placeholder="Tối thiểu 6 ký tự" data-k="pw">
                     <button type="button" class="ux-eye u062-eye" id="regTogglePw" aria-pressed="false" aria-label="Hiện mật khẩu">
                       <svg viewBox="0 0 24 24" aria-hidden="true"><g class="u062-lid"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></g><path class="u062-slash" d="M4 4l16 16"/></svg>
                     </button>
@@ -216,6 +225,7 @@
                   <span class="s2" aria-hidden="true">Đã đăng nhập</span>
                 </span>
               </button>
+              <button type="button" id="googleCancelRegBtn" class="qp-google-cancel" hidden>Hủy chờ Google</button>
             </div>
           </form>
         </div>
@@ -224,24 +234,28 @@
 
         <div class="astraDivider" id="authSupportDivider">HỖ TRỢ</div>
         <div class="astraSupport">
-          <span id="authSupportPrompt">Bạn cần trợ giúp hoặc cấp khóa?</span><br>
+          <span id="authSupportPrompt">Bạn cần trợ giúp hoặc cấp khóa QuizPeek tool?</span><br>
           <a href="https://discord.gg/QnC3xJ8UHM" target="_blank" rel="noopener" id="authDiscordLink">Tham gia Discord Admin</a> ·
           <button type="button" class="linkBtn" id="authOpenSupportBtn">Gửi tin nhắn hỗ trợ</button>
         </div>
       </div>
-      <div class="astraBottom">QuizPeek · Gemini AI · Secure Access</div>
+      <div class="astraBottom">QuizPeek tool · Gemini AI · Secure Access</div>
     </section>
   </div>
 </div>
 
-<div class="qp-support-modal" id="qpSupportModal" role="dialog" aria-modal="true" aria-label="Hỗ trợ QuizPeek">
+<div class="qp-support-modal" id="qpSupportModal" role="dialog" aria-modal="true" aria-label="Hỗ trợ QuizPeek tool">
   <div class="qp-support-card">
     <div class="qp-support-head">
-      <strong><i class="supportOnlineDot" aria-hidden="true"></i>Hỗ trợ &amp; Liên hệ Admin</strong>
+      <strong><i class="supportOnlineDot" aria-hidden="true"></i>Hỗ trợ QuizPeek tool</strong>
       <button type="button" id="qpSupportCloseBtn" class="soft" style="padding:4px 10px;font-size:11px;min-height:30px">Đóng</button>
     </div>
-    <p class="small" style="margin:0 0 8px">Cần cấp key, khôi phục tài khoản hoặc báo lỗi QuizPeek? Hãy tham gia Discord Admin:</p>
+    <p class="small" style="margin:0 0 8px">Gửi tin nhắn thẳng tới kênh <b>#hỗ-trợ-qp</b> trên Discord Admin hoặc tham gia server:</p>
+    <input id="qpSupportUser" placeholder="Tên tài khoản / Email của bạn">
+    <textarea id="qpSupportText" placeholder="Mô tả lỗi hoặc yêu cầu hỗ trợ QuizPeek tool…"></textarea>
+    <button type="button" id="qpSupportSendBtn" class="vipBtn" style="width:100%;margin-bottom:8px">📩 Gửi qua Discord (#hỗ-trợ-qp)</button>
     <button type="button" id="qpSupportDiscordBtn" class="primary" style="width:100%">🔗 Tham gia nhóm Discord Admin</button>
+    <p id="qpSupportMsg" class="small" style="margin:8px 0 0;min-height:16px" aria-live="polite"></p>
   </div>
 </div>
 
