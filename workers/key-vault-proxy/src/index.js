@@ -17,6 +17,37 @@ let cachedSha = "";
 let cachedAt = 0;
 const CACHE_TTL_MS = 5000;
 
+function normIdent(val) {
+  return String(val || "").trim().toLowerCase();
+}
+
+function emailLocal(val) {
+  const s = normIdent(val);
+  const idx = s.indexOf("@");
+  return idx > 0 ? s.slice(0, idx) : "";
+}
+
+function recordMatchesUser(rec, uk, email) {
+  if (!rec || typeof rec !== "object") return false;
+  const rU = normIdent(rec.u);
+  const rName = normIdent(rec.username);
+  const rEmail = normIdent(rec.email);
+  const targets = new Set([uk, email].filter(Boolean));
+  if (!targets.size) return false;
+  if (targets.has(rU) || targets.has(rName) || (rEmail && targets.has(rEmail))) {
+    return true;
+  }
+  const tLocals = new Set([...targets].map(emailLocal).filter(Boolean));
+  if (tLocals.size && (tLocals.has(rU) || tLocals.has(rName))) {
+    return true;
+  }
+  const rEmailLocal = emailLocal(rEmail || (rU.includes("@") ? rU : "") || (rName.includes("@") ? rName : ""));
+  if (rEmailLocal && targets.has(rEmailLocal)) {
+    return true;
+  }
+  return false;
+}
+
 function jsonResp(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -220,18 +251,18 @@ export default {
       } catch {
         return jsonResp({ ok: false, error: "invalid_json" }, 400);
       }
-      const uk = String(body.username_key || "").trim().toLowerCase();
-      const email = String(body.email || "").trim().toLowerCase();
+      const uk = normIdent(body.username_key);
+      const email = normIdent(body.email);
       if (!uk && !email) {
         return jsonResp({ ok: false, error: "missing_identifier" }, 400);
       }
       try {
         const { data } = await fetchVault(env, false);
         const recs = data.records || {};
-        let found = uk && recs[uk] ? recs[uk] : null;
-        if (!found && email) {
+        let found = (uk && recs[uk]) || (email && recs[email]) || null;
+        if (!found) {
           for (const rec of Object.values(recs)) {
-            if (rec && String(rec.email || "").trim().toLowerCase() === email) {
+            if (recordMatchesUser(rec, uk, email)) {
               found = rec;
               break;
             }

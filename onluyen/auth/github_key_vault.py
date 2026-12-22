@@ -19,6 +19,7 @@ from onluyen.discord.key_vault import (
     _build_vault_record,
     _license_snapshot_timestamp,
     apply_vault_record_to_auth_dict,
+    vault_record_matches_user,
 )
 from onluyen.utils.logging_setup import log_event
 from onluyen.utils.net import NetError, http_request
@@ -85,6 +86,7 @@ class GitHubKeyVault:
         self.file_path = file_path.strip("/")
         self._lock = threading.RLock()
         self._last_pull_at: float = 0.0
+        self._last_pull_by_user: dict[str, float] = {}
 
     def is_configured(self) -> bool:
         return bool(_vault_proxy_url(self.config) or _vault_token(self.config))
@@ -211,23 +213,33 @@ class GitHubKeyVault:
         target_username_key: str = "",
         push_all_local: bool = False,
         min_interval_sec: float = 0.0,
+        target_email: str = "",
     ) -> tuple[bool, int, str]:
         if not self.is_configured():
             return False, 0, "Chưa cấu hình token kho key GitHub riêng tư."
         now = time.time()
-        with self._lock:
-            if min_interval_sec > 0 and (now - self._last_pull_at) < min_interval_sec:
-                return True, 0, "Vừa đồng bộ GitHub gần đây."
-            self._last_pull_at = now
-        proxy_url = _vault_proxy_url(self.config)
         target_uk = str(target_username_key or "").strip().casefold()
+        t_email_arg = str(target_email or "").strip().lower()
+        if not t_email_arg and "@" in target_uk:
+            t_email_arg = target_uk
+        throttle_key = target_uk or t_email_arg or "__all__"
+        with self._lock:
+            last_at = self._last_pull_by_user.get(throttle_key, 0.0) if throttle_key != "__all__" else self._last_pull_at
+            if min_interval_sec > 0 and (now - last_at) < min_interval_sec:
+                return True, 0, "Vừa đồng bộ GitHub gần đây."
+            if throttle_key == "__all__":
+                self._last_pull_at = now
+            else:
+                self._last_pull_by_user[throttle_key] = now
+        proxy_url = _vault_proxy_url(self.config)
         if proxy_url:
             try:
-                if target_uk and not push_all_local:
-                    t_email = ""
-                    with auth_service._lock:
-                        tu = (auth_service.load_auth().get("users") or {}).get(target_uk) or {}
-                        t_email = str(tu.get("email") or "").strip().lower()
+                if (target_uk or t_email_arg) and not push_all_local:
+                    t_email = t_email_arg
+                    if not t_email and target_uk:
+                        with auth_service._lock:
+                            tu = (auth_service.load_auth().get("users") or {}).get(target_uk) or {}
+                            t_email = str(tu.get("email") or "").strip().lower()
                     resp = http_request(
                         f"{proxy_url}/vault/pull-user",
                         method="POST",
@@ -274,12 +286,13 @@ class GitHubKeyVault:
         to_push: dict[str, dict[str, Any]] = {}
         with auth_service._lock:
             data = auth_service.load_auth()
+            t_email = t_email_arg
+            if not t_email and target_uk:
+                tu = data.get("users", {}).get(target_uk) or {}
+                t_email = str(tu.get("email") or "").strip().lower()
             for rec in records:
-                if target_uk and rec.get("u") != target_uk:
-                    tu = data.get("users", {}).get(target_uk) or {}
-                    t_email = str(tu.get("email") or "").strip().lower()
-                    if not (t_email and t_email == str(rec.get("email") or "").strip().lower()):
-                        continue
+                if (target_uk or t_email) and not vault_record_matches_user(rec, target_uk, t_email):
+                    continue
                 ch, note = apply_vault_record_to_auth_dict(data, rec)
                 if ch:
                     applied += 1
@@ -369,6 +382,7 @@ class MultiKeyVault:
         target_username_key: str = "",
         push_all_local: bool = False,
         min_interval_sec: float = 0.0,
+        target_email: str = "",
     ) -> tuple[bool, int, str]:
         total_applied = 0
         any_ok = False
@@ -379,6 +393,7 @@ class MultiKeyVault:
                 target_username_key=target_username_key,
                 push_all_local=push_all_local,
                 min_interval_sec=min_interval_sec,
+                target_email=target_email,
             )
             any_ok = any_ok or ok_d
             total_applied += n_d
@@ -390,6 +405,7 @@ class MultiKeyVault:
                 target_username_key=target_username_key,
                 push_all_local=push_all_local,
                 min_interval_sec=min_interval_sec,
+                target_email=target_email,
             )
             any_ok = any_ok or ok_g
             total_applied += n_g

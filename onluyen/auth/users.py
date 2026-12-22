@@ -28,6 +28,7 @@ from .device import get_device_info
 from .licenses import (
     current_dynamic_key,
     generate_signed_license_key,
+    license_target_matches_user,
     match_dynamic_key,
     match_vip_key,
     resolve_user_key,
@@ -132,10 +133,20 @@ class AuthService:
     def set_key_vault(self, key_vault: Any) -> None:
         self._key_vault = key_vault
 
-    def _pull_key_vault(self, uname_key: str = "", min_interval_sec: float = 0.0) -> None:
+    def _pull_key_vault(self, uname_key: str = "", min_interval_sec: float = 0.0, target_email: str = "") -> None:
         if self._key_vault is not None:
             try:
-                self._key_vault.sync_into_auth_service(self, target_username_key=uname_key, min_interval_sec=min_interval_sec)
+                self._key_vault.sync_into_auth_service(
+                    self,
+                    target_username_key=uname_key,
+                    min_interval_sec=min_interval_sec,
+                    target_email=target_email,
+                )
+            except TypeError:
+                try:
+                    self._key_vault.sync_into_auth_service(self, target_username_key=uname_key, min_interval_sec=min_interval_sec)
+                except Exception as exc:
+                    log_event("DISCORD", "Key vault pull error", error=exc, paths=self.paths)
             except Exception as exc:
                 log_event("DISCORD", "Key vault pull error", error=exc, paths=self.paths)
 
@@ -315,7 +326,25 @@ class AuthService:
                 conn.close()
             self.save_auth(self.load_auth())
 
+        self._pull_key_vault(key_name, min_interval_sec=0.0, target_email=email_clean)
+        lic_status = user_license_status({}, device_info["device_id"])
+        attached_activated = False
+        user_push: dict[str, Any] | None = None
+        with self._lock:
+            data_after = self.load_auth()
+            u_after = data_after["users"].get(key_name)
+            if u_after:
+                now_after = time.time()
+                restored = restore_user_license_from_registry(data_after, u_after, key_name)
+                attached_activated = self._activate_attached_license(data_after, u_after, key_name, device_info, now_after)
+                if restored or attached_activated:
+                    self.save_auth(data_after)
+                    user_push = copy.deepcopy(u_after)
+                lic_status = user_license_status(u_after, device_info["device_id"], data_after)
+
         self._trigger_sync(True, False)
+        if attached_activated and user_push is not None:
+            self._push_key_vault(user_push, key_name)
         self._notify_discord(
             "registration",
             {
@@ -335,7 +364,7 @@ class AuthService:
             "status": "active",
             "is_admin": False,
             "device": device_info,
-            "license": user_license_status({}, device_info["device_id"]),
+            "license": lic_status,
         }
 
     def login_user(
@@ -412,7 +441,7 @@ class AuthService:
             lic = user_license_status(user, device_info["device_id"], data)
 
         self._trigger_sync(True, False)
-        if attached_activated:
+        if attached_activated or bool((user.get("license") or {}).get("key")):
             self._push_key_vault(user, key_name)
         self._notify_discord("login", {"username": user["username"], "role": user.get("role", "user"), "device": device_info, "license": lic})
         if attached_activated:
@@ -423,6 +452,7 @@ class AuthService:
             "token": token,
             "username": user["username"],
             "username_key": key_name,
+            "email": str(user.get("email") or ""),
             "role": user.get("role", "user"),
             "status": user.get("status", "active"),
             "is_admin": is_admin,
@@ -475,8 +505,7 @@ class AuthService:
             lic["expires_at_str"] = "Đã thu hồi"
             user["license"] = lic
             return False
-        target = str(issued.get("target_user") or "").strip().casefold()
-        if target and target != str(uname_key).casefold():
+        if not license_target_matches_user(issued.get("target_user"), user, uname_key):
             lic["pending_activation"] = False
             lic["activation_error"] = "Key được cấp cho tài khoản khác"
             user["license"] = lic
@@ -568,19 +597,32 @@ class AuthService:
             user = data["users"].get(uname_key)
             if not user or str(user.get("status") or "active") in ("locked", "revoked"):
                 return None
+            is_admin = bool(uname_key == "admin" or user.get("role") == "admin")
+            t_email = str(user.get("email") or "").strip().lower()
+
+        if not is_admin:
+            # Live pull outside self._lock so polling never stalls other auth requests.
+            self._pull_key_vault(uname_key, min_interval_sec=12.0, target_email=t_email)
+
+        push_copy: dict[str, Any] | None = None
+        with self._lock:
+            data = self.load_auth()
+            sess, skey = self._find_session_record(data, token)
+            if not sess:
+                return None
+            uname_key = str(sess.get("username") or "")
+            user = data["users"].get(uname_key)
+            if not user or str(user.get("status") or "active") in ("locked", "revoked"):
+                return None
             now = time.time()
             is_admin = bool(uname_key == "admin" or user.get("role") == "admin")
             cur_dev = str(device_info["device_id"] or sess.get("device_id") or "")
             if not is_admin:
-                # Live pull + auto-activate any key issued via Discord or Admin UI while app was open/closed.
-                self._pull_key_vault(uname_key, min_interval_sec=12.0)
-                data = self.load_auth()
-                user = data["users"].get(uname_key) or user
                 restored = restore_user_license_from_registry(data, user, uname_key)
                 activated = self._activate_attached_license(data, user, uname_key, device_info, now)
                 if restored or activated:
                     self.save_auth(data)
-                    self._push_key_vault(user, uname_key)
+                    push_copy = copy.deepcopy(user)
             if now - float(sess.get("last_seen_at") or 0) > 60:
                 conn = open_auth_db(self.paths)
                 try:
@@ -588,13 +630,16 @@ class AuthService:
                 finally:
                     conn.close()
             latest_req = next((r for r in data.get("key_requests", []) if str(r.get("username", "")).casefold() == uname_key), None)
-            return {
+            resp = {
                 "token": token, "username_key": uname_key, "username": user["username"],
                 "email": str(user.get("email") or ""), "role": user.get("role", "user"),
                 "status": user.get("status", "active"), "is_admin": is_admin,
                 "license": user_license_status(user, cur_dev, data), "device": device_info,
                 "latest_key_request": latest_req,
             }
+        if push_copy is not None:
+            self._push_key_vault(push_copy, uname_key)
+        return resp
 
     def logout_user(self, token: str, client_device_id: str = "", user_agent: str = "", client_mobile: bool = False) -> None:
         if not token:
@@ -727,9 +772,8 @@ class AuthService:
             if issued:
                 if issued.get("revoked") or issued.get("status") == "revoked":
                     return False, "Key này đã bị Admin thu hồi từ xa.", None
-                target = str(issued.get("target_user") or "").strip()
-                if target and target.casefold() != uname_key:
-                    return False, f'Key này được cấp riêng cho tài khoản "{target}".', None
+                if not license_target_matches_user(issued.get("target_user"), user, uname_key):
+                    return False, f'Key này được cấp riêng cho tài khoản "{issued.get("target_user")}".', None
                 bound_dev = str(issued.get("bound_device_id") or "")
                 if bound_dev and bound_dev != device_info["device_id"] and issued.get("status") != "paused":
                     return (

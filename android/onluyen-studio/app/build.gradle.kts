@@ -29,7 +29,7 @@ android {
     applicationId = "com.onluyen.studio"
     minSdk = 26
     targetSdk = 35
-    versionCode = 16
+    versionCode = 17
     versionName = "3.0.0"
 
     ndk {

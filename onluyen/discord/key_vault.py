@@ -171,6 +171,34 @@ def _build_vault_embed(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _email_local(val: str) -> str:
+    s = str(val or "").strip().lower()
+    return s.split("@", 1)[0] if "@" in s else ""
+
+
+def vault_record_matches_user(record: dict[str, Any], target_uk: str = "", target_email: str = "") -> bool:
+    """Match a vault record against a user identifier across username, email, and unambiguous local-part."""
+    if not isinstance(record, dict):
+        return False
+    r_u = str(record.get("u") or "").strip().casefold()
+    r_name = str(record.get("username") or "").strip().casefold()
+    r_email = str(record.get("email") or "").strip().lower()
+    targets = {t for t in (str(target_uk or "").strip().casefold(), str(target_email or "").strip().lower()) if t}
+    if not targets:
+        return True
+    if r_u in targets or r_name in targets or (r_email and r_email in targets):
+        return True
+    t_locals = {_email_local(t) for t in targets if "@" in t}
+    t_locals.discard("")
+    if t_locals and (r_u in t_locals or r_name in t_locals):
+        return True
+    r_email_val = r_email or (r_u if "@" in r_u else "") or (r_name if "@" in r_name else "")
+    r_local = _email_local(r_email_val)
+    if r_local and r_local in targets:
+        return True
+    return False
+
+
 def apply_vault_record_to_auth_dict(
     data: dict[str, Any],
     record: dict[str, Any],
@@ -180,6 +208,7 @@ def apply_vault_record_to_auth_dict(
     Returns ``(changed, note)``.
     """
     uk = str(record.get("u") or "").strip().casefold()
+    r_name = str(record.get("username") or "").strip().casefold()
     email = str(record.get("email") or "").strip().lower()
     if not uk or uk == "admin":
         return False, ""
@@ -191,14 +220,32 @@ def apply_vault_record_to_auth_dict(
         return False, ""
 
     users = data.setdefault("users", {})
-    target_key = uk if uk in users else ""
-    if not target_key and email:
+    target_key = uk if uk in users else (r_name if r_name in users else "")
+    if not target_key:
+        r_email_candidates = {e for e in (email, uk if "@" in uk else "", r_name if "@" in r_name else "") if e}
+        r_locals = {_email_local(e) for e in r_email_candidates}
+        r_locals.discard("")
+        # Prefer exact email match against local user's email/username
         for cand_k, cand_u in users.items():
-            if cand_k == "admin":
+            if cand_k == "admin" or not isinstance(cand_u, dict):
                 continue
-            if str(cand_u.get("email") or "").strip().lower() == email:
+            c_email = str(cand_u.get("email") or "").strip().lower()
+            c_name = str(cand_u.get("username") or "").strip().casefold()
+            if (c_email and (c_email in r_email_candidates or c_email in (uk, r_name))) or (c_name in r_email_candidates):
                 target_key = cand_k
                 break
+        # Fallback: unambiguous local-part match when either side uses email as username
+        if not target_key:
+            hits = []
+            for cand_k, cand_u in users.items():
+                if cand_k == "admin" or not isinstance(cand_u, dict):
+                    continue
+                c_email = str(cand_u.get("email") or "").strip().lower()
+                c_local = _email_local(c_email or (cand_k if "@" in cand_k else ""))
+                if (c_local and c_local in (uk, r_name)) or (cand_k in r_locals):
+                    hits.append(cand_k)
+            if len(hits) == 1:
+                target_key = hits[0]
     if not target_key:
         return False, ""
 
@@ -284,6 +331,7 @@ class DiscordKeyVault:
         self.config = client.config
         self._lock = threading.RLock()
         self._last_pull_at: float = 0.0
+        self._last_pull_by_user: dict[str, float] = {}
         self._ensure_attempted: bool = False
         self._cache: dict[str, dict[str, Any]] = {}
 
@@ -462,30 +510,39 @@ class DiscordKeyVault:
         target_username_key: str = "",
         push_all_local: bool = False,
         min_interval_sec: float = 0.0,
+        target_email: str = "",
     ) -> tuple[bool, int, str]:
         """Pull `#kho-key` records into local SQLite auth DB and optionally push missing local keys."""
         if is_discord_disabled() or not self.client.token():
             return False, 0, "Discord Bot đang tắt."
         now = time.time()
+        target_uk = str(target_username_key or "").strip().casefold()
+        throttle_key = target_uk or str(target_email or "").strip().lower() or "__all__"
         with self._lock:
-            if min_interval_sec > 0 and (now - self._last_pull_at) < min_interval_sec:
+            last_at = self._last_pull_by_user.get(throttle_key, 0.0) if throttle_key != "__all__" else self._last_pull_at
+            if min_interval_sec > 0 and (now - last_at) < min_interval_sec:
                 return True, 0, "Vừa đồng bộ gần đây."
+            if throttle_key == "__all__":
+                self._last_pull_at = now
+            else:
+                self._last_pull_by_user[throttle_key] = now
         records = self.fetch_all_records()
         if not records and not push_all_local:
             return True, 0, "Kênh #kho-key chưa có bản ghi key nào."
 
-        target_uk = str(target_username_key or "").strip().casefold()
         applied = 0
         notes: list[str] = []
         with auth_service._lock:
             data = auth_service.load_auth()
+            t_email = str(target_email or "").strip().lower()
+            if not t_email and target_uk:
+                tu = data.get("users", {}).get(target_uk) or {}
+                t_email = str(tu.get("email") or "").strip().lower()
+                if not t_email and "@" in target_uk:
+                    t_email = target_uk
             for rec in records:
-                if target_uk and rec.get("u") != target_uk:
-                    # Still allow email match when target user exists locally
-                    tu = data.get("users", {}).get(target_uk) or {}
-                    t_email = str(tu.get("email") or "").strip().lower()
-                    if not (t_email and t_email == str(rec.get("email") or "").strip().lower()):
-                        continue
+                if (target_uk or t_email) and not vault_record_matches_user(rec, target_uk, t_email):
+                    continue
                 ch, note = apply_vault_record_to_auth_dict(data, rec)
                 if ch:
                     applied += 1

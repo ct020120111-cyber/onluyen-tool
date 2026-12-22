@@ -235,7 +235,8 @@ def perform_google_login(
 
     device_info = get_device_info(client_device_id, user_agent, client_mobile, paths=auth_service.paths)
     auth_service._trigger_sync(False, True)
-    auth_service._pull_key_vault("")
+    local_part_hint = email_clean.split("@", 1)[0]
+    auth_service._pull_key_vault(local_part_hint, min_interval_sec=0.0, target_email=email_clean)
 
     now = time.time()
     now_str = time.strftime("%H:%M:%S %d/%m/%Y", time.localtime(now))
@@ -254,12 +255,14 @@ def perform_google_login(
                 matched_key = uk
                 break
 
-        # 2. Link existing non-admin account with identical email
+        # 2. Link existing non-admin account with identical email (or username == email)
         if matched_key is None:
             for uk, u in users.items():
                 if uk == DEFAULT_ADMIN_USERNAME.casefold():
                     continue
-                if str(u.get("email") or "").strip().lower() == email_clean:
+                u_email = str(u.get("email") or "").strip().lower()
+                u_name = str(u.get("username") or "").strip().lower()
+                if u_email == email_clean or uk == email_clean or u_name == email_clean:
                     matched_key = uk
                     break
 
@@ -275,13 +278,9 @@ def perform_google_login(
                 user["picture"] = pic_clean
             if not user.get("auth_provider"):
                 user["auth_provider"] = "hybrid"
-            restore_user_license_from_registry(data, user, matched_key)
-            resumed = resume_paused_license_if_new_device(data, user, device_info)
-            attached_activated = auth_service._activate_attached_license(data, user, matched_key, device_info, now)
         else:
             is_new_user = True
-            local_part = email_clean.split("@", 1)[0]
-            base = re.sub(r"[^a-zA-Z0-9._-]", "", local_part)[:40]
+            base = re.sub(r"[^a-zA-Z0-9._-]", "", local_part_hint)[:40]
             if len(base) < 3 or base.casefold() == DEFAULT_ADMIN_USERNAME.casefold():
                 base = f"gg_{base or 'user'}"
             uname = base
@@ -335,10 +334,22 @@ def perform_google_login(
         user["device"] = device_info
         user["updated_at"] = now
         auth_service.save_auth(data)
+
+    # Pull vault specifically for the matched/new Google user (works on clients without VAULT_ADMIN_SECRET).
+    auth_service._pull_key_vault(matched_key, min_interval_sec=0.0, target_email=email_clean)
+
+    with auth_service._lock:
+        data = auth_service.load_auth()
+        user = data["users"][matched_key]
+        restored = restore_user_license_from_registry(data, user, matched_key)
+        resumed = resume_paused_license_if_new_device(data, user, device_info)
+        attached_activated = auth_service._activate_attached_license(data, user, matched_key, device_info, now)
+        if restored or resumed or attached_activated:
+            auth_service.save_auth(data)
         lic = user_license_status(user, device_info["device_id"], data)
 
     auth_service._trigger_sync(True, False)
-    if attached_activated:
+    if attached_activated or bool((user.get("license") or {}).get("key")):
         auth_service._push_key_vault(user, matched_key)
     if is_new_user:
         auth_service._notify_discord(

@@ -121,10 +121,12 @@ def test_key_vault_auto_creates_channel_and_syncs_across_devices(tmp_path: Path,
     auth_b = AuthService(config=cfg_b, paths=paths_b)
     auth_b.set_key_vault(vault_b)
 
-    ok_rb, _, _ = auth_b.register_user("alice", "Secret!123", client_device_id="DEV-BBB")
-    assert ok_rb
-    ok_sync, applied, _ = vault_b.sync_into_auth_service(auth_b, target_username_key="alice")
-    assert ok_sync and applied == 1
+    ok_rb, _, reg_b = auth_b.register_user("alice", "Secret!123", client_device_id="DEV-BBB")
+    assert ok_rb and reg_b
+    # Key is restored immediately on registration (no key loss on new device/fresh DB).
+    assert reg_b["license"]["key"] == vip_key
+    ok_sync, _, _ = vault_b.sync_into_auth_service(auth_b, target_username_key="alice")
+    assert ok_sync
 
     user_b = auth_b.load_auth()["users"]["alice"]
     assert user_b["license"]["key"] == vip_key
@@ -307,5 +309,132 @@ def test_github_key_vault_proxy_mode(tmp_path: Path, monkeypatch):
     ok_s, applied, _ = gv.sync_into_auth_service(auth, target_username_key="pxuser")
     assert ok_s and applied == 1
     assert auth.load_auth()["users"]["pxuser"]["license"]["key"] == "KEY-PX"
+
+
+def test_google_login_and_register_restore_email_keyed_vault_record(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import onluyen.auth.github_key_vault as gkv_mod
+    from onluyen.auth.google_oauth import perform_google_login
+
+    # Simulate client device (no VAULT_ADMIN_SECRET, only public Worker proxy URL)
+    monkeypatch.setenv("ONLUYEN_KEY_VAULT_PROXY_URL", "https://proxy.example.workers.dev")
+    monkeypatch.delenv("ONLUYEN_KEY_VAULT_ADMIN_SECRET", raising=False)
+    monkeypatch.delenv("ONLUYEN_KEY_VAULT_GITHUB_TOKEN", raising=False)
+
+    # Real production vault shape: record stored under full email with empty `email` field!
+    vault_records = {
+        "ct02012011@gmail.com": {
+            "v": 1,
+            "u": "ct02012011@gmail.com",
+            "username": "ct02012011@gmail.com",
+            "email": "",
+            "status": "active",
+            "license": {
+                "key": "VIP-GOOGLE-SYNC",
+                "key_type": "vip",
+                "permanent": True,
+                "activated_at": time.time() - 500,
+                "activated_at_str": "10:00:00 22/12/2026",
+                "expires_at": 0,
+                "expires_at_str": "Vĩnh viễn [VIP]",
+                "bound_device_id": "",
+                "revoked": False,
+                "deleted_by_admin": False,
+                "updated_at": time.time() - 10,
+            },
+            "updated_at": time.time() - 10,
+        }
+    }
+
+    def fake_http(url: str, method: str = "GET", headers=None, json_body=None, timeout=8.0, retries=1):
+        if url.endswith("/vault/pull-user"):
+            uk = (json_body.get("username_key") or "").lower()
+            em = (json_body.get("email") or "").lower()
+            hit = vault_records.get(uk) or vault_records.get(em)
+            return SimpleNamespace(status=200, body=json.dumps({"ok": True, "record": hit}).encode("utf-8"))
+        # Must NOT require pull-all on a client device!
+        raise AssertionError(f"Unexpected proxy call: {url}")
+
+    monkeypatch.setattr(gkv_mod, "http_request", fake_http)
+
+    # 1. Brand-new Google OAuth login on a fresh DB (creates username `ct02012011` from email)
+    paths_g = build_paths(root=tmp_path / "fresh_google")
+    cfg_g = ConfigStore(paths=paths_g)
+    auth_g = AuthService(config=cfg_g, paths=paths_g)
+    gv_g = gkv_mod.GitHubKeyVault(cfg_g)
+    auth_g.set_key_vault(gkv_mod.MultiKeyVault(discord_vault=None, github_vault=gv_g))
+
+    ok_g, _, res_g = perform_google_login(
+        auth_g,
+        google_sub="sub-999",
+        email="ct02012011@gmail.com",
+        name="CT User",
+        client_device_id="ANDROID-1",
+    )
+    assert ok_g and res_g
+    assert res_g["license"]["key"] == "VIP-GOOGLE-SYNC"
+    assert res_g["license"]["active"] is True
+
+    # 2. Brand-new local registration with matching email on a fresh DB
+    paths_r = build_paths(root=tmp_path / "fresh_reg")
+    cfg_r = ConfigStore(paths=paths_r)
+    auth_r = AuthService(config=cfg_r, paths=paths_r)
+    gv_r = gkv_mod.GitHubKeyVault(cfg_r)
+    auth_r.set_key_vault(gkv_mod.MultiKeyVault(discord_vault=None, github_vault=gv_r))
+
+    ok_r, _, res_r = auth_r.register_user(
+        "ct02012011",
+        "Pass!1234",
+        email="ct02012011@gmail.com",
+        client_device_id="PC-1",
+    )
+    assert ok_r and res_r
+    assert res_r["license"]["key"] == "VIP-GOOGLE-SYNC"
+    assert res_r["license"]["active"] is True
+
+    # 3. Existing local user whose username IS the email (with empty `email` field) must NOT duplicate on Google login
+    paths_l = build_paths(root=tmp_path / "link_email_user")
+    cfg_l = ConfigStore(paths=paths_l)
+    auth_l = AuthService(config=cfg_l, paths=paths_l)
+    auth_l.set_key_vault(gkv_mod.MultiKeyVault(discord_vault=None, github_vault=gkv_mod.GitHubKeyVault(cfg_l)))
+    ok_seed, _, _ = auth_l.register_user("ct02012011@gmail.com", "Old!1234", email="", client_device_id="PC-2")
+    assert ok_seed
+    ok_link, _, res_link = perform_google_login(
+        auth_l,
+        google_sub="sub-888",
+        email="ct02012011@gmail.com",
+        client_device_id="PC-2",
+    )
+    assert ok_link and res_link
+    assert res_link["username_key"] == "ct02012011@gmail.com"
+    assert res_link["license"]["key"] == "VIP-GOOGLE-SYNC"
+    assert len(auth_l.load_auth()["users"]) == 2  # admin + single linked user (no duplicate)
+
+
+def test_per_user_cooldown_does_not_block_new_account_pull(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    import onluyen.auth.github_key_vault as gkv_mod
+
+    monkeypatch.setenv("ONLUYEN_KEY_VAULT_PROXY_URL", "https://proxy.example.workers.dev")
+    monkeypatch.delenv("ONLUYEN_KEY_VAULT_ADMIN_SECRET", raising=False)
+    monkeypatch.delenv("ONLUYEN_KEY_VAULT_GITHUB_TOKEN", raising=False)
+
+    pulled = []
+
+    def fake_http(url: str, method: str = "GET", headers=None, json_body=None, timeout=8.0, retries=1):
+        pulled.append(json_body.get("username_key"))
+        return SimpleNamespace(status=200, body=b'{"ok":true,"record":null}')
+
+    monkeypatch.setattr(gkv_mod, "http_request", fake_http)
+    paths = build_paths(root=tmp_path / "cooldown")
+    cfg = ConfigStore(paths=paths)
+    auth = AuthService(config=cfg, paths=paths)
+    gv = gkv_mod.GitHubKeyVault(cfg)
+
+    gv.sync_into_auth_service(auth, target_username_key="user_a", min_interval_sec=60.0)
+    gv.sync_into_auth_service(auth, target_username_key="user_a", min_interval_sec=60.0)  # throttled
+    gv.sync_into_auth_service(auth, target_username_key="user_b", min_interval_sec=60.0)  # NOT throttled
+    assert pulled == ["user_a", "user_b"]
+
 
 

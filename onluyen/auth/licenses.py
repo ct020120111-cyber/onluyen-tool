@@ -433,6 +433,22 @@ def resolve_user_key(data: dict[str, Any], target: str) -> str:
     return ""
 
 
+def license_target_matches_user(target_user: object, user: dict[str, Any], uname_key: str) -> bool:
+    """Return True if an issued key's ``target_user`` matches this account (username, email, or local-part)."""
+    target = str(target_user or "").strip().casefold()
+    if not target:
+        return True
+    user_idents = {
+        str(uname_key or "").strip().casefold(),
+        str(user.get("username") or "").strip().casefold(),
+        str(user.get("email") or "").strip().lower(),
+    }
+    user_idents.discard("")
+    t_local = target.split("@", 1)[0] if "@" in target else target
+    u_locals = {u.split("@", 1)[0] for u in user_idents if "@" in u}
+    return (target in user_idents) or (t_local in user_idents) or (target in u_locals)
+
+
 def restore_user_license_from_registry(
     data: dict[str, Any],
     user: dict[str, Any],
@@ -453,6 +469,8 @@ def restore_user_license_from_registry(
         str(user.get("email") or "").strip().lower(),
     }
     targets.discard("")
+    t_locals = {t.split("@", 1)[0] for t in targets if "@" in t}
+    targets |= t_locals
     if not targets:
         return False
 
@@ -473,6 +491,8 @@ def restore_user_license_from_registry(
                 str(rec.get("email") or "").strip().lower(),
             }
             owners.discard("")
+            o_locals = {o.split("@", 1)[0] for o in owners if "@" in o}
+            owners |= o_locals
             if not (targets & owners):
                 continue
             key_val = str(rec.get("key") or k_up or "").strip()
