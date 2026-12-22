@@ -287,6 +287,67 @@ export default {
       }
     }
 
+    // Self-service single-user key push: lets APK/PC clients immediately sync newly activated
+    // VIP / dynamic / issued / admin-granted keys to the private GitHub vault without holding
+    // VAULT_ADMIN_SECRET. Cannot delete, revoke, or overwrite admin-deleted records.
+    if (request.method === "POST" && path === "/vault/push-user") {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResp({ ok: false, error: "invalid_json" }, 400);
+      }
+      const rawRec = body.record && typeof body.record === "object" ? body.record : null;
+      const rec = sanitizeRecord(rawRec);
+      if (!rec) {
+        return jsonResp({ ok: false, error: "invalid_record" }, 400);
+      }
+      const lic = rec.license || {};
+      if (!lic.key || lic.deleted_by_admin || lic.revoked) {
+        return jsonResp({ ok: false, error: "forbidden_license_state" }, 403);
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const { data, sha } = await fetchVault(env, true);
+          const recs = { ...(data.records || {}) };
+          const prev = recs[rec.u];
+          if (prev && prev.license) {
+            if (prev.license.deleted_by_admin) {
+              return jsonResp({ ok: false, error: "deleted_by_admin" }, 403);
+            }
+            const prevDev = String(prev.license.bound_device_id || "");
+            const nextDev = String(lic.bound_device_id || "");
+            const sameKey = String(prev.license.key || "").toUpperCase() === String(lic.key || "").toUpperCase();
+            if (
+              sameKey &&
+              prevDev &&
+              nextDev &&
+              prevDev !== nextDev &&
+              !prev.license.paused &&
+              prev.license.device_change_status !== "confirmed"
+            ) {
+              return jsonResp({ ok: false, error: "device_mismatch" }, 409);
+            }
+            if (licTimestamp(lic) < licTimestamp(prev.license)) {
+              return jsonResp({ ok: true, pushed: 0, message: "already_newer_on_remote" });
+            }
+          }
+          recs[rec.u] = rec;
+          const next = { v: 1, updated_at: Date.now() / 1000, records: recs };
+          const res = await putVault(env, next, sha, `sync: user key activation ${rec.u}`);
+          if (res.ok) {
+            return jsonResp({ ok: true, pushed: 1 });
+          }
+          if (!res.conflict) {
+            return jsonResp({ ok: false, error: `github_put_${res.status}` }, 502);
+          }
+        } catch (err) {
+          return jsonResp({ ok: false, error: String(err.message || err) }, 502);
+        }
+      }
+      return jsonResp({ ok: false, error: "conflict_retry_exhausted" }, 409);
+    }
+
     // Admin-only merge push (newer license timestamp wins)
     if (request.method === "POST" && path === "/vault/push") {
       if (!isAdminAuthorized(request, env)) {

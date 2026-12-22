@@ -352,6 +352,11 @@ def test_google_login_and_register_restore_email_keyed_vault_record(tmp_path: Pa
             em = (json_body.get("email") or "").lower()
             hit = vault_records.get(uk) or vault_records.get(em)
             return SimpleNamespace(status=200, body=json.dumps({"ok": True, "record": hit}).encode("utf-8"))
+        if url.endswith("/vault/push-user"):
+            rec = (json_body or {}).get("record") or {}
+            if rec.get("u"):
+                vault_records[rec["u"]] = rec
+            return SimpleNamespace(status=200, body=json.dumps({"ok": True, "pushed": 1}).encode("utf-8"))
         # Must NOT require pull-all on a client device!
         raise AssertionError(f"Unexpected proxy call: {url}")
 

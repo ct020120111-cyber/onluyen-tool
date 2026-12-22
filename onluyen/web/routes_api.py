@@ -31,7 +31,13 @@ from onluyen.core.account_worker import (
 from onluyen.core.browser import is_browser_automation_supported
 from onluyen.core.question_map import extract_options_block, extract_options_from_state
 from onluyen.core.submit import end_account_for_submit, submit_account, submit_now
-from onluyen.discord.channels import CHANNEL_CATEGORIES, get_bot_token, resolve_discord_channel
+from onluyen.discord.channels import (
+    CHANNEL_CATEGORIES,
+    get_bot_token,
+    get_bot_token_source,
+    normalize_bot_token,
+    resolve_discord_channel,
+)
 from onluyen.export.xlsx import build_accounts_snapshot_xlsx
 from onluyen.utils.atomic import atomic_write_text
 from onluyen.utils.logging_setup import log_event
@@ -129,6 +135,12 @@ def _build_settings_view(ctx: Any, is_admin: bool, port: int) -> dict[str, Any]:
                 "discord_configured": bool(cfg.get("discord_webhook_url")),
                 "discord_configured_2": bool(cfg.get("discord_webhook_url_2")),
                 "discord_bot_configured": bool(get_bot_token(cfg)),
+                "discord_bot_token_source": get_bot_token_source(cfg),
+                "discord_bot_status": (
+                    ctx.discord_gateway.status_snapshot()
+                    if getattr(ctx, "discord_gateway", None) is not None and hasattr(ctx.discord_gateway, "status_snapshot")
+                    else {"state": "idle", "token_source": get_bot_token_source(cfg)}
+                ),
                 "discord_channel_id": str(cfg.get("discord_channel_id") or ""),
                 "discord_channels": dict(cfg.get("discord_channels") or {}),
                 "discord_admin_mention": str(cfg.get("discord_admin_mention") or "@rukya_ria"),
@@ -684,12 +696,17 @@ def _apply_settings_post(handler: Any, ctx: Any, payload: dict[str, Any], is_adm
                     wval = _validate_webhook_url(payload[wfield])
                     if wval or payload.get("replace_saved_keys"):
                         changes[wfield] = wval
-            if "discord_bot_token" in payload:
-                bt = str(payload.get("discord_bot_token") or "").strip()
+            token_changed = False
+            if payload.get("clear_discord_bot_token"):
+                changes["discord_bot_token"] = ""
+                token_changed = True
+            elif "discord_bot_token" in payload:
+                bt = normalize_bot_token(payload.get("discord_bot_token"))
                 if bt or payload.get("replace_saved_keys"):
-                    if len(bt) > 200 or "\n" in bt or "\r" in bt:
-                        raise ValueError("Discord Bot Token không hợp lệ.")
+                    if bt and (len(bt) > 200 or "\n" in bt or "\r" in bt or bt.count(".") != 2):
+                        raise ValueError("Discord Bot Token không đúng định dạng (phải gồm 3 phần ngăn cách bởi dấu chấm '.').")
                     changes["discord_bot_token"] = bt
+                    token_changed = True
             if "discord_channel_id" in payload:
                 cid = str(payload.get("discord_channel_id") or "").strip()
                 if cid and not re.fullmatch(r"\d{15,25}", cid):
@@ -785,6 +802,11 @@ def _apply_settings_post(handler: Any, ctx: Any, payload: dict[str, Any], is_adm
             atomic_write_text(_Path(p_str), val)
         if changes:
             cfg.update(changes)
+        if is_admin and token_changed:
+            if getattr(ctx, "discord_client", None) is not None and hasattr(ctx.discord_client, "clear_token_cache"):
+                ctx.discord_client.clear_token_cache()
+            if getattr(ctx, "discord_gateway", None) is not None and hasattr(ctx.discord_gateway, "request_reconnect"):
+                ctx.discord_gateway.request_reconnect()
         if "account_names" in changes:
             for acc in ctx.registry.list_accounts():
                 with acc.lock:

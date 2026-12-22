@@ -15,10 +15,12 @@ from typing import Any
 from onluyen.discord.channels import (
     auto_map_guild_channels,
     bot_invite_url,
+    get_bot_token_source,
     is_discord_disabled,
     listen_channels,
     strip_accents,
 )
+from onluyen.utils.net import NetError, _default_ssl_context
 from onluyen.discord.commands import (
     build_help_payload,
     map_interaction_action,
@@ -52,6 +54,22 @@ def _ws_encode_frame(obj: dict[str, Any]) -> bytes:
     return hdr + mk + masked
 
 
+class _WsCloseError(ConnectionError):
+    """Structured WebSocket close frame error preserving Discord close code and reason."""
+
+    def __init__(self, code: int = 0, reason: str = "") -> None:
+        self.code = int(code or 0)
+        self.reason = str(reason or "").strip()
+        msg = f"WS closed ({self.code})" + (f": {self.reason}" if self.reason else "")
+        super().__init__(msg)
+
+
+def _gateway_ssl_context() -> ssl.SSLContext:
+    """Build TLS context preferring certifi CA bundle (safe on Android/Chaquopy)."""
+    ctx = _default_ssl_context()
+    return ctx if ctx is not None else ssl.create_default_context()
+
+
 def _ws_read_frame(sock: Any, ws_send: Any) -> dict[str, Any]:
     def rex(n: int) -> bytes:
         out = b""
@@ -80,7 +98,9 @@ def _ws_read_frame(sock: Any, ws_send: Any) -> dict[str, Any]:
             ws_send(raw_bytes=ws_send_pong)
             continue
         if op == 0x8:
-            raise ConnectionError("WS closed by server")
+            code = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else 0
+            reason = payload[2:].decode("utf-8", errors="replace") if len(payload) > 2 else ""
+            raise _WsCloseError(code, reason)
         if op in (0x1, 0x0):
             return json.loads(payload.decode("utf-8"))
 
@@ -94,31 +114,98 @@ class DiscordGatewayService:
         gateway_host: str = "gateway.discord.gg",
         gateway_port: int = 443,
         use_tls: bool = True,
+        key_vault: Any = None,
     ) -> None:
         self.executor = executor
         self.client = executor.client
         self.config = executor.config
+        self.key_vault = key_vault
         self.gateway_host = gateway_host
         self.gateway_port = int(gateway_port)
         self.use_tls = use_tls
         self._stop = threading.Event()
+        self._reconnect = threading.Event()
         self._thread: threading.Thread | None = None
         self._active_sock: Any = None
         self._warned: dict[str, float] = {}
+        self._status_lock = threading.Lock()
+        self._force_no_content_intent = False
+        self._status: dict[str, Any] = {
+            "state": "idle",
+            "bot_username": "",
+            "bot_id": "",
+            "guilds_count": 0,
+            "content_intent": False,
+            "token_source": "none",
+            "last_error": "",
+            "last_close_code": 0,
+            "connected_at": 0.0,
+            "updated_at": time.time(),
+        }
+
+    def _set_status(self, **kwargs: Any) -> None:
+        with self._status_lock:
+            self._status.update(kwargs)
+            self._status["updated_at"] = time.time()
+
+    def status_snapshot(self) -> dict[str, Any]:
+        with self._status_lock:
+            snap = dict(self._status)
+        snap["token_source"] = get_bot_token_source(self.config)
+        snap["thread_alive"] = bool(self._thread and self._thread.is_alive())
+        return snap
+
+    def request_reconnect(self) -> None:
+        """Wake the gateway loop and force an immediate reconnect (e.g. after saving a new token)."""
+        self._force_no_content_intent = False
+        self._warned.clear()
+        self.client.clear_token_cache()
+        self._set_status(state="connecting", last_error="", last_close_code=0)
+        self._reconnect.set()
+        sock = self._active_sock
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
+        if not (self._thread and self._thread.is_alive()) and not is_discord_disabled():
+            self.start()
+
+    def _wait_or_reconnect(self, seconds: float) -> bool:
+        """Wait up to ``seconds`` unless stopping or reconnect requested. Return True if stopping."""
+        deadline = time.time() + max(0.05, float(seconds))
+        while not self._stop.is_set():
+            if self._reconnect.is_set():
+                self._reconnect.clear()
+                return False
+            rem = deadline - time.time()
+            if rem <= 0:
+                return False
+            self._stop.wait(min(0.4, rem))
+        return True
+
+    def _log_rate_limited(self, key: str, message: str, cooldown: float = 120.0, error: Exception | None = None) -> None:
+        now = time.time()
+        if now - self._warned.get(key, 0.0) >= cooldown:
+            self._warned[key] = now
+            log_event("DISCORD", message, error=error, paths=self.config.paths)
 
     def start(self) -> None:
         if is_discord_disabled():
+            self._set_status(state="disabled", last_error="ONLUYEN_DISABLE_DISCORD đang bật.")
             log_event("DISCORD", "Disabled via ONLUYEN_DISABLE_DISCORD", paths=self.config.paths)
             return
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._reconnect.clear()
         self._thread = threading.Thread(target=self._run_loop, name="discord-gateway", daemon=True)
         self._thread.start()
         threading.Thread(target=self._boot_recover, name="discord-boot-recover", daemon=True).start()
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
+        self._reconnect.set()
         sock = self._active_sock
         if sock is not None:
             try:
@@ -127,6 +214,7 @@ class DiscordGatewayService:
                 pass
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=timeout)
+        self._set_status(state="idle")
 
     def _boot_recover(self) -> None:
         if self._stop.wait(2.0):
@@ -142,7 +230,7 @@ class DiscordGatewayService:
 
     def _connect_ws(self) -> Any:
         raw_sock = socket.create_connection((self.gateway_host, self.gateway_port), timeout=15.0)
-        sock: Any = ssl.create_default_context().wrap_socket(raw_sock, server_hostname=self.gateway_host) if self.use_tls else raw_sock
+        sock: Any = _gateway_ssl_context().wrap_socket(raw_sock, server_hostname=self.gateway_host) if self.use_tls else raw_sock
         ws_key = base64.b64encode(os.urandom(16)).decode()
         req = (
             f"GET /?v=10&encoding=json HTTP/1.1\r\nHost: {self.gateway_host}\r\n"
@@ -155,23 +243,51 @@ class DiscordGatewayService:
             if not chunk:
                 raise ConnectionError("Gateway closed during handshake")
             buf += chunk
+        status_line = buf.split(b"\r\n", 1)[0].decode("latin-1", errors="replace").strip()
+        if " 101" not in status_line:
+            sock.close()
+            raise ConnectionError(f"Gateway handshake failed: {status_line[:120]}")
         sock.settimeout(60.0)
         return sock
 
     def _run_loop(self) -> None:
         while not self._stop.is_set():
+            self._reconnect.clear()
             token = self.client.token()
             if not token:
-                if time.time() - self._warned.get("tok", 0.0) > 300:
-                    self._warned["tok"] = time.time()
-                    log_event("DISCORD", "Bot token missing; gateway waiting", paths=self.config.paths)
-                self._stop.wait(3.0)
+                self._set_status(state="waiting_token", last_error="Chưa có Discord Bot Token.", last_close_code=0)
+                self._log_rate_limited("tok", "Bot token missing; gateway waiting", cooldown=300.0)
+                if self._wait_or_reconnect(3.0):
+                    break
                 continue
-            content_intent = self.client.message_content_enabled(token)
-            if not self.client.guild_ids(token) and time.time() - self._warned.get("inv", 0.0) > 600:
-                self._warned["inv"] = time.time()
-                if inv := bot_invite_url(token):
-                    log_event("DISCORD", f"Bot not in guilds; invite={inv}", paths=self.config.paths)
+            self._set_status(state="connecting", token_source=get_bot_token_source(self.config))
+            # Verify token quickly via REST so invalid/revoked tokens report a clear 401 right away.
+            if self.use_tls:
+                try:
+                    me = self.client.request("GET", "/users/@me", None, token, timeout=10.0) or {}
+                    if isinstance(me, dict) and me.get("username"):
+                        self._set_status(bot_username=str(me.get("username") or ""), bot_id=str(me.get("id") or ""))
+                except NetError as exc:
+                    if exc.status == 401:
+                        err_msg = (
+                            "Token Bot Discord không hợp lệ hoặc đã bị thu hồi (HTTP 401). "
+                            "Hãy tạo token mới trong Discord Developer Portal và dán vào Cài đặt → Discord Bot Token."
+                        )
+                        self._set_status(state="auth_failed", last_error=err_msg, last_close_code=4004, guilds_count=0)
+                        self._log_rate_limited("auth401", err_msg, cooldown=180.0)
+                        self.client.clear_token_cache(token)
+                        if self._wait_or_reconnect(60.0):
+                            break
+                        continue
+                    self._log_rate_limited("rest_probe", f"REST probe failed (HTTP {exc.status}): {exc}", cooldown=60.0)
+                except OSError as exc:
+                    self._log_rate_limited("rest_net", f"REST probe network error: {type(exc).__name__}: {exc}", cooldown=60.0)
+
+            content_intent = (not self._force_no_content_intent) and self.client.message_content_enabled(token)
+            if not self.client.guild_ids(token):
+                inv = bot_invite_url(token)
+                if inv:
+                    self._log_rate_limited("inv", f"Bot not in guilds; invite={inv}", cooldown=600.0)
             sock = None
             hb_stop = threading.Event()
             try:
@@ -214,18 +330,56 @@ class DiscordGatewayService:
                         daemon=True,
                     ).start()
 
-                while not self._stop.is_set():
+                while not self._stop.is_set() and not self._reconnect.is_set():
                     if self.client.token() != token:
                         break
                     pkt = _ws_read_frame(sock, ws_send)
                     if pkt.get("s") is not None:
                         seq[0] = pkt["s"]
-                    if pkt.get("op") == 11:
+                    op = pkt.get("op")
+                    if op == 11:
                         continue
-                    self.dispatch_event(pkt.get("t") or "", pkt.get("d") or {}, token)
-            except Exception:
-                if not self._stop.is_set():
-                    self._stop.wait(5.0)
+                    if op == 1:
+                        ws_send({"op": 1, "d": seq[0]})
+                        continue
+                    if op == 7:
+                        log_event("DISCORD", "Gateway requested reconnect (op 7)", paths=self.config.paths)
+                        break
+                    if op == 9:
+                        log_event("DISCORD", "Gateway invalid session (op 9); re-identifying", paths=self.config.paths)
+                        break
+                    self.dispatch_event(pkt.get("t") or "", pkt.get("d") or {}, token, content_intent=content_intent)
+            except _WsCloseError as exc:
+                if self._stop.is_set() or self._reconnect.is_set():
+                    continue
+                if exc.code == 4004:
+                    err_msg = (
+                        "Token Bot Discord bị từ chối khi kết nối Gateway (4004 Authentication failed). "
+                        "Hãy dán token mới trong Cài đặt → Discord Bot Token."
+                    )
+                    self._set_status(state="auth_failed", last_error=err_msg, last_close_code=4004)
+                    self._log_rate_limited("ws4004", err_msg, cooldown=180.0)
+                    self.client.clear_token_cache(token)
+                    if self._wait_or_reconnect(60.0):
+                        break
+                elif exc.code == 4014:
+                    self._force_no_content_intent = True
+                    err_msg = "Thiếu quyền Message Content Intent (4014). Đang kết nối lại ở chế độ Slash Command."
+                    self._set_status(state="intent_error", last_error=err_msg, last_close_code=4014)
+                    self._log_rate_limited("ws4014", err_msg, cooldown=120.0)
+                    if self._wait_or_reconnect(3.0):
+                        break
+                else:
+                    self._set_status(state="error", last_error=str(exc), last_close_code=exc.code)
+                    self._log_rate_limited(f"ws{exc.code}", f"Gateway closed: {exc}", cooldown=60.0)
+                    if self._wait_or_reconnect(5.0):
+                        break
+            except Exception as exc:
+                if not self._stop.is_set() and not self._reconnect.is_set():
+                    self._set_status(state="error", last_error=f"{type(exc).__name__}: {str(exc)[:180]}")
+                    self._log_rate_limited("ws_err", f"Gateway error: {type(exc).__name__}: {exc}", cooldown=60.0)
+                    if self._wait_or_reconnect(5.0):
+                        break
             finally:
                 hb_stop.set()
                 self._active_sock = None
@@ -235,11 +389,24 @@ class DiscordGatewayService:
                     except OSError:
                         pass
 
-    def dispatch_event(self, event_type: str, data: dict[str, Any], token: str) -> None:
+    def dispatch_event(self, event_type: str, data: dict[str, Any], token: str, content_intent: bool = False) -> None:
         """Process a single parsed Gateway dispatch frame (extracted for deterministic unit tests)."""
         if event_type == "READY":
-            bot_user = (data.get("user") or {}).get("username") or "bot"
-            log_event("DISCORD", f"Gateway READY as {bot_user}; guilds={len(data.get('guilds') or [])}", paths=self.config.paths)
+            user_obj = data.get("user") or {}
+            bot_user = str(user_obj.get("username") or "bot")
+            bot_id = str(user_obj.get("id") or "")
+            guilds_cnt = len(data.get("guilds") or [])
+            self._set_status(
+                state="connected",
+                bot_username=bot_user,
+                bot_id=bot_id,
+                guilds_count=guilds_cnt,
+                content_intent=bool(content_intent),
+                last_error="",
+                last_close_code=0,
+                connected_at=time.time(),
+            )
+            log_event("DISCORD", f"Gateway READY as {bot_user}; guilds={guilds_cnt}", paths=self.config.paths)
             threading.Thread(target=self._on_ready_sync, args=(token,), daemon=True).start()
         elif event_type == "GUILD_CREATE":
             self.client.clear_guild_cache(str(data.get("id") or ""))
@@ -253,10 +420,13 @@ class DiscordGatewayService:
         auto_map_guild_channels(self.client, token, force=False)
         register_commands(self.client, token)
         try:
-            from onluyen.discord.key_vault import DiscordKeyVault
+            if self.key_vault is not None:
+                self.key_vault.sync_into_auth_service(self.executor.auth_service, push_all_local=True)
+            else:
+                from onluyen.discord.key_vault import DiscordKeyVault
 
-            kv = DiscordKeyVault(self.client, self.executor.messenger)
-            kv.sync_into_auth_service(self.executor.auth_service, push_all_local=True)
+                kv = DiscordKeyVault(self.client, self.executor.messenger)
+                kv.sync_into_auth_service(self.executor.auth_service, push_all_local=True)
         except Exception as exc:
             log_event("DISCORD", "Key vault startup sync failed", error=exc, paths=self.config.paths)
 

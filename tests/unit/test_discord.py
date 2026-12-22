@@ -120,6 +120,160 @@ class TestDiscordUnits(unittest.TestCase):
                 txt = py_file.read_text(encoding="utf-8")
                 self.assertIsNone(re.search(r"[MN][A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{20,}", txt))
 
+    def test_token_normalization_sources_and_ws_close_codes(self) -> None:
+        import io
+        import struct
+        from onluyen.discord.channels import get_bot_token_source, normalize_bot_token
+        from onluyen.discord.gateway import DiscordGatewayService, _WsCloseError, _ws_read_frame
+
+        self.assertEqual(normalize_bot_token("  Bot aaa.bbb.ccc  "), "aaa.bbb.ccc")
+        self.assertEqual(normalize_bot_token("bot x.y.z"), "x.y.z")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ONLUYEN_DISABLE_DISCORD", None)
+                os.environ.pop("ONLUYEN_DISCORD_BOT_TOKEN", None)
+                self.assertEqual(get_bot_token_source(cfg), "default")
+                cfg.set_secret("discord_bot_token", "Bot sec1.sec2.sec3")
+                self.assertEqual(get_bot_token_source(cfg), "secret")
+                self.assertEqual(get_bot_token(cfg), "sec1.sec2.sec3")
+            with patch.dict(os.environ, {"ONLUYEN_DISCORD_BOT_TOKEN": "env1.env2.env3"}):
+                self.assertEqual(get_bot_token_source(cfg), "env")
+                self.assertEqual(get_bot_token(cfg), "env1.env2.env3")
+
+        # Verify WebSocket close frame parses 2-byte Discord close code (4004)
+        payload = struct.pack("!H", 4004) + b"Authentication failed."
+        frame = bytes([0x88, len(payload)]) + payload
+
+        class _FakeSock:
+            def __init__(self, data: bytes) -> None:
+                self._bio = io.BytesIO(data)
+
+            def recv(self, n: int) -> bytes:
+                return self._bio.read(n)
+
+        with self.assertRaises(_WsCloseError) as ctx_err:
+            _ws_read_frame(_FakeSock(frame), lambda **_k: None)
+        self.assertEqual(ctx_err.exception.code, 4004)
+        self.assertIn("Authentication failed", ctx_err.exception.reason)
+
+        # Verify gateway status snapshot tracks READY state
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+
+            class _FakeClient:
+                config = cfg
+
+                def clear_token_cache(self, _t: str = "") -> None:
+                    pass
+
+            class _FakeExec:
+                client = _FakeClient()
+                config = cfg
+
+            gw = DiscordGatewayService(_FakeExec())  # type: ignore[arg-type]
+            with patch.object(gw, "_on_ready_sync", return_value=None):
+                gw.dispatch_event("READY", {"user": {"username": "onluyen-bot", "id": "42"}, "guilds": [{"id": "1"}]}, "t.t.t", content_intent=True)
+            snap = gw.status_snapshot()
+            self.assertEqual(snap["state"], "connected")
+            self.assertEqual(snap["bot_username"], "onluyen-bot")
+            self.assertEqual(snap["guilds_count"], 1)
+            self.assertTrue(snap["content_intent"])
+
+    def test_settings_save_discord_bot_token_to_secret_store(self) -> None:
+        from types import SimpleNamespace
+        from onluyen.web.routes_api import _apply_settings_post
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+            cfg.update({"discord_bot_token": "old.plain.token"})
+            cleared = []
+            reconnected = []
+
+            class _FakeClient:
+                def clear_token_cache(self) -> None:
+                    cleared.append(True)
+
+            class _FakeGw:
+                def request_reconnect(self) -> None:
+                    reconnected.append(True)
+
+                def status_snapshot(self) -> dict[str, object]:
+                    return {"state": "connecting", "token_source": "secret"}
+
+            ctx = SimpleNamespace(
+                config=cfg,
+                registry=AccountRegistry(config=cfg),
+                discord_client=_FakeClient(),
+                discord_gateway=_FakeGw(),
+                auth_service=SimpleNamespace(),
+            )
+            responses: list[tuple[int, dict[str, object]]] = []
+
+            class _FakeHandler:
+                server = SimpleNamespace(server_port=8765)
+
+                def _json(self, code: int, data: dict[str, object]) -> None:
+                    responses.append((code, data))
+
+            _apply_settings_post(_FakeHandler(), ctx, {"discord_bot_token": "Bot new1.new2.new3"}, True)
+
+            self.assertEqual(responses[0][0], 200)
+            self.assertEqual(cfg.get_secret("discord_bot_token"), "new1.new2.new3")
+            # Ensure dashboard_settings.json never stores the token in plaintext
+            raw_settings = cfg.paths.dashboard_settings_file.read_text(encoding="utf-8")
+            self.assertNotIn("new1.new2.new3", raw_settings)
+            self.assertTrue(cleared)
+            self.assertTrue(reconnected)
+            self.assertEqual(responses[0][1]["discord_bot_token_source"], "secret")
+
+    def test_github_key_vault_user_push_without_admin_secret_and_pending_retry(self) -> None:
+        from types import SimpleNamespace
+        from onluyen.auth.github_key_vault import GitHubKeyVault, MultiKeyVault
+
+        calls: list[tuple[str, dict[str, object]]] = []
+
+        def _fake_http(url: str, method: str = "GET", headers=None, json_body=None, **_k):
+            calls.append((url, dict(json_body or {})))
+            if len(calls) == 1:
+                raise OSError("temporary offline")
+            return SimpleNamespace(status=200, body=b'{"ok":true,"pushed":1}')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = build_paths(Path(tmp))
+            cfg = ConfigStore(paths=paths)
+            cfg.update({"github_key_vault_proxy_url": "https://proxy.example.workers.dev"})
+            gh = GitHubKeyVault(config=cfg)
+            mv = MultiKeyVault(discord_vault=None, github_vault=gh)
+            user = {
+                "username": "vipuser",
+                "email": "vip@example.com",
+                "role": "user",
+                "license": {
+                    "key": "VIP-TEST-2026",
+                    "key_type": "vip",
+                    "permanent": True,
+                    "bound_device_id": "DEV-1",
+                    "updated_at": 1700000000.0,
+                },
+            }
+            with patch.dict(os.environ, {}, clear=False), \
+                 patch("onluyen.auth.github_key_vault.http_request", side_effect=_fake_http):
+                os.environ.pop("ONLUYEN_KEY_VAULT_ADMIN_SECRET", None)
+                os.environ.pop("ONLUYEN_KEY_VAULT_GITHUB_TOKEN", None)
+                ok1, msg1 = mv.push_user_license(user, "vipuser")
+                self.assertFalse(ok1)
+                self.assertIn("proxy_push_failed", msg1)
+                self.assertEqual(calls[0][0], "https://proxy.example.workers.dev/vault/push-user")
+                flushed = mv.flush_pending()
+                self.assertEqual(flushed, 1)
+                self.assertEqual(calls[1][0], "https://proxy.example.workers.dev/vault/push-user")
+                self.assertEqual(calls[1][1]["record"]["license"]["key"], "VIP-TEST-2026")
+
 
 if __name__ == "__main__":
     unittest.main()

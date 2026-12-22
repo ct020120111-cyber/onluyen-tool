@@ -180,22 +180,49 @@ def normalize_discord_category(raw: str) -> str:
     return CATEGORY_ALIASES.get(norm.replace(" ", ""), "")
 
 
+def normalize_bot_token(raw: Any) -> str:
+    """Trim whitespace and accidental leading 'Bot ' prefix from a Discord bot token."""
+    tok = str(raw or "").strip()
+    if tok.lower().startswith("bot "):
+        tok = tok[4:].strip()
+    return tok
+
+
+def get_bot_token_source(config: ConfigStore | None = None) -> str:
+    """Return where the active Discord bot token is resolved from."""
+    if is_discord_disabled():
+        return "disabled"
+    env_tok = normalize_bot_token(os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", ""))
+    if env_tok and env_tok.count(".") == 2:
+        return "env"
+    cfg = config or get_config()
+    sec_tok = normalize_bot_token(cfg.get_secret("discord_bot_token", ""))
+    if sec_tok and sec_tok.count(".") == 2:
+        return "secret"
+    cfg_tok = normalize_bot_token(cfg.get("discord_bot_token", ""))
+    if cfg_tok and cfg_tok.count(".") == 2:
+        return "config"
+    if _default_encrypted_bot_token():
+        return "default"
+    return "none"
+
+
 def get_bot_token(config: ConfigStore | None = None) -> str:
     """Resolve Bot token from env, secret store, config, or built-in encrypted fallback."""
     if is_discord_disabled():
         return ""
-    env_tok = os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", "").strip()
+    env_tok = normalize_bot_token(os.getenv("ONLUYEN_DISCORD_BOT_TOKEN", ""))
     if env_tok:
         register_secret(env_tok)
         return env_tok
     cfg = config or get_config()
     raw_sec = cfg.get_secret("discord_bot_token", "")
-    sec_tok = raw_sec.strip() if isinstance(raw_sec, str) else ""
+    sec_tok = normalize_bot_token(raw_sec) if isinstance(raw_sec, str) else ""
     if sec_tok and sec_tok.count(".") == 2:
         register_secret(sec_tok)
         return sec_tok
     raw_cfg = cfg.get("discord_bot_token", "")
-    cfg_tok = raw_cfg.strip() if isinstance(raw_cfg, str) else ""
+    cfg_tok = normalize_bot_token(raw_cfg) if isinstance(raw_cfg, str) else ""
     if cfg_tok and cfg_tok.count(".") == 2:
         register_secret(cfg_tok)
         return cfg_tok
@@ -428,6 +455,16 @@ class DiscordRestClient:
             self._meta_cache["guilds"].clear()
             if guild_id:
                 self._meta_cache["guild_meta"].pop(guild_id, None)
+
+    def clear_token_cache(self, token: str = "") -> None:
+        with self._meta_lock:
+            if token:
+                self._meta_cache["flags"].pop(token, None)
+                self._meta_cache["guilds"].pop(token, None)
+            else:
+                self._meta_cache["flags"].clear()
+                self._meta_cache["guilds"].clear()
+                self._meta_cache["guild_meta"].clear()
 
 
 def primary_bot_channel_id(config: ConfigStore | None = None) -> str:

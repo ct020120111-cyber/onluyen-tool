@@ -52,7 +52,7 @@ def build_app_context(
     auth_service = AuthService(config=config, paths=resolved_paths)
     auth_service.ensure_initialized()
 
-    from onluyen.auth.github_key_vault import GitHubKeyVault, MultiKeyVault
+    from onluyen.auth.github_key_vault import GitHubKeyVault, KeyVaultSyncLoop, MultiKeyVault
 
     discord_state_store = DiscordStateStore(paths=resolved_paths)
     discord_client = DiscordRestClient(config=config)
@@ -97,7 +97,12 @@ def build_app_context(
         command_queue=discord_queue,
     )
     discord_auth_notifier.set_key_menu_callback(discord_executor.upsert_tool_account_message)
-    discord_gateway = DiscordGatewayService(executor=discord_executor) if enable_discord and not is_discord_disabled() else None
+    discord_gateway = (
+        DiscordGatewayService(executor=discord_executor, key_vault=multi_key_vault)
+        if enable_discord and not is_discord_disabled()
+        else None
+    )
+    key_vault_sync_loop = KeyVaultSyncLoop(key_vault=multi_key_vault, auth_service=auth_service, interval_seconds=45.0)
     snapshot_loop = SnapshotLoop(registry=registry, auth_service=auth_service, client=discord_client, config=config)
     updater = update_manager if update_manager is not None else UpdateManager(config=config, paths=resolved_paths, current_version=APP_VERSION)
     updater.confirm_boot_healthy()
@@ -119,6 +124,7 @@ def build_app_context(
     )
     holder["ctx"] = ctx
     ctx._snapshot_loop = snapshot_loop  # type: ignore[attr-defined]
+    ctx._key_vault_sync_loop = key_vault_sync_loop  # type: ignore[attr-defined]
     ctx._discord_auth_notifier = discord_auth_notifier  # type: ignore[attr-defined]
     ctx.discord_key_vault = multi_key_vault  # type: ignore[attr-defined]
     ctx.github_key_vault = github_key_vault  # type: ignore[attr-defined]
@@ -232,6 +238,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for ip in local_ipv4_addresses():
         print(f"  http://{ip}:{server.port}/", flush=True)
 
+    key_vault_sync_loop: Any = getattr(ctx, "_key_vault_sync_loop", None)
+    if key_vault_sync_loop is not None:
+        key_vault_sync_loop.start()
     snapshot_loop: SnapshotLoop = getattr(ctx, "_snapshot_loop")
     if enable_discord:
         ctx.discord_sync.start()
@@ -260,6 +269,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         pass
     finally:
         log_event("SERVER", "Shutting down OnLuyen Studio", paths=ctx.paths)
+        if key_vault_sync_loop is not None:
+            key_vault_sync_loop.stop(timeout=2.0)
         if ctx.discord_gateway is not None:
             ctx.discord_gateway.stop(timeout=3.0)
         if ctx.discord_sync is not None:

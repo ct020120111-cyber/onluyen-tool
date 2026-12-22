@@ -80,6 +80,9 @@ def start_server(home_dir: str, preferred_port: int = 8765) -> dict[str, Any]:
             server.start(daemon=True)
 
             _RUNNING_STATE["stage"] = "discord"
+            kv_loop = getattr(ctx, "_key_vault_sync_loop", None)
+            if kv_loop is not None:
+                kv_loop.start()
             if enable_discord:
                 ctx.discord_sync.start()
                 if ctx.discord_gateway is not None:
@@ -200,6 +203,12 @@ def stop_server() -> None:
         ctx = _RUNNING_STATE.get("ctx")
         server = _RUNNING_STATE.get("server")
         if ctx is not None:
+            try:
+                kv_loop = getattr(ctx, "_key_vault_sync_loop", None)
+                if kv_loop is not None:
+                    kv_loop.stop(timeout=1.5)
+            except Exception:
+                pass
             try:
                 if ctx.discord_gateway is not None:
                     ctx.discord_gateway.stop(timeout=2.0)

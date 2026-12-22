@@ -98,6 +98,7 @@ class MainActivity : ComponentActivity() {
   private var availableAppUpdate by mutableStateOf<AppUpdateInfo?>(null)
   private var updateBannerDismissed by mutableStateOf(false)
   private var isDownloadingAppUpdate by mutableStateOf(false)
+  private var isInstallingAppUpdate by mutableStateOf(false)
   private var appUpdateProgress by mutableStateOf<Float?>(null)
   private var appUpdateStatus by mutableStateOf("")
   private var appUpdateError by mutableStateOf("")
@@ -109,6 +110,32 @@ class MainActivity : ComponentActivity() {
   private var serverStartRequested = false
   @Volatile private var cancelDownload = false
   private val bgExecutor = Executors.newSingleThreadExecutor()
+
+  private val updateInstallFeedbackReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action != AppAutoUpdater.ACTION_INSTALL_FEEDBACK) return
+      val ok = intent.getBooleanExtra(AppAutoUpdater.EXTRA_STATUS_OK, false)
+      val pendingUser = intent.getBooleanExtra(AppAutoUpdater.EXTRA_STATUS_PENDING_USER, false)
+      val msg = intent.getStringExtra(AppAutoUpdater.EXTRA_STATUS_MESSAGE).orEmpty()
+      runOnUiThread {
+        if (ok) {
+          isInstallingAppUpdate = true
+          appUpdateError = ""
+          appUpdateProgress = 1f
+          appUpdateStatus = msg.ifBlank { "Đã cài đặt xong! Đang khởi động lại app…" }
+        } else if (pendingUser) {
+          isInstallingAppUpdate = true
+          appUpdateError = ""
+          appUpdateProgress = 1f
+          appUpdateStatus = msg
+        } else {
+          isInstallingAppUpdate = false
+          appUpdateStatus = ""
+          appUpdateError = msg.ifBlank { "Cài đặt cập nhật thất bại." }
+        }
+      }
+    }
+  }
 
   private val packageAddedReceiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
@@ -155,9 +182,26 @@ class MainActivity : ComponentActivity() {
     val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       registerReceiver(packageAddedReceiver, filter, Context.RECEIVER_EXPORTED)
+      registerReceiver(
+        updateInstallFeedbackReceiver,
+        IntentFilter(AppAutoUpdater.ACTION_INSTALL_FEEDBACK),
+        Context.RECEIVER_NOT_EXPORTED,
+      )
     } else {
       @Suppress("DEPRECATION")
       registerReceiver(packageAddedReceiver, filter)
+      @Suppress("DEPRECATION")
+      registerReceiver(updateInstallFeedbackReceiver, IntentFilter(AppAutoUpdater.ACTION_INSTALL_FEEDBACK))
+    }
+
+    AppAutoUpdater.cleanupObsoleteApk(this)
+    val justUpdated = AppAutoUpdater.consumeJustUpdatedCode(this)
+    if (justUpdated > 0L) {
+      Toast.makeText(
+        this,
+        "Đã cập nhật thành công lên Build $justUpdated (giữ nguyên dữ liệu)!",
+        Toast.LENGTH_LONG,
+      ).show()
     }
 
     // Hard gate: only start backend server after Termux:X11 is installed.
@@ -555,12 +599,12 @@ class MainActivity : ComponentActivity() {
           Spacer(modifier = Modifier.width(8.dp))
           OutlinedButton(
             onClick = { updateBannerDismissed = true },
-            enabled = !isDownloadingAppUpdate,
+            enabled = !isDownloadingAppUpdate && !isInstallingAppUpdate,
           ) {
             Text("Sau", color = Color(0xFFCBD5E1), fontSize = 11.5.sp)
           }
         }
-        if (isDownloadingAppUpdate) {
+        if (isDownloadingAppUpdate || isInstallingAppUpdate) {
           Spacer(modifier = Modifier.height(8.dp))
           val frac = appUpdateProgress
           if (frac != null) {
@@ -613,10 +657,10 @@ class MainActivity : ComponentActivity() {
   private fun startInPlaceAppUpdate(upd: AppUpdateInfo) {
     val existing = downloadedUpdateApk
     if (existing != null && existing.isFile && existing.length() > 200_000L) {
-      openUpdateInstaller(existing)
+      openUpdateInstaller(existing, upd.versionCode)
       return
     }
-    if (isDownloadingAppUpdate) return
+    if (isDownloadingAppUpdate || isInstallingAppUpdate) return
     isDownloadingAppUpdate = true
     appUpdateError = ""
     appUpdateProgress = null
@@ -633,11 +677,12 @@ class MainActivity : ComponentActivity() {
           isDownloadingAppUpdate = false
           appUpdateProgress = 1f
           downloadedUpdateApk = apk
-          openUpdateInstaller(apk)
+          openUpdateInstaller(apk, upd.versionCode)
         }
       } catch (t: Throwable) {
         runOnUiThread {
           isDownloadingAppUpdate = false
+          isInstallingAppUpdate = false
           appUpdateProgress = null
           appUpdateStatus = ""
           appUpdateError = t.message ?: "Không tải được bản cập nhật từ GitHub."
@@ -646,18 +691,36 @@ class MainActivity : ComponentActivity() {
     }
   }
 
-  private fun openUpdateInstaller(apk: File) {
-    try {
-      val opened = TermuxX11Manager.launchApkInstaller(this, apk)
-      if (!opened) {
-        awaitingUpdateUnknownSources = true
-        appUpdateStatus = "Hãy bật \"Cài đặt ứng dụng không xác định\" rồi quay lại để cài bản mới."
-      } else {
-        awaitingUpdateUnknownSources = false
-        appUpdateStatus = "Đang mở trình cài đặt cập nhật (giữ nguyên dữ liệu)…"
+  private fun openUpdateInstaller(apk: File, targetVersionCode: Long) {
+    isInstallingAppUpdate = true
+    appUpdateError = ""
+    bgExecutor.execute {
+      try {
+        val started = AppAutoUpdater.installApkWithSession(
+          context = this,
+          apkFile = apk,
+          targetVersionCode = targetVersionCode,
+        ) { p ->
+          runOnUiThread {
+            appUpdateProgress = p.fraction
+            appUpdateStatus = p.statusText
+          }
+        }
+        runOnUiThread {
+          if (!started) {
+            isInstallingAppUpdate = false
+            awaitingUpdateUnknownSources = true
+            appUpdateStatus = "Hãy bật \"Cài đặt ứng dụng không xác định\" rồi quay lại để cài ngầm."
+          } else {
+            awaitingUpdateUnknownSources = false
+          }
+        }
+      } catch (t: Throwable) {
+        runOnUiThread {
+          isInstallingAppUpdate = false
+          appUpdateError = "Không mở được trình cài đặt: ${t.message ?: t.javaClass.simpleName}"
+        }
       }
-    } catch (t: Throwable) {
-      appUpdateError = "Không mở được trình cài đặt: ${t.message ?: t.javaClass.simpleName}"
     }
   }
 
@@ -831,7 +894,8 @@ class MainActivity : ComponentActivity() {
     }
     if (awaitingUpdateUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {
       awaitingUpdateUnknownSources = false
-      downloadedUpdateApk?.let { openUpdateInstaller(it) }
+      val target = availableAppUpdate?.versionCode ?: 0L
+      downloadedUpdateApk?.let { openUpdateInstaller(it, target) }
       return
     }
     if (!nowInstalled && awaitingUnknownSources && TermuxX11Manager.canInstallUnknownApps(this)) {
@@ -1064,6 +1128,7 @@ class MainActivity : ComponentActivity() {
   override fun onDestroy() {
     cancelDownload = true
     try { unregisterReceiver(packageAddedReceiver) } catch (_: Throwable) {}
+    try { unregisterReceiver(updateInstallFeedbackReceiver) } catch (_: Throwable) {}
     try { webViewRef?.destroy() } catch (_: Throwable) {}
     webViewRef = null
     bgExecutor.shutdownNow()
@@ -1074,6 +1139,33 @@ class MainActivity : ComponentActivity() {
     @JavascriptInterface
     fun openExternalAuth(url: String, @Suppress("UNUSED_PARAMETER") ticket: String) {
       openExternalUrl(url)
+    }
+
+    @JavascriptInterface
+    fun triggerInAppUpdate(): Boolean {
+      runOnUiThread {
+        val existing = availableAppUpdate
+        if (existing != null) {
+          updateBannerDismissed = false
+          startInPlaceAppUpdate(existing)
+        } else {
+          bgExecutor.execute {
+            val upd = AppAutoUpdater.checkForUpdate(applicationContext)
+            if (upd != null) {
+              runOnUiThread {
+                availableAppUpdate = upd
+                updateBannerDismissed = false
+                startInPlaceAppUpdate(upd)
+              }
+            } else {
+              runOnUiThread {
+                Toast.makeText(this@MainActivity, "Đã ở phiên bản mới nhất!", Toast.LENGTH_SHORT).show()
+              }
+            }
+          }
+        }
+      }
+      return true
     }
 
     @JavascriptInterface

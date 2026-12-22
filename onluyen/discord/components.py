@@ -27,6 +27,7 @@ from onluyen.discord.channels import (
 )
 from onluyen.discord.prefix import DiscordCommandQueue, match_accounts_by_short_name
 from onluyen.export.xlsx import build_accounts_snapshot_xlsx
+from onluyen.utils.net import NetError
 
 
 def _option_text(options_block: str, target_key: str) -> str:
@@ -579,14 +580,40 @@ class DiscordActionExecutor:
         return ok, "📊 Đã xuất và gửi file Excel (.xlsx) qua Bot." if ok else f"Upload HTTP {status}"
 
     def _send_test_message(self) -> tuple[bool, str]:
+        tok = self.client.token()
+        if not tok:
+            return False, "Chưa cấu hình Discord Bot Token. Hãy dán token mới vào Cài đặt → Discord Bot Token."
+        try:
+            me = self.client.request("GET", "/users/@me", None, tok, timeout=10.0) or {}
+        except NetError as exc:
+            if exc.status == 401:
+                return False, (
+                    "Token Bot Discord không hợp lệ hoặc đã bị thu hồi (HTTP 401). "
+                    "Vào Discord Developer Portal → Bot → Reset Token, rồi dán token mới vào Cài đặt → Discord Bot Token và bấm Lưu."
+                )
+            return False, f"Không xác thực được Bot với Discord (HTTP {exc.status}): {exc}"
+        except OSError as exc:
+            return False, f"Lỗi mạng khi kết nối Discord API ({type(exc).__name__}): {exc}"
+        bot_name = str(me.get("username") or "bot")
+        guilds = self.client.guild_ids(tok)
+        if not guilds:
+            from onluyen.discord.channels import bot_invite_url
+
+            inv = bot_invite_url(tok)
+            hint = f" Mời Bot vào server: {inv}" if inv else ""
+            return False, f"Bot @{bot_name} đăng nhập OK nhưng chưa tham gia server Discord nào.{hint}"
         ch = resolve_discord_channel("tiendo", self.config)
-        if not ch or not self.client.token():
-            return False, "Chưa cấu hình Bot Token hoặc kênh thông báo."
+        if not ch:
+            return True, f"Bot @{bot_name} đã xác thực ({len(guilds)} server). Chưa đặt kênh thông báo — hãy bấm \"Tự ghép kênh server\"."
         accounts = self.registry.list_accounts()
         if accounts:
             ok, info = self.sync_worker.push_account(accounts[0], event="test", detail="Kiểm tra kết nối Bot & cập nhật 1 tin nhắn.")
-            return ok, f"Đã gửi/cập nhật tin thử vào kênh `{ch}` ({info})." if ok else f"Lỗi gửi thử: {info}"
-        return True, f"Bot sẵn sàng tại kênh `{ch}`."
+            return ok, (
+                f"Bot @{bot_name} hoạt động tốt! Đã gửi/cập nhật tin thử vào kênh `{ch}` ({info})."
+                if ok
+                else f"Bot @{bot_name} xác thực OK nhưng lỗi gửi vào kênh `{ch}`: {info}"
+            )
+        return True, f"Bot @{bot_name} sẵn sàng ({len(guilds)} server) tại kênh `{ch}`."
 
     def _set_channel(self, p: dict[str, Any]) -> tuple[bool, str]:
         cat_raw = str(p.get("category") or "").strip()

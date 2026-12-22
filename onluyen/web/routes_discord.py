@@ -290,6 +290,11 @@ def handle_discord_or_public_get(handler: Any, ctx: Any, path_only: str, qs: dic
         done_accounts = [s for s in snaps if s.get("state") in ("ready_to_end", "ready_to_submit", "finished", "submitted")]
         reqs = list(st.get("requests") or [])
         lambai_reqs = [r for r in reqs if r.get("type") == "do_homework"]
+        bot_status = (
+            ctx.discord_gateway.status_snapshot()
+            if getattr(ctx, "discord_gateway", None) is not None and hasattr(ctx.discord_gateway, "status_snapshot")
+            else {"state": "idle"}
+        )
         handler._json(
             200,
             {
@@ -298,6 +303,7 @@ def handle_discord_or_public_get(handler: Any, ctx: Any, path_only: str, qs: dic
                 "lambai_requests": lambai_reqs,
                 "requests": reqs,
                 "admin_mention": str(ctx.config.get("discord_admin_mention") or "@rukya_ria"),
+                "bot_status": bot_status,
             },
         )
         return True
@@ -389,6 +395,7 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         "/api/discord/lambai",
         "/api/discord/confirm",
         "/api/discord/sync-keys",
+        "/api/discord/reconnect",
         "/api/discord-test",
     )
     if path_only not in admin_paths:
@@ -458,12 +465,27 @@ def handle_discord_or_public_post(handler: Any, ctx: Any, path_only: str, payloa
         handler._json(200 if ok else 400, {"ok": ok, "applied": applied, "message": msg})
         return True
 
+    if path_only == "/api/discord/reconnect":
+        if getattr(ctx, "discord_client", None) is not None and hasattr(ctx.discord_client, "clear_token_cache"):
+            ctx.discord_client.clear_token_cache()
+        gw = getattr(ctx, "discord_gateway", None)
+        if gw is None or not hasattr(gw, "request_reconnect"):
+            handler._json(400, {"ok": False, "message": "Discord Gateway chưa khởi tạo."})
+            return True
+        gw.request_reconnect()
+        handler._json(200, {"ok": True, "message": "Đang kết nối lại Bot Discord…", "bot_status": gw.status_snapshot()})
+        return True
+
     if path_only == "/api/discord-test":
         if not ctx.discord_executor:
             handler._json(400, {"ok": False, "message": "Discord Bot chưa sẵn sàng."})
             return True
         ok, msg = ctx.discord_executor._send_test_message()
-        handler._json(200 if ok else 400, {"ok": ok, "message": msg})
+        gw = getattr(ctx, "discord_gateway", None)
+        if ok and gw is not None and hasattr(gw, "status_snapshot") and gw.status_snapshot().get("state") != "connected":
+            gw.request_reconnect()
+        st = gw.status_snapshot() if gw is not None and hasattr(gw, "status_snapshot") else {}
+        handler._json(200 if ok else 400, {"ok": ok, "message": msg, "bot_status": st})
         return True
 
     return False

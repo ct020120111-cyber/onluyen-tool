@@ -164,19 +164,28 @@ class GitHubKeyVault:
             return False, "no_key"
         proxy_url = _vault_proxy_url(self.config)
         if proxy_url:
-            if not _vault_admin_secret(self.config):
+            has_admin = bool(_vault_admin_secret(self.config))
+            # If the client has VAULT_ADMIN_SECRET, use admin /vault/push (supports revoke/delete/grant).
+            # Otherwise (ordinary APK/PC clients activating VIP/dynamic/issued keys), use /vault/push-user.
+            if has_admin:
+                endpoint = f"{proxy_url}/vault/push"
+                body_obj: dict[str, Any] = {"records": {uk: rec}}
+            elif lic.get("deleted_by_admin") or lic.get("revoked"):
                 return False, "proxy_admin_secret_missing"
+            else:
+                endpoint = f"{proxy_url}/vault/push-user"
+                body_obj = {"record": rec}
             try:
                 resp = http_request(
-                    f"{proxy_url}/vault/push",
+                    endpoint,
                     method="POST",
-                    headers=self._proxy_headers(include_admin=True),
-                    json_body={"records": {uk: rec}},
+                    headers=self._proxy_headers(include_admin=has_admin),
+                    json_body=body_obj,
                     timeout=10.0,
-                    retries=1,
+                    retries=2,
                 )
                 if 200 <= int(resp.status) < 300:
-                    return True, "proxy_pushed"
+                    return True, "proxy_pushed" if has_admin else "proxy_user_pushed"
                 return False, f"proxy_push_http_{resp.status}"
             except (NetError, OSError, ValueError, RuntimeError) as exc:
                 log_event("KEY_VAULT", f"Proxy vault push error: {exc}", paths=self.config.paths)
@@ -351,30 +360,69 @@ class MultiKeyVault:
     def __init__(self, discord_vault: Any = None, github_vault: GitHubKeyVault | None = None) -> None:
         self.discord_vault = discord_vault
         self.github_vault = github_vault
+        self._pending_lock = threading.Lock()
+        self._pending_pushes: dict[str, dict[str, Any]] = {}
 
     def ensure_channel(self, force_create: bool = False) -> str:
         if self.discord_vault is not None:
             return str(self.discord_vault.ensure_channel(force_create=force_create) or "")
         return ""
 
+    def _enqueue_pending(self, user: dict[str, Any], uname_key: str) -> None:
+        uk = str(uname_key or user.get("username") or "").strip().casefold()
+        if not uk or uk == "admin" or user.get("role") == "admin":
+            return
+        try:
+            u_copy = json.loads(json.dumps(user, ensure_ascii=False))
+        except (TypeError, ValueError):
+            return
+        with self._pending_lock:
+            self._pending_pushes[uk] = u_copy
+
+    def flush_pending(self) -> int:
+        """Retry any queued license pushes that failed while offline."""
+        with self._pending_lock:
+            items = list(self._pending_pushes.items())
+        flushed = 0
+        for uk, user_copy in items:
+            ok_any, _ = self.push_user_license(user_copy, uk)
+            if ok_any:
+                flushed += 1
+                with self._pending_lock:
+                    if self._pending_pushes.get(uk) is user_copy:
+                        self._pending_pushes.pop(uk, None)
+        return flushed
+
     def push_user_license(self, user: dict[str, Any], uname_key: str) -> tuple[bool, str]:
         results: list[str] = []
         any_ok = False
+        gh_ok = True
         if self.discord_vault is not None:
             ok_d, msg_d = self.discord_vault.push_user_license(user, uname_key)
             any_ok = any_ok or ok_d
             results.append(f"discord={msg_d}")
         if self.github_vault is not None and self.github_vault.is_configured():
             ok_g, msg_g = self.github_vault.push_user_license(user, uname_key)
+            gh_ok = ok_g
             any_ok = any_ok or ok_g
             results.append(f"github={msg_g}")
+        if not any_ok or (self.github_vault is not None and self.github_vault.is_configured() and not gh_ok):
+            self._enqueue_pending(user, uname_key)
         return any_ok, ", ".join(results) or "no_vault"
 
     def push_user_license_async(self, user: dict[str, Any], uname_key: str) -> None:
-        if self.discord_vault is not None:
-            self.discord_vault.push_user_license_async(user, uname_key)
-        if self.github_vault is not None and self.github_vault.is_configured():
-            self.github_vault.push_user_license_async(user, uname_key)
+        try:
+            u_copy = json.loads(json.dumps(user, ensure_ascii=False))
+        except (TypeError, ValueError):
+            return
+        uk = str(uname_key or u_copy.get("username") or "").strip().casefold()
+        if not uk or uk == "admin" or u_copy.get("role") == "admin":
+            return
+
+        def _worker() -> None:
+            self.push_user_license(u_copy, uk)
+
+        threading.Thread(target=_worker, name=f"kv-push-{uk[:16]}", daemon=True).start()
 
     def sync_into_auth_service(
         self,
@@ -412,3 +460,49 @@ class MultiKeyVault:
             if m_g:
                 msgs.append(m_g)
         return any_ok, total_applied, " | ".join(msgs) or "Chưa có kho key nào hoạt động."
+
+
+class KeyVaultSyncLoop:
+    """Continuous background sync loop pushing/pulling license state across GitHub & Discord vaults."""
+
+    def __init__(self, key_vault: MultiKeyVault, auth_service: Any, interval_seconds: float = 45.0) -> None:
+        self.key_vault = key_vault
+        self.auth_service = auth_service
+        self.interval_seconds = max(15.0, float(interval_seconds))
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="key-vault-sync-loop", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
+
+    def _run(self) -> None:
+        if self._stop.wait(4.0):
+            return
+        while not self._stop.is_set():
+            try:
+                self.key_vault.flush_pending()
+                gh = self.key_vault.github_vault
+                can_push_all = bool(
+                    gh is not None
+                    and (_vault_token(gh.config) or _vault_admin_secret(gh.config))
+                )
+                self.key_vault.sync_into_auth_service(
+                    self.auth_service,
+                    push_all_local=can_push_all,
+                    min_interval_sec=0.0,
+                )
+            except Exception as exc:
+                try:
+                    log_event("KEY_VAULT", f"Continuous sync loop warning: {exc}", paths=self.auth_service.paths)
+                except Exception:
+                    pass
+            self._stop.wait(self.interval_seconds)
